@@ -33,10 +33,38 @@ export function startChatTools(settings,save) {
  for(const name of ['CHAT_CHANGED','MESSAGE_RECEIVED','MESSAGE_SWIPED','CHARACTER_MESSAGE_RENDERED','GENERATION_ENDED'])if(event_types[name])eventSource.on(event_types[name],schedule);
  if(document.querySelector('#chat'))new MutationObserver(records=>{if(records.some(r=>[...r.addedNodes].some(n=>n.nodeType===1&&!n.matches?.('.awm-chat-model')&&(n.matches?.('.mes')||n.querySelector?.('.mes')))))schedule();}).observe(document.querySelector('#chat'),{childList:true,subtree:true});
  schedule();
- const panel=document.createElement('details');panel.id='awm-extra-tools-settings';
- panel.innerHTML='<summary>鲜虾鱼板面 · 聊天与分组工具</summary><p>设置更改后刷新生效。聊天文件请求加速需要后端，本版本不启用。</p>';
- const labels={showModelInChat:'显示聊天消息使用的模型',presetGroupingEnabled:'预设分组',regexQuickOperationOptimizationEnabled:'正则分组',messageCompletionScrollToMiddleEnabled:'生成完成后定位新消息',chatListScrollOptimizationEnabled:'管理聊天文件滚动优化',chatListAutoClearEnabled:'管理聊天文件关闭清理',chatLossMitigationEnabled:'重载聊天丢失保护',worldInfoListOptimizationEnabled:'世界书新布局',worldInfoSearchReplaceEnabled:'世界书查找替换'};
- for(const [key,text]of Object.entries(labels)){const label=document.createElement('label'),input=document.createElement('input');label.style.display='block';input.type='checkbox';input.checked=settings[key]!==false;input.onchange=()=>{settings[key]=input.checked;save();if(key==='showModelInChat')update();};label.append(input,document.createTextNode(text));panel.append(label);}
- (document.querySelector('#extensions_settings2')||document.querySelector('#extensions_settings'))?.append(panel);
+ const style=document.createElement('style');style.id='awm-extra-tools-visibility';
+ style.textContent='html[data-awm-history-manager="off"] #option_awm_chat_history_manager{display:none!important}html[data-awm-preset-tokens="off"] .awm-compat-preset-effective-token-header{visibility:hidden!important}';
+ document.getElementById(style.id)?.remove();document.head.append(style);
+ const syncVisibility=()=>{
+  document.documentElement.dataset.awmHistoryManager=settings.historyManagerEnabled===false?'off':'on';
+  document.documentElement.dataset.awmPresetTokens=settings.presetTokenCountEnabled===false?'off':'on';
+  if(settings.historyManagerEnabled===false)document.querySelectorAll('[id^="awm_chat_history_"]').forEach(el=>el.remove());
+ };
+ syncVisibility();
+ const whiteOwned=Boolean(globalThis.__baiBaiToolkitExtensionInstalled);
+ const localKeys=new Set(['showModelInChat','historyManagerEnabled']);
+ const bound=new WeakSet();
+ const bind=()=>{
+  document.querySelectorAll('[data-awm-extra-setting]').forEach(input=>{
+   if(bound.has(input))return;bound.add(input);
+   const key=input.dataset.awmExtraSetting;
+   input.checked=settings[key]!==false;
+   if(whiteOwned&&!localKeys.has(key)){
+    input.disabled=true;input.closest('label').title='白白工具已运行，此功能请在柏宝箱中设置，避免重复接管';
+   }
+   input.onchange=()=>{
+    settings[key]=input.checked;save();syncVisibility();
+    document.querySelectorAll('[data-awm-extra-setting="'+key+'"]').forEach(other=>other.checked=input.checked);
+    if(key==='showModelInChat')update();
+   };
+  });
+  document.querySelectorAll('[data-awm-extra-ownership]').forEach(note=>{note.hidden=!whiteOwned;});
+ };
+ document.getElementById('awm-extra-tools-settings')?.remove();
+ bind();
+ // The extension drawer and the main settings page can be created or rebuilt later.
+ new MutationObserver(records=>{if(records.some(r=>[...r.addedNodes].some(n=>n.nodeType===1&&(n.matches?.('[data-awm-extra-setting],[data-awm-extra-tools-slot]')||n.querySelector?.('[data-awm-extra-setting]')))))bind();}).observe(document.body,{childList:true,subtree:true});
+
 }
 export const triggerSlash=command=>executeSlashCommandsWithOptions(command);

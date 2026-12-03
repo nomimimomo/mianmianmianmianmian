@@ -283,18 +283,13 @@ $(() => {
           }
         });
 
-        const btnJump=$('<button>',{text:'跳转选中楼层',class:'menu_button',css:btnStyle});
-        const btnPrevious=$('<button>',{text:'上一个选中楼层',class:'menu_button',css:btnStyle});
-        const btnNext=$('<button>',{text:'下一个选中楼层',class:'menu_button',css:btnStyle});
-        let lastJump=-1;
-        const jump=async direction=>{
-          const ids=listContainer.find('.awm-chat-history-checkbox:checked').map(function(){return Number($(this).data('message-id'));}).get().sort((a,b)=>a-b);
-          if(!ids.length)return toastr.warning('请先勾选楼层');
-          const target=direction<0?([...ids].reverse().find(id=>id<lastJump)??ids.at(-1)):(ids.find(id=>id>lastJump)??ids[0]);
-          try{await jumpToFloor(target);lastJump=target;modal.hide();}catch(e){toastr.warning(e.message);}
-        };
-        btnJump.on('click',()=>jump(1));btnPrevious.on('click',()=>jump(-1));btnNext.on('click',()=>jump(1));
-        toolbar.append(btnJump,btnPrevious,btnNext);
+        const btnJump=$('<button>',{text:'跳转',class:'menu_button awm-floor-jump',css:{...btnStyle,flex:'0 0 auto',width:'auto','min-width':'3.5em','white-space':'nowrap','word-break':'normal'}});
+        btnJump.on('click',async()=>{
+          const ids=listContainer.find('.awm-chat-history-checkbox:checked').map(function(){return Number($(this).data('message-id'));}).get();
+          if(ids.length!==1)return toastr.warning('跳转时请只勾选一个楼层');
+          try{await jumpToFloor(ids[0]);modal.hide();}catch(e){toastr.warning(e.message);}
+        });
+        toolbar.append(btnJump);
         toolbar.append(btnSelectAll, btnInvert, btnRange, btnShow, btnHide, btnMove, btnInsert, btnCopy, btnExport, btnDelete);
         modal.append(toolbar);
 

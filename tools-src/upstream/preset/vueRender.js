@@ -154,7 +154,7 @@ function renderPresetVuePromptListHeader(h, model) {
             title: PRESET_EFFECTIVE_TOKEN_HEADER_TITLE,
         }, formatPresetEffectiveTokenHeaderText(calculatePresetEffectivePromptTokenTotal())),
         h('span', { class: 'awm-compat-preset-list-head-actions' }, [
-            renderPresetVuePromptSearchToggle(h, model),
+
             selecting
                 ? h('span', {
                     class: 'menu_button fa-solid fa-xmark',
@@ -191,7 +191,7 @@ function renderPresetVuePromptListHeader(h, model) {
                 },
             }),
         ]),
-        ...(searchOpen ? renderPresetVuePromptSearchBar(h, model) : []),
+
     ]);
 }
 

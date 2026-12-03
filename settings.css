@@ -212,3 +212,8 @@
 :is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-inline-mode-row>label{flex:1 1 auto;min-width:0;margin:0}
 :is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-inline-mode-row>label>span{white-space:nowrap}
 :is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-inline-mode-row>#awmInlineSaveMode{width:110px;max-width:110px;flex:0 0 110px;min-width:0;padding-inline:6px;white-space:nowrap}
+
+/* Extra tools share the existing settings panel and checkbox rows. */
+:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-extra-tools-settings .awm-extension-toggle{display:flex!important;flex-direction:row!important;align-items:center!important;justify-content:flex-start;gap:8px;width:100%;white-space:normal;margin:6px 0}
+:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-extra-tools-settings input[type=checkbox]{flex:0 0 auto;width:16px!important;height:16px!important;margin:0!important}
+:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-extra-tools-settings .awm-extension-toggle>span{display:block;flex:1 1 auto;min-width:0;line-height:1.4}
