@@ -16,12 +16,12 @@ export async function jumpToFloor(id) {
  row.scrollIntoView({block:'center',behavior:'smooth'});
  row.animate([{outline:'2px solid var(--SmartThemeQuoteColor)'},{outline:'2px solid transparent'}],{duration:2000});
 }
-export function startChatTools(settings,save) {
+export function startChatTools(settings,save,applySetting=async()=>{}) {
  const update=()=>{
   document.querySelectorAll('#chat .mes[mesid]').forEach(row=>{
    const msg=chat[Number(row.getAttribute('mesid'))];
    let badge=row.querySelector('.awm-chat-model');
-   const name=settings.showModelInChat!==false&&!msg?.is_user?modelName(msg):'';
+   const name=settings.showModelInChat===true&&!msg?.is_user?modelName(msg):'';
    if(!name){badge?.remove();return;}
    if(row.querySelector('.ih-chat-model-badge')){badge?.remove();return;}
    if(!badge){badge=document.createElement('small');badge.className='awm-chat-model';badge.style.cssText='margin-inline-start:6px;opacity:.7;overflow-wrap:anywhere';(row.querySelector('.ch_name')||row).append(badge);}
@@ -37,34 +37,44 @@ export function startChatTools(settings,save) {
  style.textContent='html[data-awm-history-manager="off"] #option_awm_chat_history_manager{display:none!important}html[data-awm-preset-tokens="off"] .awm-compat-preset-effective-token-header{visibility:hidden!important}';
  document.getElementById(style.id)?.remove();document.head.append(style);
  const syncVisibility=()=>{
-  document.documentElement.dataset.awmHistoryManager=settings.historyManagerEnabled===false?'off':'on';
-  document.documentElement.dataset.awmPresetTokens=settings.presetTokenCountEnabled===false?'off':'on';
-  if(settings.historyManagerEnabled===false)document.querySelectorAll('[id^="awm_chat_history_"]').forEach(el=>el.remove());
+  document.documentElement.dataset.awmHistoryManager=settings.historyManagerEnabled===true?'on':'off';
+  document.documentElement.dataset.awmPresetTokens=settings.presetTokenCountEnabled===true?'on':'off';
+  if(settings.historyManagerEnabled!==true)document.querySelectorAll('[id^="awm_chat_history_"]').forEach(el=>el.remove());
  };
  syncVisibility();
- const whiteOwned=Boolean(globalThis.__baiBaiToolkitExtensionInstalled);
+ const isWhiteOwned=()=>Boolean(globalThis.__baiBaiToolkitExtensionInstalled);
  const localKeys=new Set(['showModelInChat','historyManagerEnabled']);
  const bound=new WeakSet();
  const bind=()=>{
+  syncVisibility();update();
   document.querySelectorAll('[data-awm-extra-setting]').forEach(input=>{
-   if(bound.has(input))return;bound.add(input);
+   const alreadyBound=bound.has(input);bound.add(input);
    const key=input.dataset.awmExtraSetting;
-   input.checked=settings[key]!==false;
-   if(whiteOwned&&!localKeys.has(key)){
+   const owned=isWhiteOwned()&&!localKeys.has(key);
+   const whiteSettings=globalThis.SillyTavern?.getContext?.()?.extensionSettings?.baiBaiToolkit||{};
+   input.checked=owned?(key==='presetTokenCountEnabled'?whiteSettings.presetGroupingEnabled!==false:whiteSettings[key]!==false):settings[key]===true;
+   input.disabled=isWhiteOwned()&&!localKeys.has(key);
+   if(isWhiteOwned()&&!localKeys.has(key)){
     input.disabled=true;input.closest('label').title='白白工具已运行，此功能请在柏宝箱中设置，避免重复接管';
    }
-   input.onchange=()=>{
+   if(alreadyBound)return;
+   input.onchange=async()=>{
+    const previous=settings[key];
     settings[key]=input.checked;save();syncVisibility();
     document.querySelectorAll('[data-awm-extra-setting="'+key+'"]').forEach(other=>other.checked=input.checked);
     if(key==='showModelInChat')update();
+    input.disabled=true;
+    try{await applySetting(key);}catch(error){settings[key]=previous;save();console.error('[鱼板面工具] 开关应用失败',key,error);globalThis.toastr?.error?.('开关应用失败，请重试');}
+    finally{bind();syncVisibility();update();}
    };
   });
-  document.querySelectorAll('[data-awm-extra-ownership]').forEach(note=>{note.hidden=!whiteOwned;});
+  document.querySelectorAll('[data-awm-extra-ownership]').forEach(note=>{note.hidden=!isWhiteOwned();});
  };
  document.getElementById('awm-extra-tools-settings')?.remove();
  bind();
  // The extension drawer and the main settings page can be created or rebuilt later.
  new MutationObserver(records=>{if(records.some(r=>[...r.addedNodes].some(n=>n.nodeType===1&&(n.matches?.('[data-awm-extra-setting],[data-awm-extra-tools-slot]')||n.querySelector?.('[data-awm-extra-setting]')))))bind();}).observe(document.body,{childList:true,subtree:true});
 
+ return bind;
 }
 export const triggerSlash=command=>executeSlashCommandsWithOptions(command);

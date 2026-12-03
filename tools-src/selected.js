@@ -1,4 +1,4 @@
-import {settings,extensionState,saveExtensionSettings} from './upstream/features/state.js';
+import {settings,extensionState,saveExtensionSettings,loadExtensionSettings} from './upstream/features/state.js';
 import {configurePresetOptimizations} from './upstream/preset/state.js';
 import {applyPresetSwitchOptimization} from './upstream/preset/switchFast.js';
 import {schedulePromptManagerTokenRefresh} from './upstream/preset/tokenizer.js';
@@ -10,21 +10,47 @@ import {configureChatOptimizations} from './upstream/chat/state.js';
 import {applyFastChatListScrollOptimization,observeChatManagementPopupCleanup} from './upstream/chat/chatList.js';
 import {applyMessageCompletionScrollToMiddle} from './upstream/chat/completionScroll.js';
 import {installReloadGreetingGuard} from './upstream/features/reloadGuard.js';
-settings.presetSwitchOptimizationEnabled=true;
+settings.presetSwitchOptimizationEnabled=settings.presetGroupingEnabled===true;
 settings.tokenizerBulkCountEnabled=false;
 const context={settings,extensionState,saveSettings:saveExtensionSettings,logPrefix:'[鱼板面工具]'};
 configurePresetOptimizations(context);configureChatOptimizations(context);configureWorldInfoPageOptimization(context);
-export async function startSelectedTools(){
- for(const fn of [applyPresetGrouping,applyPresetSwitchOptimization,applyRegexQuickOperationOptimization,applyWorldInfoListOptimization,applyFastChatListScrollOptimization,observeChatManagementPopupCleanup,applyMessageCompletionScrollToMiddle,installReloadGreetingGuard]){try{await fn();}catch(e){console.error('[鱼板面工具]',fn.name,e);}}
- schedulePromptManagerTokenRefresh('initial preset token count');
-}
-export {settings,saveExtensionSettings};
-
 import {startChatTools} from './chat-tools.js';
 import './history-manager.js';
 import {eventSource,event_types} from '/script.js';
+const isWhiteOwned=()=>Boolean(globalThis.__baiBaiToolkitExtensionInstalled);
+let ready=false,queue=Promise.resolve(),popupWatcher=null;
+function ensurePopupCleanup(){
+ if(!settings.chatListAutoClearEnabled)return;
+ if(observeChatManagementPopupCleanup()||popupWatcher)return;
+ popupWatcher=new MutationObserver(()=>{if(observeChatManagementPopupCleanup()){popupWatcher.disconnect();popupWatcher=null;}});
+ popupWatcher.observe(document.body,{childList:true,subtree:true});
+}
+async function applySetting(key){
+ if(!ready||isWhiteOwned())return;
+ const preset=key==='presetGroupingEnabled'||key==='presetTokenCountEnabled';
+ if(preset){
+  settings.presetSwitchOptimizationEnabled=settings.presetGroupingEnabled===true;
+  applyPresetGrouping();applyPresetSwitchOptimization();
+  if(settings.presetGroupingEnabled&&settings.presetTokenCountEnabled)schedulePromptManagerTokenRefresh('preset tools toggled');
+ }
+ if(key==='regexQuickOperationOptimizationEnabled')applyRegexQuickOperationOptimization();
+ if(key==='worldInfoListOptimizationEnabled'||key==='worldInfoSearchReplaceEnabled')applyWorldInfoListOptimization();
+ if(key==='messageCompletionScrollToMiddleEnabled')applyMessageCompletionScrollToMiddle();
+ if(key==='chatListScrollOptimizationEnabled')applyFastChatListScrollOptimization();
+ if(key==='chatListAutoClearEnabled'){
+  if(settings.chatListAutoClearEnabled)ensurePopupCleanup();
+  else{popupWatcher?.disconnect();popupWatcher=null;extensionState.chatManagementPopupObserver?.disconnect();extensionState.chatManagementPopupObserver=null;}
+ }
+ if(key==='chatLossMitigationEnabled'&&settings.chatLossMitigationEnabled)installReloadGreetingGuard();
+}
+function applyToolSetting(key){queue=queue.catch(()=>{}).then(()=>applySetting(key));return queue;}
+export const bindExtraToolsSettings=startChatTools(settings,saveExtensionSettings,applyToolSetting);
+globalThis.__awmBindExtraToolsSettings=bindExtraToolsSettings;
+export async function startSelectedTools(){
+ for(const key of ['presetGroupingEnabled','regexQuickOperationOptimizationEnabled','worldInfoListOptimizationEnabled','messageCompletionScrollToMiddleEnabled','chatListScrollOptimizationEnabled','chatListAutoClearEnabled','chatLossMitigationEnabled'])await applyToolSetting(key);
+}
 let started=false;
-const start=async()=>{if(started)return;started=true;startChatTools(settings,saveExtensionSettings);if(globalThis.__baiBaiToolkitExtensionInstalled){console.info('[鱼板面工具] 白白已加载，分组与世界书等由白白提供，避免重复接管');return;}await startSelectedTools();
- if(!observeChatManagementPopupCleanup()){const watcher=new MutationObserver(()=>{if(observeChatManagementPopupCleanup())watcher.disconnect();});watcher.observe(document.body,{childList:true,subtree:true});}
-};
-eventSource.on(event_types.APP_READY,start);
+eventSource.on(event_types.APP_READY,async()=>{
+ if(started)return;started=true;loadExtensionSettings();ready=true;bindExtraToolsSettings();await startSelectedTools();
+});
+export {settings,saveExtensionSettings};

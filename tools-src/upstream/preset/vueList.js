@@ -158,6 +158,7 @@ async function installPresetVuePromptListManager() {
         const { host, listClassName } = replacePromptManagerListWithVueHost(list);
         const vue = await loadPresetVueModule();
         const vueDraggableNext = await loadPresetVueDraggableModule();
+        if(!isPresetGroupingEnabled()){removePresetVuePromptListManager();return;}
         manager.vue = vue;
         manager.vueDraggableNext = vueDraggableNext;
         manager.host = host;

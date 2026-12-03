@@ -44,6 +44,7 @@ async function installRegexVueManager() {
 
         const vue = await loadRegexVueModule();
         const vueDraggableNext = await loadRegexVueDraggableModule();
+        if(!settings.regexQuickOperationOptimizationEnabled){removeRegexVueManager();return;}
         manager.vue = vue;
         manager.vueDraggableNext = vueDraggableNext;
         manager.root = ensureRegexVueManagerRoot();
