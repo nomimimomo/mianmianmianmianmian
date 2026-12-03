@@ -2406,12 +2406,12 @@
     }
     function mmPresetSearchAttach() {
         if(!mmFeatures().search){root.getElementById('awmPresetSearchButton')?.remove();return;}
-        const area=root.getElementById('openai_settings')||root;
-        const label=area.querySelector('[data-i18n="View / Edit bias preset"]');
-        const header=label?.closest('.inline-drawer-toggle')||area.querySelector('.openai_logit_bias_list')?.closest('.inline-drawer')?.querySelector('.inline-drawer-toggle')||root.querySelector('#completion_prompt_manager .completion_prompt_manager_header');
-        if(!header)return;
-        root.querySelectorAll('#awmPresetSearchButton').forEach(button=>{if(!header.contains(button))button.remove();});
-        if(header.querySelector('#awmPresetSearchButton'))return;
+        // Use the prompt-list title row, alongside BaiBai's search when installed.
+        const header=root.querySelector('#completion_prompt_manager .completion_prompt_manager_list_head');
+        const buttons=[...root.querySelectorAll('#awmPresetSearchButton')];
+        const existing=buttons.find(button=>button.parentElement===header);
+        buttons.forEach(button=>{if(button!==existing)button.remove();});
+        if(!header||existing)return;
         const button=root.createElement('button');button.id='awmPresetSearchButton';button.type='button';button.textContent='🔎';
         button.title='搜索当前预设';button.setAttribute('aria-label','搜索当前预设');
         // Prevent a pointer press from blurring quick-edit before the guarded modal handoff.
@@ -2419,16 +2419,23 @@
         button.addEventListener('mousedown',event=>{event.preventDefault();event.stopPropagation();});
         for(const type of ['pointerup','mouseup','keydown','keyup'])button.addEventListener(type,event=>event.stopPropagation());
         button.onclick=event=>{event.preventDefault();event.stopPropagation();mmPresetSearchOpen();};
-        const collapse=header.querySelector('.inline-drawer-icon');header.insertBefore(button,collapse||null);
+        button.className='menu_button interactable';
+        header.append(button);
     }
+    let mmPresetSearchObserver=null;
     function mmPresetSearchWatch() {
-        mmPresetSearchAttach();let queued=false;
-        const observer=new hostWindow.MutationObserver(records=>{
-            if(queued||!records.some(record=>!record.target.closest?.('#chat,#awm-panel-v03')&&[...record.addedNodes,...record.removedNodes].some(node=>node.nodeType===1&&
-                (node.matches('[data-i18n="View / Edit bias preset"],#completion_prompt_manager,.completion_prompt_manager_header,#awmPresetSearchButton')||node.querySelector('[data-i18n="View / Edit bias preset"],#completion_prompt_manager,.completion_prompt_manager_header')))))return;
+        mmPresetSearchAttach();
+        if(mmPresetSearchObserver)return;
+        let queued=false;
+        const targets='#completion_prompt_manager,.completion_prompt_manager_list_head,#awmPresetSearchButton';
+        mmPresetSearchObserver=new hostWindow.MutationObserver(records=>{
+            if(queued||!records.some(record=>
+                record.target.closest?.('.completion_prompt_manager_list_head')||
+                [...record.addedNodes,...record.removedNodes].some(node=>node.nodeType===1&&
+                    (node.matches(targets)||node.querySelector(targets)))))return;
             queued=true;hostWindow.queueMicrotask(()=>{queued=false;mmPresetSearchAttach();});
         });
-        observer.observe(root.body,{childList:true,subtree:true});
+        mmPresetSearchObserver.observe(root.body,{childList:true,subtree:true});
     }
 
     async function mmBackupOpen(scanEmptyOnOpen = false) {
