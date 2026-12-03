@@ -2,7 +2,7 @@
   "private": true,
   "scripts": {
     "build": "node build.cjs",
-    "test": "node --experimental-vm-modules --test tests/token-world.cjs"
+    "test": "node --experimental-vm-modules --test tests/*.cjs"
   },
   "dependencies": {
     "esbuild": "0.28.2",

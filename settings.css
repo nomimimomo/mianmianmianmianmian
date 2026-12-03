@@ -217,3 +217,18 @@
 :is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-extra-tools-settings .awm-extension-toggle{display:flex!important;flex-direction:row!important;align-items:center!important;justify-content:flex-start;gap:8px;width:100%;white-space:normal;margin:6px 0}
 :is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-extra-tools-settings input[type=checkbox]{flex:0 0 auto;width:16px!important;height:16px!important;margin:0!important}
 :is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-extra-tools-settings .awm-extension-toggle>span{display:block;flex:1 1 auto;min-width:0;line-height:1.4}
+
+/* Compact feature rows in both fishboard settings surfaces. */
+:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-feature-switches{display:flex;flex-direction:column;gap:2px!important;padding-block:6px!important}
+:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-feature-switches :is(.awm-feature-position-row,.awm-inline-mode-row){display:flex;align-items:center;justify-content:space-between;min-height:32px;margin:0!important;padding:0!important}
+:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-feature-switches .awm-extension-toggle{min-height:32px!important;margin:0!important;padding:0!important;line-height:1.2}
+:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-feature-switches select{height:32px!important;min-height:32px!important;margin:0!important;padding-block:2px!important;box-sizing:border-box}
+/* Internal settings: existing controls left, additional tools right when space permits. */
+#awmMain.awm-panel-settings{display:grid;grid-template-columns:minmax(0,1fr);gap:0;align-content:start;align-items:start}
+#awmMain.awm-panel-settings .awm-settings-primary{min-width:0}
+#awmMain.awm-panel-settings .awm-settings-primary>:is(.awm-card,.awm-extension-card){margin:0;padding:16px 0;border:0;border-bottom:1px solid var(--SmartThemeBorderColor);border-radius:0;background:transparent;box-shadow:none;max-width:none}
+#awmMain.awm-panel-settings>.awm-extra-tools-settings{min-width:0;width:100%;max-width:none;box-sizing:border-box}
+#awmMain.awm-panel-settings>.awm-extra-tools-settings .awm-extension-toggle{min-height:30px!important;margin:2px 0!important}
+@media(orientation:landscape){
+ #awmMain.awm-panel-settings{grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));column-gap:24px}
+}

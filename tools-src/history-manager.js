@@ -7,6 +7,20 @@ const deleteChatMessages=(...args)=>helperCall('deleteChatMessages',...args);
 const createChatMessages=(...args)=>helperCall('createChatMessages',...args);
 const rotateChatMessages=(...args)=>helperCall('rotateChatMessages',...args);
 eventSource.on(event_types.CHAT_CHANGED,()=>{document.querySelectorAll('[id^="awm_chat_history_"]').forEach(el=>el.remove());});
+const toolbarStyle=document.createElement('style');
+toolbarStyle.id='awm-history-toolbar-style';
+toolbarStyle.textContent=`
+#awm_chat_history_manager_modal .awm-history-toolbar{gap:6px!important;flex-wrap:wrap!important;flex:none;min-width:0}
+#awm_chat_history_manager_modal .awm-history-toolbar>button.menu_button{
+ display:inline-flex!important;align-items:center!important;justify-content:center!important;
+ flex:0 0 auto!important;box-sizing:border-box!important;width:3.5em!important;min-width:3.5em!important;max-width:none!important;
+ height:34px!important;min-height:34px!important;padding:0 8px!important;margin:0!important;
+ white-space:nowrap!important;word-break:normal!important;overflow-wrap:normal!important;writing-mode:horizontal-tb!important;
+ font-size:.9em!important;line-height:1.2!important;border-radius:5px!important;
+}
+`;
+document.getElementById(toolbarStyle.id)?.remove();document.head.append(toolbarStyle);
+
 $(() => {
   setTimeout(() => {
     const anchor = $(".options-content").find("hr").last();
@@ -230,6 +244,7 @@ $(() => {
         );
 
         const toolbar = $("<div>", {
+          class: "awm-history-toolbar",
           css: {
             display: "flex",
             "align-items": "center",
@@ -283,7 +298,7 @@ $(() => {
           }
         });
 
-        const btnJump=$('<button>',{text:'跳转',class:'menu_button awm-floor-jump',css:{...btnStyle,flex:'0 0 auto',width:'auto','min-width':'3.5em','white-space':'nowrap','word-break':'normal'}});
+        const btnJump=$('<button>',{text:'跳转',class:'menu_button awm-floor-jump',css:btnStyle});
         btnJump.on('click',async()=>{
           const ids=listContainer.find('.awm-chat-history-checkbox:checked').map(function(){return Number($(this).data('message-id'));}).get();
           if(ids.length!==1)return toastr.warning('跳转时请只勾选一个楼层');
