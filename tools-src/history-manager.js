@@ -1,0 +1,724 @@
+import { chat, getCurrentChatId, eventSource, event_types } from '/script.js';
+import { jumpToFloor,triggerSlash } from './chat-tools.js';
+const helperCall=(name,...args)=>{const fn=globalThis.TavernHelper?.[name]||globalThis[name];if(typeof fn!=='function')throw Error('此操作需要启用酒馆助手：'+name);return fn(...args);};
+const getLastMessageId=()=>chat.length-1;
+const getChatMessages=()=>chat.map((m,i)=>({message_id:i,role:m.is_system?'system':m.is_user?'user':'assistant',name:m.name,message:m.mes,is_hidden:!!m.is_system}));
+const deleteChatMessages=(...args)=>helperCall('deleteChatMessages',...args);
+const createChatMessages=(...args)=>helperCall('createChatMessages',...args);
+const rotateChatMessages=(...args)=>helperCall('rotateChatMessages',...args);
+eventSource.on(event_types.CHAT_CHANGED,()=>{document.querySelectorAll('[id^="awm_chat_history_"]').forEach(el=>el.remove());});
+$(() => {
+  setTimeout(() => {
+    const anchor = $(".options-content").find("hr").last();
+    if (!$("#option_awm_chat_history_manager").length) {
+      const menuBtn = $("<a>", {
+        id: "option_awm_chat_history_manager",
+        class: "interactable",
+        tabindex: 0
+      })
+        .append($("<i>", { class: "fa-lg fa-solid fa-history" }))
+        .append($("<span>").text("聊天记录管理"));
+
+      function renderMessageList(container) {
+        container.empty();
+        try {
+          const lastId = getLastMessageId();
+          let messages = getChatMessages(`0-${lastId}`);
+          messages = messages.slice().reverse();
+          if (messages.length === 0) {
+            container.append('<div style="color:#888;text-align:center;">暂无聊天记录</div>');
+            return;
+          }
+          messages.forEach((msg) => {
+            const isHidden = msg.is_hidden;
+            const item = $("<div>", {
+              class: "info-block" + (isHidden ? " awm-chat-history-hidden" : ""),
+              css: {
+                "border-radius": "8px",
+                margin: "6px 0",
+                padding: "6px 8px",
+                background: isHidden ? "rgba(180,180,180,0.18)" : "rgba(163, 201, 241, 0.2)",
+                "border-left": isHidden ? "4px solid #aaa" : "4px solid var(--SmartThemeQuoteColor)",
+                "box-shadow": "0 1px 4px 0 var(--black30a)",
+                "font-size": "0.95em",
+                transition: "background 0.2s",
+                "word-break": "break-all",
+                "white-space": "nowrap",
+                overflow: "hidden",
+                "text-overflow": "ellipsis",
+                cursor: "pointer",
+                display: "flex",
+                "align-items": "center",
+                gap: "4px"
+              },
+              title: `[${msg.role}] ${msg.name}: ${msg.message}` + (isHidden ? "（已隐藏）" : ""),
+              mouseenter: function () {
+                if (!isHidden) $(this).css("background", "rgba(225, 138, 36, 0.12)");
+              },
+              mouseleave: function () {
+                if (!isHidden) $(this).css("background", "rgba(163, 201, 241, 0.2)");
+              }
+            });
+
+            const checkbox = $("<input>", {
+              type: "checkbox",
+              class: "awm-chat-history-checkbox",
+              css: { margin: "0 8px 0 0", flex: "0 0 auto" },
+              "data-message-id": msg.message_id
+            });
+
+            item.on("click", function (e) {
+              if (!$(e.target).is("input[type='checkbox']")) {
+                checkbox.prop("checked", !checkbox.prop("checked"));
+              }
+            });
+
+            item.append(checkbox);
+            item.append(`<span style='color:var(--SmartThemeEmColor);margin-right:8px;'>#${msg.message_id}</span>`);
+            item.append(
+              (isHidden ? "<span style='color:#b00;font-weight:bold;margin-right:6px;'>[已隐藏]</span>" : "") +
+                `<span style='color:var(--SmartThemeEmColor);'>[${msg.role}]</span> <b style='color:var(--SmartThemeQuoteColor);'>${_.escape(msg.name)}</b>: <span>${_.escape(msg.message)}</span>`
+            );
+            container.append(item);
+          });
+        } catch (err) {
+          container.append('<div style="color:red;">加载消息失败</div>');
+        }
+      }
+
+      function execCopyInDoc(doc, text) {
+        try {
+          const el = doc.createElement("textarea");
+          el.value = text;
+          el.setAttribute("aria-hidden", "true");
+          el.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;padding:0;border:none;outline:none;opacity:0.01;pointer-events:none;z-index:999999;";
+          doc.body.appendChild(el);
+          el.focus({ preventScroll: true });
+          el.select();
+          const ok = doc.execCommand("copy");
+          doc.body.removeChild(el);
+          return Boolean(ok);
+        } catch (e) {
+          return false;
+        }
+      }
+
+      async function copyTextDirect(text) {
+        const clipboards = [];
+        try {
+          if (window.top && window.top.navigator && window.top.navigator.clipboard && window.top.navigator.clipboard.writeText) {
+            clipboards.push(window.top.navigator.clipboard);
+          }
+        } catch (e) {}
+        try {
+          if (window.parent && window.parent.navigator && window.parent.navigator.clipboard && window.parent.navigator.clipboard.writeText) {
+            if (!clipboards.includes(window.parent.navigator.clipboard)) {
+              clipboards.push(window.parent.navigator.clipboard);
+            }
+          }
+        } catch (e) {}
+        if (navigator.clipboard && navigator.clipboard.writeText && !clipboards.includes(navigator.clipboard)) {
+          clipboards.push(navigator.clipboard);
+        }
+
+        for (const cb of clipboards) {
+          try {
+            await cb.writeText(text);
+            return true;
+          } catch (e) {}
+        }
+
+        try {
+          if (window.top && window.top.document && execCopyInDoc(window.top.document, text)) return true;
+        } catch (e) {}
+        try {
+          if (window.parent && window.parent.document && execCopyInDoc(window.parent.document, text)) return true;
+        } catch (e) {}
+        return execCopyInDoc(document, text);
+      }
+
+      function showManualCopyModal(text, count) {
+        $("#awm_chat_history_manual_copy_modal").remove();
+        const dialog = $("<dialog>", {
+          id: "awm_chat_history_manual_copy_modal",
+          class: "awm-chat-history-dialog",
+          open: true,
+          css: {
+            "z-index": 30005,
+            position: "fixed",
+            top: "50%",
+            left: "50%",
+            transform: "translate(-50%, -50%)",
+            margin: "0",
+            width: "90vw",
+            "max-width": "520px",
+            padding: "16px"
+          }
+        });
+        const body = $("<div>", { class: "popup-body" });
+        body.append(
+          $("<div>", { class: "popup-content" }).append(
+            $("<h3>").text(`当前环境拦截了自动复制，请手动复制（共 ${count} 条）`),
+            $("<textarea>", {
+              css: {
+                width: "100%",
+                height: "220px",
+                "margin-top": "10px",
+                padding: "8px",
+                "font-size": "0.9em",
+                "border-radius": "6px"
+              }
+            }).val(text)
+          )
+        );
+        const controls = $("<div>", { class: "popup-controls" });
+        const closeBtn = $("<div>", {
+          class: "menu_button interactable",
+          text: "关闭",
+          click: () => dialog.remove()
+        });
+        controls.append(closeBtn);
+        body.append(controls);
+        dialog.append(body);
+        $("body").append(dialog);
+        dialog.find("textarea").focus().select();
+      }
+
+      menuBtn.on("click", () => {
+        $("#options").hide();
+        let listContainer;
+        let modal = $("#awm_chat_history_manager_modal");
+        if (modal.length) {
+          modal.show();
+          listContainer = $("#awm_chat_history_message_list");
+          return;
+        }
+
+        modal = $("<div>", {
+          id: "awm_chat_history_manager_modal",
+          class: "popup",
+          css: {
+            position: "absolute",
+            top: "0",
+            left: "0",
+            right: "0",
+            bottom: "0",
+            margin: "auto",
+            display: "flex",
+            "flex-direction": "column",
+            "align-items": "stretch",
+            "justify-content": "flex-start",
+            "z-index": 9999,
+            padding: "0",
+            background: "var(--SmartThemeBlurTintColor)",
+            "backdrop-filter": "blur(var(--SmartThemeBlurStrength))",
+            "box-shadow": "0 0 14px var(--black70a)",
+            border: "1px solid var(--SmartThemeBorderColor)",
+            "border-radius": "10px",
+            width: "var(--sheldWidth)",
+            "max-height": "90vh",
+            "min-height": "250px",
+            overflow: "hidden",
+            color: "var(--SmartThemeBodyColor)",
+            "font-family": "var(--mainFontFamily)",
+            "font-size": "var(--mainFontSize)"
+          }
+        });
+
+        modal.append(
+          "<style>@media screen and (max-width: 999px){#awm_chat_history_manager_modal{position:fixed !important;top:0 !important;left:0 !important;right:0 !important;bottom:0 !important;transform:none !important;margin:0 !important;width:100% !important;max-width:none !important;height:100vh !important;max-height:100vh !important;min-height:100vh !important;overflow-y:auto !important;border-radius:0 !important;border:none !important;box-shadow:none !important}#awm_chat_history_manager_modal .floating_panel_close{top:10px !important;right:10px !important;z-index:10005 !important;font-size:22px !important;background:rgba(0,0,0,.2) !important;border-radius:50% !important;padding:5px !important;width:32px !important;height:32px !important;display:flex !important;align-items:center !important;justify-content:center !important;opacity:.8 !important}#awm_chat_history_manager_modal>div:first-of-type{padding-right:45px !important;justify-content:flex-start !important;flex-wrap:wrap !important;gap:5px !important}#awm_chat_history_manager_modal>div:nth-of-type(2){padding-right:40px !important}#awm_chat_history_manager_modal .menu_button{padding:3px 8px !important;margin:2px !important;font-size:.85em !important}#awm_chat_history_manager_modal #awm_chat_history_message_list{flex:1 1 auto !important;max-height:none !important;overflow-y:auto !important}.awm-chat-history-dialog{position:fixed !important;top:40vh !important;left:50% !important;transform:translate(-50%, -50%) !important;margin:0 !important;max-height:90vh !important;overflow-y:auto !important;background:var(--SmartThemeBlurTintColor) !important;-webkit-backdrop-filter:blur(var(--SmartThemeBlurStrength)) !important;backdrop-filter:blur(var(--SmartThemeBlurStrength)) !important;border:1px solid var(--SmartThemeBorderColor) !important;border-radius:8px !important;color:var(--SmartThemeBodyColor) !important}.awm-chat-history-dialog .popup-content{max-width:100% !important;padding:10px !important}.awm-chat-history-dialog .popup-content h3{font-size:1.1em !important;margin:8px 0 !important}.awm-chat-history-dialog .popup-controls{display:flex !important;flex-wrap:wrap !important;justify-content:center !important;padding:8px !important}.awm-chat-history-dialog .popup-controls .menu_button{margin:5px 8px !important;min-width:70px !important}.awm-chat-history-dialog .popup-input{margin:12px auto !important;display:block !important}}.awm-chat-history-dialog{position:fixed !important;top:50% !important;left:50% !important;transform:translate(-50%, -50%) !important;margin:0 !important;max-height:90vh !important;overflow-y:auto !important;z-index:30000 !important;background:var(--SmartThemeBlurTintColor) !important;-webkit-backdrop-filter:blur(var(--SmartThemeBlurStrength)) !important;backdrop-filter:blur(var(--SmartThemeBlurStrength)) !important;border:1px solid var(--SmartThemeBorderColor) !important;border-radius:8px !important;color:var(--SmartThemeBodyColor) !important;box-shadow:0 0 14px var(--black70a) !important}.awm-chat-history-dialog .popup-content{padding:16px !important}.awm-chat-history-dialog .popup-controls{padding:10px 16px 16px !important;display:flex !important;justify-content:center !important;gap:16px !important}.awm-chat-history-dialog .popup-input{margin:16px auto !important;display:block !important}@media screen and (min-width: 1000px){#awm_chat_history_insert_modal,#awm_chat_history_delete_confirm,#awm_chat_history_move_confirm{width:400px !important;max-width:400px !important;min-width:400px !important;padding:20px !important}#awm_chat_history_insert_modal textarea{width:100% !important;min-height:120px !important;padding:8px !important}#awm_chat_history_insert_modal select,#awm_chat_history_insert_modal input{padding:5px 8px !important;margin-bottom:12px !important}#awm_chat_history_delete_confirm .popup-body,#awm_chat_history_move_confirm .popup-body{width:100% !important}#awm_chat_history_delete_confirm .popup-content,#awm_chat_history_move_confirm .popup-content{text-align:center !important}#awm_chat_history_delete_confirm h3,#awm_chat_history_move_confirm h3{font-size:16px !important;margin:10px 0 !important}.awm-chat-history-dialog .menu_button{padding:6px 18px !important;min-width:90px !important}}</style>"
+        );
+
+        const toolbar = $("<div>", {
+          css: {
+            display: "flex",
+            "align-items": "center",
+            "justify-content": "center",
+            padding: "8px 16px 4px 16px",
+            "border-bottom": "1px solid var(--SmartThemeBorderColor)",
+            background: "none",
+            "user-select": "none",
+            gap: "8px",
+            position: "relative",
+            "z-index": 1,
+            "flex-wrap": "wrap"
+          }
+        });
+
+        const btnStyle = {
+          background: "var(--SmartThemeBlurTintColor)",
+          color: "var(--SmartThemeBodyColor)",
+          border: "1px solid var(--SmartThemeBorderColor)",
+          "border-radius": "5px",
+          padding: "4px 10px",
+          "font-size": "0.9em",
+          cursor: "pointer",
+          "font-weight": "bold",
+          transition: "background 0.2s",
+          margin: "2px"
+        };
+
+        const btnSelectAll = $("<button>", { text: "全选", class: "menu_button", css: btnStyle });
+        const btnInvert = $("<button>", { text: "反选", class: "menu_button", css: btnStyle });
+        const btnRange = $("<button>", { text: "连选", class: "menu_button", css: btnStyle });
+        const btnShow = $("<button>", { text: "显示", class: "menu_button", css: btnStyle });
+        const btnHide = $("<button>", { text: "隐藏", class: "menu_button", css: btnStyle });
+        const btnMove = $("<button>", { text: "移动", class: "menu_button", css: btnStyle });
+        const btnInsert = $("<button>", { text: "插入", class: "menu_button", css: btnStyle });
+        const btnCopy = $("<button>", { text: "复制", class: "menu_button", css: btnStyle });
+        const btnExport = $("<button>", { text: "导出", class: "menu_button", css: btnStyle });
+        const btnDelete = $("<button>", {
+          text: "删除",
+          class: "menu_button",
+          css: {
+            ...btnStyle,
+            background: "var(--crimson70a)",
+            border: "none"
+          },
+          mouseenter: function () {
+            $(this).css("background", "var(--fullred)");
+          },
+          mouseleave: function () {
+            $(this).css("background", "var(--crimson70a)");
+          }
+        });
+
+        const btnJump=$('<button>',{text:'跳转选中楼层',class:'menu_button',css:btnStyle});
+        const btnPrevious=$('<button>',{text:'上一个选中楼层',class:'menu_button',css:btnStyle});
+        const btnNext=$('<button>',{text:'下一个选中楼层',class:'menu_button',css:btnStyle});
+        let lastJump=-1;
+        const jump=async direction=>{
+          const ids=listContainer.find('.awm-chat-history-checkbox:checked').map(function(){return Number($(this).data('message-id'));}).get().sort((a,b)=>a-b);
+          if(!ids.length)return toastr.warning('请先勾选楼层');
+          const target=direction<0?([...ids].reverse().find(id=>id<lastJump)??ids.at(-1)):(ids.find(id=>id>lastJump)??ids[0]);
+          try{await jumpToFloor(target);lastJump=target;modal.hide();}catch(e){toastr.warning(e.message);}
+        };
+        btnJump.on('click',()=>jump(1));btnPrevious.on('click',()=>jump(-1));btnNext.on('click',()=>jump(1));
+        toolbar.append(btnJump,btnPrevious,btnNext);
+        toolbar.append(btnSelectAll, btnInvert, btnRange, btnShow, btnHide, btnMove, btnInsert, btnCopy, btnExport, btnDelete);
+        modal.append(toolbar);
+
+        const title = $("<div>", {
+          css: {
+            width: "100%",
+            padding: "0 16px",
+            "font-size": "1.2em",
+            "font-weight": "bold",
+            "letter-spacing": "1px",
+            color: "var(--SmartThemeQuoteColor)",
+            background: "none",
+            "user-select": "none",
+            position: "relative",
+            "text-align": "center",
+            "margin-top": "4px",
+            "margin-bottom": "4px"
+          }
+        }).text("聊天记录管理");
+        modal.append(title);
+
+        const closeBtn = $("<button>", {
+          html: '<i class="fa fa-times"></i>',
+          class: "floating_panel_close",
+          css: {
+            position: "absolute",
+            top: "14px",
+            right: "18px",
+            "font-size": "20px",
+            background: "transparent",
+            border: "none",
+            cursor: "pointer",
+            color: "var(--SmartThemeBodyColor)",
+            "z-index": 10002,
+            transition: "opacity 0.2s",
+            opacity: 0.6
+          },
+          mouseenter: function () {
+            $(this).css("opacity", 1);
+          },
+          mouseleave: function () {
+            $(this).css("opacity", 0.6);
+          },
+          click: () => modal.hide()
+        });
+        modal.append(closeBtn);
+
+        listContainer = $("<div>", {
+          id: "awm_chat_history_message_list",
+          class: "scrollableInnerFull",
+          css: {
+            flex: "1 1 auto",
+            padding: "8px 12px 16px 12px",
+            "overflow-y": "auto",
+            background: "none",
+            "min-height": "120px",
+            "max-height": "calc(80vh - 100px)"
+          }
+        });
+        modal.append(listContainer);
+        renderMessageList(listContainer);
+        $("body").append(modal);
+
+        // 全选
+        btnSelectAll.on("click", function () {
+          const boxes = listContainer.find(".awm-chat-history-checkbox");
+          const allChecked = boxes.length > 0 && boxes.filter(":checked").length === boxes.length;
+          boxes.prop("checked", !allChecked);
+        });
+
+        // 反选
+        btnInvert.on("click", function () {
+          listContainer.find(".awm-chat-history-checkbox").each(function () {
+            $(this).prop("checked", !$(this).prop("checked"));
+          });
+        });
+
+        // 连选
+        btnRange.on("click", function () {
+          const boxes = listContainer.find(".awm-chat-history-checkbox");
+          const checked = boxes.filter(":checked");
+          if (checked.length !== 2) return void toastr.warning("请先选中两条消息再连选");
+          const idx1 = boxes.index(checked[0]);
+          const idx2 = boxes.index(checked[1]);
+          if (idx1 === -1 || idx2 === -1) return;
+          boxes.slice(Math.min(idx1, idx2), Math.max(idx1, idx2) + 1).prop("checked", true);
+        });
+
+        // 隐藏
+        btnHide.on("click", async function () {
+          const checked = listContainer.find(".awm-chat-history-checkbox:checked");
+          if (checked.length === 0) return void toastr.warning("请先选择要隐藏的消息");
+          const ids = checked.map(function () { return $(this).data("message-id"); }).get();
+          if (ids.length === 0) return;
+          ids.sort((a, b) => a - b);
+          const ranges = [];
+          let start = ids[0], end = ids[0];
+          for (let i = 1; i <= ids.length; i++) {
+            if (ids[i] === end + 1) end = ids[i];
+            else {
+              ranges.push(start === end ? `${start}` : `${start}-${end}`);
+              start = end = ids[i];
+            }
+          }
+          let ok = 0, fail = 0;
+          for (const range of ranges) {
+            try { await triggerSlash(`/hide ${range}`); ok++; } catch (e) { fail++; }
+          }
+          if (ok) { toastr.success(`已隐藏${ok}段消息`); renderMessageList(listContainer); }
+          if (fail) toastr.error(`有${fail}段消息隐藏失败`);
+        });
+
+        // 显示
+        btnShow.on("click", async function () {
+          const checked = listContainer.find(".awm-chat-history-checkbox:checked");
+          if (checked.length === 0) return void toastr.warning("请先选择要显示的消息");
+          const ids = checked.map(function () { return $(this).data("message-id"); }).get();
+          if (ids.length === 0) return;
+          ids.sort((a, b) => a - b);
+          const ranges = [];
+          let start = ids[0], end = ids[0];
+          for (let i = 1; i <= ids.length; i++) {
+            if (ids[i] === end + 1) end = ids[i];
+            else {
+              ranges.push(start === end ? `${start}` : `${start}-${end}`);
+              start = end = ids[i];
+            }
+          }
+          let ok = 0, fail = 0;
+          for (const range of ranges) {
+            try { await triggerSlash(`/unhide ${range}`); ok++; } catch (e) { fail++; }
+          }
+          if (ok) { toastr.success(`已显示${ok}段消息`); renderMessageList(listContainer); }
+          if (fail) toastr.error(`有${fail}段消息显示失败`);
+        });
+
+        // 删除
+        btnDelete.on("click", function () {
+          const checked = listContainer.find(".awm-chat-history-checkbox:checked");
+          if (checked.length === 0) return void toastr.warning("请先选择要删除的消息");
+          const ids = checked.map(function () { return $(this).data("message-id"); }).get();
+          if (ids.length === 0) return;
+          $("#awm_chat_history_delete_confirm").remove();
+          const dialog = $("<dialog>", {
+            id: "awm_chat_history_delete_confirm",
+            class: "awm-chat-history-dialog",
+            open: true,
+            css: {
+              "z-index": 20001,
+              position: "fixed",
+              top: 0.4 * window.innerHeight + "px",
+              left: "50%",
+              transform: "translate(-50%, -50%)",
+              margin: "0",
+              "max-width": "95vw",
+              width: "auto"
+            }
+          });
+          const body = $("<div>", { class: "popup-body" });
+          body.append(
+            $("<div>", { class: "popup-content" }).append(
+              $("<h3>").text(`确定要删除选中的${ids.length}条消息吗？`),
+              $("<div>").text("此操作不可撤销！")
+            )
+          );
+          const controls = $("<div>", { class: "popup-controls" });
+          const okBtn = $("<div>", {
+            class: "popup-button-ok menu_button result-control menu_button_default interactable",
+            text: "是",
+            tabindex: 0,
+            css: { display: "inline-block", margin: "0 12px" },
+            click: async function () {
+              dialog.remove();
+              try {
+                await deleteChatMessages(ids);
+                toastr.success("删除成功");
+                renderMessageList(listContainer);
+              } catch (e) {
+                toastr.error("删除失败");
+              }
+            }
+          });
+          const cancelBtn = $("<div>", {
+            class: "popup-button-cancel menu_button result-control interactable",
+            text: "否",
+            tabindex: 0,
+            css: { display: "inline-block", margin: "0 12px" },
+            click: function () { dialog.remove(); }
+          });
+          controls.append(okBtn, cancelBtn);
+          body.append(controls);
+          dialog.append(body);
+          dialog.on("keydown", function (e) { if (e.key === "Escape") dialog.remove(); });
+          $("body").append(dialog);
+        });
+
+        // 插入
+        btnInsert.on("click", function () {
+          if ($("#awm_chat_history_insert_modal").length) return void $("#awm_chat_history_insert_modal").show();
+          const dialog = $("<div>", {
+            id: "awm_chat_history_insert_modal",
+            class: "awm-chat-history-dialog",
+            css: {
+              position: "fixed",
+              top: 0.4 * window.innerHeight + "px",
+              left: "50%",
+              transform: "translate(-50%, -50%)",
+              "z-index": 20001,
+              margin: "0",
+              background: "var(--SmartThemeBlurTintColor)",
+              "box-shadow": "0 0 14px var(--black70a)",
+              border: "1px solid var(--SmartThemeBorderColor)",
+              "border-radius": "10px",
+              padding: "16px 24px 12px 24px",
+              width: "auto",
+              "min-width": "280px",
+              "max-width": "90vw",
+              "max-height": "85vh",
+              "overflow-y": "auto",
+              color: "var(--SmartThemeBodyColor)",
+              "font-family": "var(--mainFontFamily)",
+              "font-size": "var(--mainFontSize)"
+            }
+          });
+          dialog.append(
+            $("<div>", {
+              text: "插入新消息",
+              css: { "font-weight": "bold", "font-size": "1.1em", color: "var(--SmartThemeQuoteColor)", "margin-bottom": "12px" }
+            })
+          );
+          const roleSel = $("<select>", { css: { "margin-bottom": "12px", width: "100%", padding: "4px", "font-size": "1em" } })
+            .append('<option value="user">user</option>', '<option value="assistant">assistant</option>');
+          dialog.append($("<div>").append("角色: ", roleSel));
+          const textArea = $("<textarea>", { placeholder: "请输入消息内容", css: { width: "100%", "min-height": "60px", "margin-bottom": "12px", "font-size": "1em", padding: "4px" } });
+          dialog.append($("<div>").append("内容: ", textArea));
+          const posInput = $("<input>", { type: "number", min: 0, step: 1, val: 0, css: { width: "80px", "margin-bottom": "12px", "font-size": "1em", padding: "4px" } });
+          dialog.append($("<div>").append("插入到编号: ", posInput));
+          const controls = $("<div>", { css: { "text-align": "center", "margin-top": "16px", display: "flex", "justify-content": "center", gap: "12px" } });
+          const okBtn = $("<button>", { text: "插入", class: "menu_button", css: { background: "var(--okGreen70a)", "min-width": "80px" } });
+          const cancelBtn = $("<button>", { text: "取消", class: "menu_button", css: { background: "var(--crimson70a)", "min-width": "80px" } });
+          controls.append(okBtn, cancelBtn);
+          dialog.append(controls);
+          $("body").append(dialog);
+          cancelBtn.on("click", () => dialog.hide());
+          okBtn.on("click", async () => {
+            const role = roleSel.val() === "assistant" ? "assistant" : "user";
+            const message = String(textArea.val());
+            const insertAt = Number(posInput.val());
+            if (message && !isNaN(insertAt)) {
+              try {
+                await createChatMessages([{ role, message }], { insert_at: insertAt });
+                toastr.success("插入成功");
+                dialog.hide();
+                renderMessageList(listContainer);
+              } catch (e) {
+                toastr.error("插入失败");
+              }
+            } else {
+              toastr.warning("请填写完整");
+            }
+          });
+        });
+
+        // 复制
+        btnCopy.on("click", async function () {
+          const selected = listContainer.find(".awm-chat-history-checkbox:checked");
+          if (selected.length === 0) return void toastr.warning("请先选择要复制的消息");
+          const ids = selected.map(function () { return Number($(this).data("message-id")); }).get();
+
+          let messages;
+          try {
+            messages = getChatMessages(`0-${getLastMessageId()}`);
+          } catch (e) {
+            return void toastr.error("读取聊天记录失败");
+          }
+
+          const selectedMsgs = messages
+            .filter((msg) => ids.includes(Number(msg.message_id)))
+            .sort((a, b) => Number(a.message_id) - Number(b.message_id));
+
+          const content = selectedMsgs.map((msg) => msg.message ?? "").join("\n\n");
+          if (!content) return void toastr.warning("没有可复制的消息内容");
+
+          const copied = await copyTextDirect(content);
+          if (copied) {
+            toastr.success(`已复制${selectedMsgs.length}条消息`);
+          } else {
+            showManualCopyModal(content, selectedMsgs.length);
+          }
+        });
+
+        // 导出 TXT
+        btnExport.on("click", function () {
+          const selected = listContainer.find(".awm-chat-history-checkbox:checked");
+          if (selected.length === 0) return void toastr.warning("请先选择要导出的消息");
+          const ids = selected.map(function () { return Number($(this).data("message-id")); }).get();
+
+          let messages;
+          try {
+            messages = getChatMessages(`0-${getLastMessageId()}`);
+          } catch (e) {
+            return void toastr.error("读取聊天记录失败");
+          }
+
+          const selectedMsgs = messages
+            .filter((msg) => ids.includes(Number(msg.message_id)))
+            .sort((a, b) => Number(a.message_id) - Number(b.message_id));
+
+          if (selectedMsgs.length === 0) return void toastr.warning("没有可导出的消息内容");
+
+          const txtContent = selectedMsgs
+            .map((msg) => {
+              const hiddenTag = msg.is_hidden ? " [已隐藏]" : "";
+              return `#${msg.message_id}${hiddenTag} [${msg.role}] ${msg.name || ""}:\n${msg.message ?? ""}`;
+            })
+            .join("\n\n----------------------------------------\n\n");
+
+          try {
+            const blob = new Blob(["\uFEFF" + txtContent], { type: "text/plain;charset=utf-8" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            const now = new Date();
+            const pad = (n) => String(n).padStart(2, "0");
+            const timestamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+            a.href = url;
+            a.download = `聊天记录导出_${selectedMsgs.length}条_${timestamp}.txt`;
+            a.style.display = "none";
+            document.body.appendChild(a);
+            a.click();
+            setTimeout(() => {
+              document.body.removeChild(a);
+              URL.revokeObjectURL(url);
+            }, 500);
+            toastr.success(`已导出 ${selectedMsgs.length} 条消息为 TXT`);
+          } catch (err) {
+            toastr.error("导出 TXT 失败");
+          }
+        });
+
+        // 移动
+        btnMove.on("click", function () {
+          const checked = listContainer.find(".awm-chat-history-checkbox:checked");
+          if (checked.length === 0) return void toastr.warning("请先选择要移动的消息");
+          const ids = checked.map(function () { return $(this).data("message-id"); }).get();
+          if (ids.length === 0) return;
+          ids.sort((a,b)=>a-b);
+          if(ids.some((id,i)=>i>0&&id!==ids[i-1]+1))return toastr.warning('移动操作请连续勾选楼层，避免移动未选消息');
+          $("#awm_chat_history_move_confirm").remove();
+          const dialog = $("<dialog>", {
+            id: "awm_chat_history_move_confirm",
+            class: "awm-chat-history-dialog",
+            open: true,
+            css: {
+              "z-index": 20001,
+              position: "fixed",
+              top: 0.4 * window.innerHeight + "px",
+              left: "50%",
+              transform: "translate(-50%, -50%)",
+              margin: "0",
+              "max-width": "95vw",
+              width: "auto"
+            }
+          });
+          const body = $("<div>", { class: "popup-body" });
+          body.append(
+            $("<div>", { class: "popup-content" }).append(
+              $("<h3>").text(`将选中的${ids.length}条消息移动到哪一楼之前？`),
+              $("<div>").text("请输入目标楼层号（0为最前，最大为最后一楼+1）")
+            )
+          );
+          const input = $("<input>", {
+            type: "number",
+            min: 0,
+            step: 1,
+            class: "popup-input text_pole result-control",
+            css: { width: "120px", "font-size": "1em", margin: "16px auto", display: "block", "text-align": "center" },
+            val: 0
+          });
+          body.append(input);
+          const controls = $("<div>", { class: "popup-controls" });
+          const okBtn = $("<div>", {
+            class: "popup-button-ok menu_button result-control menu_button_default interactable",
+            text: "是",
+            tabindex: 0,
+            css: { display: "inline-block", margin: "0 12px" },
+            click: async function () {
+              const target = Number(input.val());
+              if (isNaN(target) || target < 0) return void toastr.warning("请输入有效的楼层号");
+              let start, end;
+              dialog.remove();
+              if (ids.length === 1) {
+                start = ids[0];
+                end = ids[0] + 1;
+              } else {
+                ids.sort((a, b) => a - b);
+                start = ids[0];
+                end = ids[ids.length - 1] + 1;
+              }
+              try {
+                await rotateChatMessages(target, start, end);
+                toastr.success("移动成功");
+                renderMessageList(listContainer);
+              } catch (e) {
+                toastr.error("移动失败");
+              }
+            }
+          });
+          const cancelBtn = $("<div>", {
+            class: "popup-button-cancel menu_button result-control interactable",
+            text: "否",
+            tabindex: 0,
+            css: { display: "inline-block", margin: "0 12px" },
+            click: function () { dialog.remove(); }
+          });
+          controls.append(okBtn, cancelBtn);
+          body.append(controls);
+          dialog.append(body);
+          dialog.on("keydown", function (e) { if (e.key === "Escape") dialog.remove(); });
+          $("body").append(dialog);
+          input.focus();
+        });
+      });
+
+      if(anchor.length)menuBtn.insertBefore(anchor);else $('.options-content').append(menuBtn);
+    }
+  }, 1000);
+});

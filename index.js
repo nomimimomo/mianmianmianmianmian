@@ -2408,19 +2408,21 @@
         if(!mmFeatures().search){root.getElementById('awmPresetSearchButton')?.remove();return;}
         // Use the prompt-list title row, alongside BaiBai's search when installed.
         const header=root.querySelector('#completion_prompt_manager .completion_prompt_manager_list_head');
+        const mount=header?.querySelector('.bai-bai-preset-list-head-actions,.awm-compat-preset-list-head-actions')||header?.querySelector('.prompt_manager_prompt_tokens')||header;
         const buttons=[...root.querySelectorAll('#awmPresetSearchButton')];
-        const existing=buttons.find(button=>button.parentElement===header);
+        const existing=buttons.find(button=>button.parentElement===mount);
         buttons.forEach(button=>{if(button!==existing)button.remove();});
         if(!header||existing)return;
-        const button=root.createElement('button');button.id='awmPresetSearchButton';button.type='button';button.textContent='🔎';
+        const button=root.createElement('button');button.id='awmPresetSearchButton';button.type='button';button.textContent='';
         button.title='搜索当前预设';button.setAttribute('aria-label','搜索当前预设');
         // Prevent a pointer press from blurring quick-edit before the guarded modal handoff.
         button.addEventListener('pointerdown',event=>{event.preventDefault();event.stopPropagation();});
         button.addEventListener('mousedown',event=>{event.preventDefault();event.stopPropagation();});
         for(const type of ['pointerup','mouseup','keydown','keyup'])button.addEventListener(type,event=>event.stopPropagation());
         button.onclick=event=>{event.preventDefault();event.stopPropagation();mmPresetSearchOpen();};
-        button.className='menu_button interactable';
-        header.append(button);
+        button.className='menu_button fa-solid fa-magnifying-glass interactable';
+        button.style.cssText='flex:0 0 auto;margin:0;display:inline-flex;align-items:center;justify-content:center';
+        mount.append(button);
     }
     let mmPresetSearchObserver=null;
     function mmPresetSearchWatch() {
@@ -5372,6 +5374,7 @@
         mmWatchPersonaTags();
         mmInitInlineEditing();
         mmPresetSearchWatch();
+        import('./vendor/selected-tools.js').catch(error=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败',error));
         mmInjectExtensionSettings();
         mmBackupIdleInit();
         mmBackupSchedule(true);
