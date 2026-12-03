@@ -13,9 +13,9 @@ toolbarStyle.textContent=`
 #awm_chat_history_manager_modal .awm-history-toolbar{gap:6px!important;flex-wrap:wrap!important;flex:none;min-width:0}
 #awm_chat_history_manager_modal .awm-history-toolbar>button.menu_button{
  display:inline-flex!important;align-items:center!important;justify-content:center!important;
- flex:0 0 auto!important;box-sizing:border-box!important;width:3.5em!important;min-width:3.5em!important;max-width:none!important;
- height:34px!important;min-height:34px!important;padding:0 8px!important;margin:0!important;
- white-space:nowrap!important;word-break:normal!important;overflow-wrap:normal!important;writing-mode:horizontal-tb!important;
+ flex:0 0 auto!important;box-sizing:border-box!important;width:2.4em!important;min-width:2.4em!important;max-width:none!important;
+ height:3.6em!important;min-height:3.6em!important;padding:6px 0!important;margin:0!important;
+ white-space:nowrap!important;word-break:normal!important;overflow-wrap:normal!important;writing-mode:vertical-rl!important;text-orientation:upright!important;
  font-size:.9em!important;line-height:1.2!important;border-radius:5px!important;
 }
 `;
