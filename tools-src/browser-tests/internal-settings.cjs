@@ -15,12 +15,14 @@ const repo=require('node:path').resolve(__dirname,'../..');
  const source=fs.readFileSync(repo+'/index.js','utf8');const render=source.slice(source.indexOf('    function renderPanelSettings(main)'),source.indexOf('    // BEGIN V9.7 isolated backup cleaner.'));
  await page.evaluate(code=>{const root=document,hostWindow=window;const awmLayoutBindSettings=()=>{},bindDataSettings=()=>{},mmBackupBind=()=>{};eval(code+';window.renderSettings=()=>renderPanelSettings(document.getElementById("awmMain"));');renderSettings();},render);
  await page.waitForFunction(()=>document.querySelector('#awmMain [data-awm-extra-setting=showModelInChat]').checked);
- assert.equal(await page.locator('#extensions_settings [data-awm-extra-setting]').count(),0);
- assert.equal(await page.locator('#awmMain [data-awm-extra-setting]').count(),15);
+ assert.equal(await page.locator('#extensions_settings [data-awm-extra-setting]').count(),1);
+ assert.equal(await page.locator('#awmMain [data-awm-extra-setting]').count(),14);
+ const mask=page.locator('#awmMaskEnabled');assert.equal(await mask.locator('xpath=..').textContent(),'打码');assert.equal(await mask.locator('xpath=../preceding-sibling::*[1]').locator('#awmInlineEditEnabled').count(),1,'mask switch immediately after prose editor');await mask.check();assert.equal(await page.evaluate(()=>settings.maskHelperEnabled),true);
+ assert.ok(!source.includes('data-page="mask"'),'no masking page');assert.ok(!source.includes('在设置中启用截图打码'),'no masking placeholder');assert.ok(source.includes('data-page="worldbook">书</button>'),'short book tab');
  const home=page.locator('#awmMain [data-awm-extra-setting="homeChatGroupingEnabled"]');
  assert.equal(await home.locator('xpath=ancestor::section').locator('h3').textContent(),'聊天与首页');
  assert.equal(await home.locator('xpath=ancestor::section').locator('input').first().getAttribute('data-awm-extra-setting'),'homeChatGroupingEnabled');
- for(const key of ['homeChatGroupingEnabled','maskHelperEnabled','worldbookOrganizerEnabled','greetingManagerEnabled']){const field=page.locator('#awmMain [data-awm-extra-setting="'+key+'"]');await field.check();assert.equal(await page.evaluate(key=>settings[key],key),true);await page.evaluate(()=>renderSettings());assert.equal(await page.locator('#awmMain [data-awm-extra-setting="'+key+'"]').isChecked(),true);}
+ for(const key of ['homeChatGroupingEnabled','worldbookOrganizerEnabled','greetingManagerEnabled']){const field=page.locator('#awmMain [data-awm-extra-setting="'+key+'"]');await field.check();assert.equal(await page.evaluate(key=>settings[key],key),true);await page.evaluate(()=>renderSettings());assert.equal(await page.locator('#awmMain [data-awm-extra-setting="'+key+'"]').isChecked(),true);}
  for(const [width,height,two]of [[1000,600,true],[360,800,false],[600,400,false],[1000,1200,false]]){
   await page.setViewportSize({width,height});
   const primary=await page.locator('#awmMain>.awm-settings-primary').boundingBox(),tools=await page.locator('#awmMain>.awm-extra-tools-settings').boundingBox();
@@ -29,6 +31,6 @@ const repo=require('node:path').resolve(__dirname,'../..');
  }
  await page.locator('[data-awm-extra-setting="showModelInChat"]').uncheck();assert.equal(await page.evaluate(()=>settings.showModelInChat),false);
  await page.evaluate(()=>renderSettings());await page.waitForFunction(()=>document.querySelector('#awmMain [data-awm-extra-setting="showModelInChat"]').checked===false);
- assert.equal(await page.locator('#awmMain [data-awm-extra-setting]').count(),15);assert.deepEqual(errors,[]);
- console.log('PASS: internal settings only, 15 bound switches, home switch first in Chat/Home, mask/world/branch enable saved only in Settings, landscape two columns, portrait/narrow single column, no horizontal overflow, persisted state on page rebuild');
+ assert.equal(await page.locator('#awmMain [data-awm-extra-setting]').count(),14);assert.deepEqual(errors,[]);
+ console.log('PASS: internal settings only, 14 internal tool switches plus native mask under prose editor, home switch first in Chat/Home, mask/world/branch enable saved only in Settings, landscape two columns, portrait/narrow single column, no horizontal overflow, persisted state on page rebuild');
 }finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

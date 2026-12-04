@@ -22,7 +22,7 @@ export function extractProfileNames(target,card){
    // Unquoted whitespace-separated Chinese nicknames are common in persona YAML.
    if(aliasKey.test(key)&&!/[A-Za-z]/.test(part))for(const word of part.split(/\s+/))add(word);else add(part);
   }
-  for(const part of parentheses){const explicit=part.match(/^([^：:]+)[：:]\s*(.+)$/);if(explicit&&nameKey.test(explicit[1]))parse(explicit[2],explicit[1]);else if(/^[A-Za-z][A-Za-z .'-]{0,39}$/.test(part))parse(part,'alias');}
+  for(const part of parentheses){const explicit=part.match(/^([^：:]+)[：:]\s*(.+)$/);if(explicit&&nameKey.test(explicit[1]))parse(explicit[2],explicit[1]);}
  };
  parse(data.name||target?.name||'','name');if(target?.name!==data.name)parse(target?.name||'','name');
  const visit=(object,depth=0)=>{if(!object||typeof object!=='object'||depth>3)return;for(const [key,value]of Object.entries(object)){if(nameKey.test(key))parse(value,key);else if(value&&typeof value==='object'&&!['character_book','extensions','alternate_greetings'].includes(key))visit(value,depth+1);}};
@@ -45,7 +45,7 @@ function wordsFor(item){
  if(Array.isArray(item.words))return item.words;
  return [...new Set([item.name,...(item.aliases||[])].filter(Boolean))].map(word=>({word,on:item.enabled===true,style:item.style||'text',custom:item.custom||''}));
 }
-export function blockedMaskWords(){return new Set(Object.values(store().entries||{}).flatMap(item=>wordsFor(item).filter(word=>!word.on).map(word=>word.word)));}
+export function blockedMaskWords(){return new Set(Object.values(store().entries||{}).flatMap(item=>[...(item.excluded||[]),...wordsFor(item).filter(word=>!word.on).map(word=>word.word)]));}
 export function boundMaskTargets(){
  const result=new Map(),ctx=context();
  for(const [key,item]of Object.entries(store().entries||{})){
@@ -65,10 +65,13 @@ const css=`
 #awm-cu-mask-binding button{font:inherit;color:inherit;cursor:pointer;box-shadow:none;min-height:0;margin:0}
 #awm-cu-mask-binding .mask-icon{border:0;background:transparent;padding:3px 6px;font-size:17px;border-radius:6px;line-height:1.2}
 #awm-cu-mask-binding .mask-icon:hover{background:var(--soft,#f8f7f5)}
-#awm-cu-mask-binding .mask-list{display:grid;grid-template-columns:minmax(0,1fr);gap:4px 20px}
+#awm-cu-mask-binding .mask-list{display:grid;grid-template-columns:minmax(0,1fr);gap:4px 16px}
 @container (min-width:660px){#awm-cu-mask-binding .mask-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
-#awm-cu-mask-binding .mask-row{display:grid;grid-template-columns:28px minmax(55px,1fr) 98px 72px;align-items:center;gap:7px;min-width:0;padding:5px 2px;border-radius:6px}
-#awm-cu-mask-binding .mask-word{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+@container (min-width:1040px){#awm-cu-mask-binding .mask-list{grid-template-columns:repeat(3,minmax(0,1fr))}}
+#awm-cu-mask-binding .mask-row{display:grid;grid-template-columns:28px minmax(45px,1fr) 94px 64px 22px;align-items:center;gap:6px;min-width:0;padding:5px 2px;border-radius:6px}
+#awm-cu-mask-binding input.mask-word{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;padding-inline:5px}
+#awm-cu-mask-binding .mask-delete{width:22px;height:28px;border:0;background:transparent;padding:0;font-size:18px;line-height:1;border-radius:5px;opacity:.6}
+#awm-cu-mask-binding .mask-delete:hover,#awm-cu-mask-binding .mask-delete:focus-visible{opacity:1;background:var(--soft,#f8f7f5)}
 #awm-cu-mask-binding .mask-switch{position:relative;width:28px;height:16px;min-width:28px;padding:0;border:1px solid var(--line,#c6bdca);border-radius:10px;background:var(--soft,#e6e0e8);transition:background .15s}
 #awm-cu-mask-binding .mask-switch:after{content:'';position:absolute;left:1px;top:1px;width:12px;height:12px;border-radius:50%;background:#fff;box-shadow:0 1px 2px #0003;transition:transform .15s}
 #awm-cu-mask-binding .mask-switch[aria-checked=true]{background:var(--mask-accent);border-color:var(--mask-accent)}
@@ -79,7 +82,7 @@ const css=`
 #awm-cu-mask-binding .mask-field[hidden]{display:none}
 #awm-cu-mask-binding .mask-add{display:flex;gap:6px;margin-top:6px}
 #awm-cu-mask-binding .mask-add[hidden]{display:none}
-@container (max-width:340px){#awm-cu-mask-binding .mask-row{grid-template-columns:28px minmax(40px,1fr) 88px 60px;gap:5px}}
+@container (max-width:340px){#awm-cu-mask-binding .mask-row{grid-template-columns:28px minmax(34px,1fr) 80px 52px 20px;gap:4px}}
 `;
 
 export function mountCuMaskBinding(doc,target,side){
@@ -105,14 +108,18 @@ export function mountCuMaskBinding(doc,target,side){
  const draw=()=>{list.replaceChildren();for(const item of value.words){
   const row=doc.createElement('div');row.className='mask-row';row.dataset.word=item.word;
   const toggle=doc.createElement('button');toggle.type='button';toggle.className='mask-switch';toggle.setAttribute('role','switch');toggle.setAttribute('aria-checked',String(item.on));toggle.setAttribute('aria-label','打码 '+item.word);toggle.onclick=()=>{item.on=!item.on;toggle.setAttribute('aria-checked',String(item.on));save();};
-  const name=doc.createElement('span');name.className='mask-word';name.textContent=item.word;name.title=item.word;
+  const name=doc.createElement('input');name.type='text';name.className='mask-field mask-word';name.value=item.word;name.title='编辑匹配词';name.setAttribute('aria-label','匹配词 '+item.word);name.maxLength=48;
+  name.oninput=()=>name.setCustomValidity('');
+  name.onchange=()=>{const next=name.value.trim();if(next===item.word){name.value=next;return;}if(!next||value.words.some(other=>other!==item&&other.word===next)){name.value=item.word;name.setCustomValidity(next?'这个匹配词已存在':'匹配词不能为空');name.reportValidity();return;}value.excluded=[...new Set([...value.excluded,item.word])].filter(word=>word!==next);item.word=next;save();draw();};
+  name.onkeydown=event=>{if(event.key==='Enter'&&!event.isComposing){event.preventDefault();name.blur();}};
+  const remove=doc.createElement('button');remove.type='button';remove.className='mask-delete';remove.textContent='×';remove.title='删除匹配词';remove.setAttribute('aria-label','删除匹配词 '+item.word);remove.onclick=()=>{value.excluded=[...new Set([...value.excluded,item.word])];value.words=value.words.filter(other=>other!==item);save();draw();};
   const style=doc.createElement('select');style.className='mask-field';style.setAttribute('aria-label',item.word+'的打码样式');for(const [id,text]of styles){const option=doc.createElement('option');option.value=id;option.textContent=text;style.append(option);}style.value=item.style;
   const custom=doc.createElement('input');custom.className='mask-field';custom.value=item.custom||'';custom.setAttribute('aria-label',item.word+'打码为');custom.title='文字或 Emoji，可为这个名字设置不同变体';
   const sync=()=>{custom.hidden=!['text','emoji'].includes(item.style);custom.placeholder=item.style==='emoji'?'🌸':'XX';};
   style.onchange=()=>{item.style=style.value;sync();save();};custom.oninput=()=>{item.custom=custom.value;save();};sync();
-  row.append(toggle,name,style,custom);list.append(row);
+  row.append(toggle,name,style,custom,remove);list.append(row);
  }};
  refresh.onclick=()=>{detect();draw();};plus.onclick=()=>{addLine.hidden=!addLine.hidden;if(!addLine.hidden)input.focus();};
- addLine.onsubmit=event=>{event.preventDefault();for(const word of input.value.split(/[,，、\n]+/).map(word=>word.trim()).filter(Boolean)){if(word.length<=48&&!value.words.some(item=>item.word===word))value.words.push({word,...defaults});}input.value='';save();draw();};
+ addLine.onsubmit=event=>{event.preventDefault();for(const word of input.value.split(/[,，、\n]+/).map(word=>word.trim()).filter(Boolean)){if(word.length<=48&&!value.words.some(item=>item.word===word)){value.excluded=value.excluded.filter(excluded=>excluded!==word);value.words.push({word,...defaults});}}input.value='';save();draw();};
  root.append(heading,list,addLine);anchor.after(root);detect();draw();
 }

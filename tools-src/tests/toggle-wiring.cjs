@@ -27,6 +27,7 @@ async function load(code,context,mocks){
   './upstream/features/state.js':Object.fromEntries(Object.keys(state).map(key=>[key,state[key]])),
   '/script.js':{eventSource:{on:(key,fn)=>events[key]=fn},event_types:{APP_READY:'ready'}},
   './imported-tools.js':{applyGreetingManager:v=>{calls.push(['greetingManagerEnabled',v]);if(failGreeting)throw Error('greeting fixture failure');},applyMaskHelper:v=>calls.push(['maskHelperEnabled',v])},
+  './swipe-manager.js':{applySwipeManager:v=>calls.push(['swipeManagerEnabled',v])},
   './home-groups.js':{applyHomeGroups:v=>calls.push(['homeChatGroupingEnabled',v])},
   './worldbook-organizer.js':{applyWorldbookOrganizer:enabled=>calls.push(['worldbookOrganizerEnabled',enabled])},
   './chat-tools.js':{startChatTools:(_,save,apply)=>{ui.started=true;ui.apply=apply;ui.save=save;ui.bind=()=>ui.binds=(ui.binds||0)+1;return ui.bind;}},

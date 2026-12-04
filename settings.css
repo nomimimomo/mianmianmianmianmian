@@ -233,7 +233,6 @@
  #awmMain.awm-panel-settings{grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));column-gap:24px}
 }
 
-#awmMain.awm-mask-page{display:block;overflow:auto;padding:8px 14px}#awmMain.awm-mask-page #awmMaskHost{min-width:0;max-width:100%}#awm-mask-save-status{font-size:.85em;opacity:.7;margin-inline-start:8px}
 
 /* Embedded manager pages and aligned tool switches. */
 #awmMain.awm-worldbook-page{display:flex;flex-direction:column;padding:0;min-height:0;overflow:hidden}
@@ -250,3 +249,10 @@
 #awmMain.awm-panel-settings .awm-extra-tools-settings input:checked+.awm-switch-track:after{transform:translateX(12px)}
 #awmMain.awm-panel-settings .awm-extra-tools-settings input:focus-visible+.awm-switch-track{outline:2px solid currentColor;outline-offset:3px}
 #awmMain.awm-panel-settings .awm-extra-tools-settings input:disabled+.awm-switch-track{opacity:.5}
+
+/* The fish launcher alone owns the masking status and original glow. */
+@keyframes awm-mask-glow{0%,100%{filter:drop-shadow(0 0 4px #aa88ee88)}50%{filter:drop-shadow(0 0 12px #aa88eeee)}}
+[data-awm-launcher][data-mask-active="true"]{animation:awm-mask-glow 1.6s ease-in-out infinite}
+
+#awmChatBackupDialog .awm-chat-backup-restore{flex:0 0 auto;white-space:nowrap;writing-mode:horizontal-tb;width:auto;min-width:max-content;padding:6px 10px}
+@media(max-width:550px){#awmChatBackupDialog .awm-chat-backup-line{flex-wrap:wrap}#awmChatBackupDialog .awm-chat-backup-toggle{flex:1 1 200px}#awmChatBackupDialog .awm-chat-backup-restore{margin-left:auto}}

@@ -44,3 +44,18 @@
 基础回归：npm test。浏览器夹具在 browser-tests，使用 Playwright / Chrome / jQuery；可通过 AWM_PLAYWRIGHT、AWM_CHROME、AWM_JQUERY 指定本机依赖路径，再运行 node --test --test-concurrency=1 browser-tests/*.cjs。夹具使用测试数据，不连接真实聊天进行写操作。
 
 实际酒馆只读核对：服务器目前仍提供 11.6；本地版本为 11.8。窗口自动控制连接超时，不能把夹具测试宣称为真实酒馆交互验收。安装本版必须包含整个 vendor 目录。
+
+
+## 11.9 最新行为与来源
+
+主打码开关移到酒馆扩展设置中正文编辑下方（settings.html 的 awmMaskEnabled）；无独立打码页、无额外通用设置。C/U 配对支持编辑/删除和排除词持久保存，3/2/1列响应布局。悬浮标的实际长按流程、打码正文、图标及光晕一并验证。名称配对存在 extensionSettings.awmMaskBindingsV1；原截图助手 V1.8 仍作为样式和文本遮罩参考。
+
+重 R 管理使用 swipe-manager.js 和 swipe-history.js，入口是各楼右下版本页码，列表按版本逐条展示。参考 [yantai-echoes](https://github.com/ayan-atelier/yantai-echoes) 的逐楼版本回看，以及用户上传的 st-regen-splice-main.zip（重生成拼接 0.1.37）中 index.js 的 deleteSwipe、native-bin.js 和 native-entry.js 的删除备份/重新插入机制。参考文件解包在任务工作区 references/st-regen-splice-main；原压缩包 C:/Users/User/Downloads/st-regen-splice-main.zip 未修改。没有照搬其浏览器数据库或30天期限。
+
+历史写入 chat_metadata.awmSwipeHistoryV1，retentionDays=3。先将待删正文和版本附带信息存入当前聊天，再回读确认后删除当前版本；删除/切换/恢复后核对保存与显示。楼层使用持久消息ID与当前聊天身份校验，避免楼层移动和重复ID造成错恢复。恢复追加到原楼版本列表并消费该条历史；已存在同样内容则不重复追加。原生删除事件另做快照捕获。过期记录在前端运行且打开聊天/列表时清理，关闭酒馆期间没有后台清理服务。
+
+备份恢复 backup-restore.js 使用已有 /api/backups/chat/download 读取原备份、/api/characters/chats 查重、/api/chats/save 保存新聊天、/api/chats/get 回读核验，不新增后端。完整解析JSONL或聊天JSON，任何损坏行都拒绝部分恢复；新文件赋予新的 integrity，并保存来源说明；不自动切换当前聊天，不删除源备份。
+
+开场白 vendor/greeting-manager.js 本次未修改；之前的预设、首页、聊天管理和世界书能力保留。构建完成须同步 vendor/selected-tools.js。测试使用测试数据，未删除/恢复真实用户聊天。
+
+11.9 最终验证：14 组回归、9 组浏览器交互、构建/语法/差异检查通过；包含连续原生删除两条的历史保留、原生时间/Token/生成耗时标签刷新、长按实际遮罩与光晕、备份恢复为新文件。未操作真实聊天内容，未提交推送。只读核对实际酒馆目前仍为11.8，安装11.9后仍需真实界面验收。

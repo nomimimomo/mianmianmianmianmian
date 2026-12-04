@@ -2,7 +2,7 @@ import * as branchService from './branch-manager.js';
 import {settings,saveExtensionSettings} from './upstream/features/state.js';
 import {createScriptScope} from './script-scope.js';
 import {boundMaskTargets,mountCuMaskBinding} from './mask-bindings.js';
-let greeting=null,mask=null,maskHost=null;
+let greeting=null,mask=null,maskHost=null,maskStarting=null,maskGeneration=0;
 const icons=[new URL('../vendor/mask-idle.png',import.meta.url).href,new URL('../vendor/mask-active.png',import.meta.url).href];globalThis.__awmMaskIcons=icons;
 const sourceUrl=name=>new URL('../vendor/'+name,import.meta.url).href;
 let greetingStarting=null,greetingGeneration=0;
@@ -61,16 +61,23 @@ export async function applyGreetingManager(enabled){
  })();
  try{await greetingStarting;}finally{greetingStarting=null;}
 }
-function updateIcon(){const image=document.querySelector('#awm-launcher-v54 img');if(image)image.src=icons[mask?.api.active()?1:0];}
+function updateIcon(){const active=mask?.api.active()===true;const launcher=document.querySelector('[data-awm-launcher]')||document.getElementById('awm-launcher-v54');const image=launcher?.querySelector('img');if(image)image.src=icons[active?1:0];if(launcher){launcher.dataset.maskActive=String(active);launcher.setAttribute('aria-pressed',String(active));}}
 export async function applyMaskHelper(enabled){
- if(!enabled){if(mask){await mask.api.dispose();mask.scope.dispose();mask=null;}document.getElementById('awm-mask-parking')?.remove();return;}
+ if(!enabled){maskGeneration++;const owned=mask;mask=null;if(owned){try{await owned.api.dispose();}finally{owned.scope.dispose();}}document.getElementById('awm-mask-parking')?.remove();updateIcon();return;}
  if(mask){if(maskHost?.isConnected)mask.api.mount(maskHost);return;}
- if(document.getElementById('mh-root'))throw Error('独立截图打码脚本已运行，请先关闭原脚本再启用内置版');
- const module=await import(sourceUrl('mask-helper.js'));const {blockedMaskWords}=await import('./mask-bindings.js');const scope=createScriptScope();
- try{const api=module.createMaskHelper({...scope.env,icons,boundTargets:boundMaskTargets,blockedWords:blockedMaskWords,status:message=>{const status=document.getElementById('awm-mask-save-status');if(status)status.textContent=message;},onMaskChange:updateIcon});mask={api,scope};const parking=document.createElement('div');parking.id='awm-mask-parking';parking.hidden=true;document.body.append(parking);api.mount(maskHost?.isConnected?maskHost:parking);updateIcon();}catch(error){scope.dispose();throw error;}
+ if(maskStarting)return maskStarting;
+ const generation=maskGeneration;
+ maskStarting=(async()=>{
+  if(document.getElementById('mh-root'))throw Error('独立截图打码脚本已运行，请先关闭原脚本再启用内置版');
+  const module=await import(sourceUrl('mask-helper.js'));const {blockedMaskWords}=await import('./mask-bindings.js');if(generation!==maskGeneration)return;
+  const scope=createScriptScope();
+  try{const api=module.createMaskHelper({...scope.env,icons,boundTargets:boundMaskTargets,blockedWords:blockedMaskWords,status:()=>{},onMaskChange:updateIcon});mask={api,scope};const parking=document.createElement('div');parking.id='awm-mask-parking';parking.hidden=true;document.body.append(parking);api.mount(maskHost?.isConnected?maskHost:parking);updateIcon();}catch(error){scope.dispose();throw error;}
+ })();
+ try{await maskStarting;}finally{maskStarting=null;}
 }
+
 globalThis.__awmMaskMount=host=>{maskHost=host;if(mask)mask.api.mount(host);};
-let toggleBusy=false;globalThis.__awmMaskToggle=async()=>{if(toggleBusy)return;toggleBusy=true;try{if(!mask){await applyMaskHelper(true);settings.maskHelperEnabled=true;saveExtensionSettings();globalThis.__awmBindExtraToolsSettings?.();}mask.api.toggle();updateIcon();}catch(error){globalThis.toastr?.error?.(error.message);}finally{toggleBusy=false;}};
+let toggleBusy=false;globalThis.__awmMaskToggle=async()=>{if(toggleBusy)return;toggleBusy=true;try{if(!mask){settings.maskHelperEnabled=true;saveExtensionSettings();globalThis.__awmBindExtraToolsSettings?.();await applyMaskHelper(true);}if(!mask)throw Error('打码加载期间已关闭，请重新长按');mask.api.toggle();updateIcon();}catch(error){globalThis.toastr?.error?.(error.message);}finally{toggleBusy=false;}};
 globalThis.__awmMountCuMask=mountCuMaskBinding;
 globalThis.addEventListener('awm-mask-bindings-changed',()=>mask?.api.refresh());
 globalThis.addEventListener('awm-mask-state-changed',updateIcon);

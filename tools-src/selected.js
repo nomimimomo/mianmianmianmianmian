@@ -1,3 +1,5 @@
+import './backup-restore.js';
+import {applySwipeManager} from './swipe-manager.js';
 import {applyGreetingManager,applyMaskHelper} from './imported-tools.js';
 import {applyHomeGroups} from './home-groups.js';
 import {applyWorldbookOrganizer} from './worldbook-organizer.js';
@@ -30,7 +32,7 @@ function ensurePopupCleanup(){
 }
 async function applySetting(key){
  if(!ready)return;
- if(key==='greetingManagerEnabled'){await applyGreetingManager(settings.greetingManagerEnabled===true);return;}
+ if(key==='greetingManagerEnabled'){const enabled=settings.greetingManagerEnabled===true;try{await applyGreetingManager(enabled);}finally{await applySwipeManager(enabled);}return;}
  if(key==='homeChatGroupingEnabled'){applyHomeGroups(settings.homeChatGroupingEnabled===true);return;}
  if(key==='maskHelperEnabled'){await applyMaskHelper(settings.maskHelperEnabled===true);return;}
  if(key==='worldbookOrganizerEnabled'){await applyWorldbookOrganizer(settings.worldbookOrganizerEnabled===true);return;}
