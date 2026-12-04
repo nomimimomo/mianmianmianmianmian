@@ -234,3 +234,19 @@
 }
 
 #awmMain.awm-mask-page{display:block;overflow:auto;padding:8px 14px}#awmMain.awm-mask-page #awmMaskHost{min-width:0;max-width:100%}#awm-mask-save-status{font-size:.85em;opacity:.7;margin-inline-start:8px}
+
+/* Embedded manager pages and aligned tool switches. */
+#awmMain.awm-worldbook-page{display:flex;flex-direction:column;padding:0;min-height:0;overflow:hidden}
+#awmWorldbookHost{flex:1;min-width:0;min-height:0;position:relative;overflow:hidden}
+#awmWorldbookStatus:empty{display:none}
+#awmMain .awm-tool-empty{display:grid;justify-items:center;align-content:center;gap:12px;min-height:180px;opacity:.8}
+#awmMain.awm-panel-settings .awm-extra-tools-settings>.awm-extension-card{padding:12px 0;border-bottom:1px solid var(--SmartThemeBorderColor)}
+#awmMain.awm-panel-settings .awm-extra-tools-settings>.awm-extension-card:first-child{padding-top:0}
+#awmMain.awm-panel-settings .awm-extra-tools-settings .awm-extension-toggle{position:relative;gap:10px;min-height:34px!important}
+#awmMain.awm-panel-settings .awm-extra-tools-settings input[type=checkbox]{position:absolute!important;left:0;opacity:0;width:30px!important;height:20px!important;z-index:1;cursor:pointer}
+#awmMain.awm-panel-settings .awm-extra-tools-settings .awm-switch-track{position:relative!important;display:block!important;flex:0 0 30px!important;width:30px;height:18px;border-radius:12px;background:var(--SmartThemeBorderColor,#bbb);transition:background .15s}
+#awmMain.awm-panel-settings .awm-extra-tools-settings .awm-switch-track:after{content:'';position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px #0003;transition:transform .15s}
+#awmMain.awm-panel-settings .awm-extra-tools-settings input:checked+.awm-switch-track{background:var(--SmartThemeQuoteColor,#9c83af)}
+#awmMain.awm-panel-settings .awm-extra-tools-settings input:checked+.awm-switch-track:after{transform:translateX(12px)}
+#awmMain.awm-panel-settings .awm-extra-tools-settings input:focus-visible+.awm-switch-track{outline:2px solid currentColor;outline-offset:3px}
+#awmMain.awm-panel-settings .awm-extra-tools-settings input:disabled+.awm-switch-track{opacity:.5}

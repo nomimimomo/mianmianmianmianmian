@@ -340,7 +340,8 @@ export function normalizeSettings(raw) {
         merged.activeApiChannelId = merged.apiChannels[0]?.id || '';
     }
 
-    if (!['char_with_sub', 'char_only', 'original'].includes(merged.charBookTitleMode)) {
+    if (merged.charBookTitleMode === 'char_only') merged.charBookTitleMode = 'char_with_sub';
+    if (!['char_with_sub', 'original'].includes(merged.charBookTitleMode)) {
         merged.charBookTitleMode = DEFAULT_SETTINGS.charBookTitleMode;
     }
     if (!['alias_with_sub', 'alias_only'].includes(merged.aliasTitleMode)) {

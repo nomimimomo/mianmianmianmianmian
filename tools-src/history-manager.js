@@ -8,7 +8,16 @@ const getChatMessages=()=>liveChat().map((m,i)=>({message_id:i,role:m.is_system?
 const deleteChatMessages=(...args)=>helperCall('deleteChatMessages',...args);
 const createChatMessages=(...args)=>helperCall('createChatMessages',...args);
 const rotateChatMessages=(...args)=>helperCall('rotateChatMessages',...args);
-eventSource.on(event_types.CHAT_CHANGED,()=>{document.querySelectorAll('[id^="awm_chat_history_"]').forEach(el=>el.remove());});
+let refreshOpenHistory=null,refreshQueued=false;
+eventSource.on(event_types.CHAT_CHANGED,()=>{refreshOpenHistory=null;document.querySelectorAll('[id^="awm_chat_history_"]').forEach(el=>el.remove());});
+function queueHistoryRefresh(){
+ if(refreshQueued||!refreshOpenHistory||!$('#awm_chat_history_manager_modal').is(':visible'))return;
+ refreshQueued=true;requestAnimationFrame(()=>{refreshQueued=false;if(refreshOpenHistory&&$('#awm_chat_history_manager_modal').is(':visible'))refreshOpenHistory();});
+}
+for(const key of ['MESSAGE_RECEIVED','MESSAGE_SENT','MESSAGE_EDITED','MESSAGE_UPDATED','MESSAGE_DELETED','MESSAGE_SWIPED','GENERATION_ENDED','MORE_MESSAGES_LOADED'])if(event_types[key])eventSource.on(event_types[key],queueHistoryRefresh);
+const historyMessageStamp=message=>JSON.stringify([message?.mes,message?.name,message?.is_user,message?.is_system,message?.swipe_id]);
+function historySelectionSnapshot(ids){const messages=liveChat();return {chatId:getCurrentChatId(),items:ids.map(id=>({id,message:messages[id],stamp:historyMessageStamp(messages[id])}))};}
+function requireHistorySelection(snapshot){const messages=liveChat();if(getCurrentChatId()!==snapshot.chatId||snapshot.items.some(item=>messages[item.id]!==item.message||historyMessageStamp(messages[item.id])!==item.stamp))throw Error('所选楼层已变化，请重新选择');}
 const toolbarStyle=document.createElement('style');
 toolbarStyle.id='awm-history-toolbar-style';
 toolbarStyle.textContent=`
@@ -35,7 +44,11 @@ $(() => {
         .append($("<i>", { class: "fa-lg fa-solid fa-history" }))
         .append($("<span>").text("聊天记录管理"));
 
+      let renderedHistory=[];
       function renderMessageList(container) {
+        const previous=renderedHistory;
+        const chosen=new Set(container.find('.awm-chat-history-checkbox:checked').map(function(){return Number($(this).data('message-id'));}).get());
+        renderedHistory=liveChat().map(message=>({message,stamp:historyMessageStamp(message)}));
         container.empty();
         try {
           const lastId = getLastMessageId();
@@ -83,6 +96,8 @@ $(() => {
               "data-message-id": msg.message_id
             });
 
+            const old=previous[msg.message_id],now=renderedHistory[msg.message_id];
+            checkbox.prop('checked',chosen.has(msg.message_id)&&old?.message===now?.message&&old?.stamp===now?.stamp);
             item.on("click", function (e) {
               if (!$(e.target).is("input[type='checkbox']")) {
                 checkbox.prop("checked", !checkbox.prop("checked"));
@@ -205,8 +220,10 @@ $(() => {
         let listContainer;
         let modal = $("#awm_chat_history_manager_modal");
         if (modal.length) {
-          modal.show();
           listContainer = $("#awm_chat_history_message_list");
+          renderMessageList(listContainer);
+          modal.show();
+          refreshOpenHistory=()=>renderMessageList(listContainer);
           return;
         }
 
@@ -367,6 +384,10 @@ $(() => {
           }
         });
         modal.append(listContainer);
+        refreshOpenHistory=()=>renderMessageList(listContainer);
+        // Refresh before a toolbar action reads IDs. Appending preserves valid
+        // selection; edits, deletion and reordering invalidate changed rows.
+        toolbar[0].addEventListener('click',()=>renderMessageList(listContainer),true);
         renderMessageList(listContainer);
         $("body").append(modal);
 
@@ -417,6 +438,7 @@ $(() => {
           }
           if (ok) { toastr.success(`已隐藏${ok}段消息`); renderMessageList(listContainer); }
           if (fail) toastr.error(`有${fail}段消息隐藏失败`);
+          renderMessageList(listContainer);
         });
 
         // 显示
@@ -441,6 +463,7 @@ $(() => {
           }
           if (ok) { toastr.success(`已显示${ok}段消息`); renderMessageList(listContainer); }
           if (fail) toastr.error(`有${fail}段消息显示失败`);
+          renderMessageList(listContainer);
         });
 
         // Delete once; distinguish deletion errors from rendering errors.
@@ -449,20 +472,21 @@ $(() => {
           if(btnDelete.prop('disabled'))return;
           const ids=listContainer.find('.awm-chat-history-checkbox:checked').map(function(){return Number($(this).data('message-id'));}).get();
           if(!ids.length)return toastr.warning('请先选择要删除的消息');
-          const identity=getCurrentChatId();
+          const identity=getCurrentChatId(),selection=historySelectionSnapshot(ids);
           btnDelete.prop('disabled',true);
           try{
             const message=document.createElement('div');message.textContent='确定删除选中的 '+ids.length+' 条消息？此操作不可撤销。';
             const confirmed=await callGenericPopup(message,POPUP_TYPE.CONFIRM,null,{okButton:'删除',cancelButton:'取消'});
             if(!confirmed)return;
             if(getCurrentChatId()!==identity)throw Error('聊天已切换，请重新选择');
+            requireHistorySelection(selection);
             const result=await deleteSelectedMessages(ids);
             if(result.switched)return;
             renderMessageList(listContainer);
             toastr.success('删除成功');
             if(result.refreshError)toastr.warning('消息已删除，聊天显示刷新失败；请重新打开聊天，不要再次删除');
           }catch(error){console.error('[鱼板面] 删除失败',error);toastr.error(error.message||'删除失败');}
-          finally{btnDelete.prop('disabled',false);}
+          finally{btnDelete.prop('disabled',false);if(getCurrentChatId()===identity)renderMessageList(listContainer);}
         });
 
         // 插入
@@ -525,7 +549,7 @@ $(() => {
                 renderMessageList(listContainer);
               } catch (e) {
                 toastr.error("插入失败");
-              }
+              } finally {renderMessageList(listContainer); }
             } else {
               toastr.warning("请填写完整");
             }
@@ -553,6 +577,7 @@ $(() => {
           if (!content) return void toastr.warning("没有可复制的消息内容");
 
           const copied = await copyTextDirect(content);
+          renderMessageList(listContainer);
           if (copied) {
             toastr.success(`已复制${selectedMsgs.length}条消息`);
           } else {
@@ -605,7 +630,7 @@ $(() => {
             toastr.success(`已导出 ${selectedMsgs.length} 条消息为 TXT`);
           } catch (err) {
             toastr.error("导出 TXT 失败");
-          }
+          } finally {renderMessageList(listContainer); }
         });
 
         // 移动
@@ -616,6 +641,7 @@ $(() => {
           if (ids.length === 0) return;
           ids.sort((a,b)=>a-b);
           if(ids.some((id,i)=>i>0&&id!==ids[i-1]+1))return toastr.warning('移动操作请连续勾选楼层，避免移动未选消息');
+          const moveSelection=historySelectionSnapshot(ids);
           $("#awm_chat_history_move_confirm").remove();
           const dialog = $("<dialog>", {
             id: "awm_chat_history_move_confirm",
@@ -668,12 +694,13 @@ $(() => {
                 end = ids[ids.length - 1] + 1;
               }
               try {
+                requireHistorySelection(moveSelection);
                 await rotateChatMessages(target, start, end);
                 toastr.success("移动成功");
                 renderMessageList(listContainer);
               } catch (e) {
-                toastr.error("移动失败");
-              }
+                toastr.error(e.message||"移动失败");
+              } finally {renderMessageList(listContainer); }
             }
           });
           const cancelBtn = $("<div>", {

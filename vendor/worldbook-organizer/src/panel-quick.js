@@ -1,3 +1,4 @@
+import {isManagerIntegrated} from './fish-integration.js';
 /** Global worldbook combinations and host shortcuts. */
 
 import {
@@ -60,6 +61,7 @@ let _charBtnWidthObserver = null;
  * @returns {HTMLElement | null}
  */
 function ensureWandMenuEntry() {
+    if(isManagerIntegrated()){document.getElementById(WAND_ENTRY_ID)?.remove();return null;}
     const existing = document.getElementById(WAND_ENTRY_ID);
     if (existing) return existing;
 

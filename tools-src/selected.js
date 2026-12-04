@@ -19,7 +19,7 @@ const context={settings,extensionState,saveSettings:saveExtensionSettings,logPre
 configurePresetOptimizations(context);configureChatOptimizations(context);configureWorldInfoPageOptimization(context);
 import {startChatTools} from './chat-tools.js';
 import './history-manager.js';
-import {eventSource,event_types} from '/script.js';
+import {eventSource,event_types,settingsReady} from '/script.js';
 const isWhiteOwned=()=>Boolean(globalThis.__baiBaiToolkitExtensionInstalled);
 let ready=false,queue=Promise.resolve(),popupWatcher=null;
 function ensurePopupCleanup(){
@@ -51,14 +51,18 @@ async function applySetting(key){
  }
  if(key==='chatLossMitigationEnabled'&&settings.chatLossMitigationEnabled)installReloadGreetingGuard();
 }
-function applyToolSetting(key){queue=queue.catch(()=>{}).then(()=>applySetting(key));return queue;}
+globalThis.__awmToolErrors={};
+function applyToolSetting(key){queue=queue.catch(()=>{}).then(async()=>{try{await applySetting(key);delete globalThis.__awmToolErrors[key];}catch(error){globalThis.__awmToolErrors[key]=error.message||String(error);throw error;}finally{bindExtraToolsSettings();}});return queue;}
 export const bindExtraToolsSettings=startChatTools(settings,saveExtensionSettings,applyToolSetting);
 globalThis.__awmBindExtraToolsSettings=bindExtraToolsSettings;
 export async function startSelectedTools(){
- for(const key of ['greetingManagerEnabled','homeChatGroupingEnabled','maskHelperEnabled','worldbookOrganizerEnabled','presetGroupingEnabled','regexQuickOperationOptimizationEnabled','worldInfoListOptimizationEnabled','messageCompletionScrollToMiddleEnabled','chatListScrollOptimizationEnabled','chatListAutoClearEnabled','chatLossMitigationEnabled'])await applyToolSetting(key);
+ for(const key of ['greetingManagerEnabled','homeChatGroupingEnabled','maskHelperEnabled','worldbookOrganizerEnabled','presetGroupingEnabled','regexQuickOperationOptimizationEnabled','worldInfoListOptimizationEnabled','messageCompletionScrollToMiddleEnabled','chatListScrollOptimizationEnabled','chatListAutoClearEnabled','chatLossMitigationEnabled']){try{await applyToolSetting(key);}catch(error){console.error('[鱼板面工具] 功能启动失败',key,error);}}
 }
 let started=false;
-eventSource.on(event_types.APP_READY,async()=>{
+async function startWhenReady(){
  if(started)return;started=true;loadExtensionSettings();ready=true;bindExtraToolsSettings();await startSelectedTools();
-});
+}
+eventSource.on(event_types.APP_READY,startWhenReady);
+// Also handle a dynamic import after settings load; the guard prevents replay duplicates.
+if(settingsReady)void startWhenReady().catch(error=>console.error('[鱼板面工具] 初始化失败',error));
 export {settings,saveExtensionSettings};

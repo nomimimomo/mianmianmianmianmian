@@ -2774,6 +2774,129 @@ CRITICAL RULES:
         }
     }
 
+    let greetingPicker = null, greetingInsertPending = false, greetingDisposed = false;
+    function greetingIdentity() {
+        const charId = SillyTavern.characterId;
+        const character = charId !== undefined && charId !== null && charId !== '' && !SillyTavern.groupId ? SillyTavern.characters?.[charId] : null;
+        if (!character) throw new Error('请先打开一个角色聊天');
+        return { charId, avatar: character.avatar, character, chatId: typeof SillyTavern.getCurrentChatId === 'function' ? SillyTavern.getCurrentChatId() : character.chat };
+    }
+    function requireGreetingIdentity(identity) {
+        const current = greetingIdentity();
+        if (greetingDisposed || current.avatar !== identity.avatar || current.character !== identity.character || current.chatId !== identity.chatId)
+            throw new Error('聊天已切换，请重新选择开场白');
+    }
+    async function insertGreeting(item, identity) {
+        if (greetingInsertPending) return false;
+        greetingInsertPending = true;
+        try {
+            requireGreetingIdentity(identity);
+            const helper = window.TavernHelper;
+            if (typeof helper?.createChatMessages !== 'function') throw new Error('插入开场白需要启用酒馆助手');
+            const contentToSend = greetingText(item);
+            const managed = getAllManagedLoreUIDs(identity.charId);
+            if (managed.size || item.parsedLore?.length || item.parsedExclude?.length) {
+                if (typeof helper.getCurrentCharPrimaryLorebook !== 'function' || typeof helper.getLorebookEntries !== 'function' || typeof helper.setLorebookEntries !== 'function')
+                    throw new Error('当前酒馆助手缺少开场白世界书接口，请先更新酒馆助手');
+                await syncLorebookState(item.parsedLore || [], item.parsedExclude || []);
+            }
+            requireGreetingIdentity(identity);
+            await helper.createChatMessages([{ role: 'assistant', message: contentToSend }], { refresh: 'affected' });
+            toastr.success('已插入开场白');
+            return true;
+        } finally { greetingInsertPending = false; }
+    }
+    function greetingText(item) {
+        const helper=window.TavernHelper;
+        const replace=typeof helper?.substitudeMacros==='function'?text=>helper.substitudeMacros(text)
+            :typeof helper?.substituteMacros==='function'?text=>helper.substituteMacros(text)
+            :typeof SillyTavern.substituteParams==='function'?text=>SillyTavern.substituteParams(text):text=>text;
+        return replace(item.parsedBody);
+    }
+    async function restoreBranchWorldbook(plan) {
+        if (!plan) return;
+        if (!(plan.include?.length || plan.exclude?.length || getAllManagedLoreUIDs(SillyTavern.characterId).size)) return;
+        const helper = window.TavernHelper;
+        if (typeof helper?.getCurrentCharPrimaryLorebook !== 'function' || typeof helper?.getLorebookEntries !== 'function' || typeof helper?.setLorebookEntries !== 'function')
+            throw new Error('分支已打开；当前酒馆助手缺少世界书接口，未恢复条目开关');
+        await syncLorebookState(plan.include || [], plan.exclude || []);
+    }
+    async function showGreetingPicker() {
+        if (greetingPicker) return;
+        const identity = greetingIdentity(), character = identity.character;
+        const greetings = [character.first_mes ?? character.data?.first_mes ?? '', ...(character.data?.alternate_greetings || [])]
+            .map((raw, index) => { const parsed = parseMessageContent(String(raw || '')); return { raw, index, parsedTitle: parsed.title, parsedDesc: parsed.desc, parsedBody: parsed.body, parsedLore: parsed.lore, parsedExclude: parsed.exclude }; });
+        const root = document.createElement('div');root.className = 'awm-greeting-picker';
+        const style = document.createElement('style');style.textContent = `
+        .awm-greeting-picker{text-align:left;display:grid;gap:12px;max-width:720px;margin:auto}
+        .awm-greeting-picker-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+        .awm-greeting-picker-list{display:grid;gap:8px;max-height:60vh;overflow:auto}
+        .awm-greeting-picker input,.awm-greeting-choice,.awm-greeting-manage{font:inherit;color:inherit;box-sizing:border-box;border:1px solid var(--SmartThemeBorderColor,#aaa);border-radius:8px;background:var(--SmartThemeBlurTintColor,transparent)}
+        .awm-greeting-picker input{width:100%;padding:8px 10px}.awm-greeting-manage{padding:5px 12px;cursor:pointer}
+        .awm-greeting-choice{display:grid;gap:4px;width:100%;padding:10px 12px;text-align:left;cursor:pointer}
+        .awm-greeting-choice:hover{border-color:currentColor}.awm-greeting-choice:disabled{opacity:.5;cursor:wait}
+        .awm-greeting-choice small{opacity:.65;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+        .awm-greeting-picker-empty{padding:18px;text-align:center;opacity:.6}.awm-greeting-preview summary{font-size:.85em;opacity:.7;cursor:pointer}.awm-greeting-preview pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:32vh;overflow:auto;font:inherit;font-size:.9em;margin:6px 0}`;
+        const header=document.createElement('div');header.className='awm-greeting-picker-head';
+        const title=document.createElement('strong');title.textContent='分支';
+        const manage=document.createElement('button');manage.type='button';manage.className='awm-greeting-manage';manage.textContent='开场白管理';header.append(title,manage);
+        const tabs=document.createElement('div');tabs.className='awm-greeting-picker-tabs';tabs.setAttribute('role','tablist');
+        const greetingsTab=document.createElement('button'),savedTab=document.createElement('button');
+        for(const [tab,label]of [[greetingsTab,'开场白'],[savedTab,'聊天分支']]){tab.type='button';tab.textContent=label;tab.setAttribute('role','tab');tabs.append(tab);}
+        const search=document.createElement('input');search.type='search';search.placeholder='搜索开场白';search.setAttribute('aria-label','搜索分支');
+        const list=document.createElement('div');list.className='awm-greeting-picker-list';root.append(style,header,tabs,search,list);
+        style.textContent+=`.awm-greeting-picker-tabs{display:flex;gap:6px}.awm-greeting-picker-tabs button{flex:1;padding:7px 10px;border:0;border-radius:7px;background:transparent;color:inherit;font:inherit;cursor:pointer;opacity:.55}.awm-greeting-picker-tabs button[aria-selected="true"]{opacity:1;background:var(--SmartThemeQuoteColor,#8882)}.awm-greeting-choice-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}.awm-greeting-choice-actions button{padding:5px 10px;border:1px solid var(--SmartThemeBorderColor,#aaa);border-radius:6px;background:transparent;color:inherit;font:inherit;cursor:pointer}.awm-greeting-saved{cursor:pointer}.awm-greeting-choice[data-current="true"]{border-color:currentColor}`;
+        let picker,openManager=false,busy=false,activeTab='greetings',saved=null,loadError='';
+        const busyState=value=>{busy=value;root.querySelectorAll('button,input').forEach(control=>control.disabled=value);};
+        const runAction=async action=>{if(busy)return;busyState(true);try{if(await action()!==false)picker.complete(SillyTavern.POPUP_RESULT.AFFIRMATIVE);}catch(error){toastr.error(error.message||'分支操作失败');}finally{busyState(false);}};
+        const draw=()=>{
+            list.replaceChildren();const query=search.value.trim().toLocaleLowerCase();
+            greetingsTab.setAttribute('aria-selected',String(activeTab==='greetings'));savedTab.setAttribute('aria-selected',String(activeTab==='saved'));search.placeholder=activeTab==='saved'?'搜索聊天分支':'搜索开场白';
+            if(activeTab==='saved'){
+                if(!saved){const message=document.createElement('div');message.className='awm-greeting-picker-empty';message.textContent=loadError||'正在读取聊天分支…';list.append(message);return;}
+                for(const item of saved){
+                    if(![item.name,item.parentName,item.greetingPreview].join('\n').toLocaleLowerCase().includes(query))continue;
+                    const choice=document.createElement('button');choice.type='button';choice.className='awm-greeting-choice awm-greeting-saved';choice.dataset.current=String(Boolean(item.isCurrent));
+                    const label=document.createElement('span');label.textContent=(item.name||'未命名聊天')+(item.isCurrent?' · 当前':'');choice.append(label);
+                    const description=[item.greetingIndex!==null&&item.greetingIndex!==undefined?'开场白 #'+item.greetingIndex:'',item.parentName?'来自 '+item.parentName:''].filter(Boolean).join(' · ');
+                    {const text=document.createElement('small');text.textContent=description||'未记录开场白来源';choice.append(text);if(item.preview){const preview=document.createElement('small');preview.textContent=item.preview;choice.append(preview);}}
+                    choice.onclick=()=>runAction(async()=>{requireGreetingIdentity(identity);const opened=await env.branchService.openSavedBranch(item);await restoreBranchWorldbook(opened?.worldbookPlan);});list.append(choice);
+                }
+                if(!list.childElementCount){const empty=document.createElement('div');empty.className='awm-greeting-picker-empty';empty.textContent='没有匹配的聊天分支';list.append(empty);}return;
+            }
+            for(const item of greetings){
+                if(![item.parsedTitle,item.parsedDesc,item.parsedBody].join('\n').toLocaleLowerCase().includes(query))continue;
+                const choice=document.createElement('div');choice.className='awm-greeting-choice';
+                const label=document.createElement('span');label.textContent=item.parsedTitle||'开场白 #'+item.index;choice.append(label);
+                const preview=String(item.parsedDesc||item.parsedBody||'').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim();
+                if(preview){const text=document.createElement('small');text.textContent=preview.slice(0,160);choice.append(text);}
+                const details=document.createElement('details');details.className='awm-greeting-preview';const summary=document.createElement('summary');summary.textContent='预览';const body=document.createElement('pre');body.textContent=greetingText(item);details.append(summary,body);choice.append(details);
+                const actions=document.createElement('div');actions.className='awm-greeting-choice-actions';
+                const insert=document.createElement('button');insert.type='button';insert.textContent='插入当前聊天';insert.onclick=()=>runAction(()=>insertGreeting(item,identity));actions.append(insert);
+                const branch=document.createElement('button');branch.type='button';branch.textContent='新建分支';branch.onclick=()=>runAction(async()=>{
+                    requireGreetingIdentity(identity);
+                    if(!env.branchService?.createBranchFromGreeting)throw new Error('分支工具尚未就绪');
+                    const created=await env.branchService.createBranchFromGreeting(greetingText(item),{greetingIndex:item.index,worldbookPlan:{include:item.parsedLore||[],exclude:item.parsedExclude||[]}});
+                    await restoreBranchWorldbook(created?.worldbookPlan);
+                });actions.append(branch);choice.append(actions);
+                list.append(choice);
+            }
+            if(!list.childElementCount){const empty=document.createElement('div');empty.className='awm-greeting-picker-empty';empty.textContent='没有匹配的开场白';list.append(empty);}
+        };
+        search.oninput=draw;manage.onclick=()=>{if(busy)return;openManager=true;picker.complete(SillyTavern.POPUP_RESULT.AFFIRMATIVE);};
+        greetingsTab.onclick=()=>{if(busy)return;activeTab='greetings';search.value='';draw();};
+        savedTab.onclick=async()=>{
+            if(busy)return;activeTab='saved';search.value='';draw();if(saved)return;
+            try{if(!env.branchService?.listSavedBranches)throw new Error('分支工具尚未就绪');const items=await env.branchService.listSavedBranches();requireGreetingIdentity(identity);saved=items;}
+            catch(error){loadError=error.message||'聊天分支读取失败';}
+            if(greetingPicker===picker)draw();
+        };draw();
+        picker=new SillyTavern.Popup($(root),SillyTavern.POPUP_TYPE.TEXT,'',{large:true,okButton:'关闭'});greetingPicker=picker;
+        try{await picker.show();}finally{if(greetingPicker===picker)greetingPicker=null;}
+        if(openManager&&!greetingDisposed){requireGreetingIdentity(identity);await showGreetingManager();}
+    }
+
+
     let lastOpenCharId=null;
     async function showGreetingManager() {
         lastOpenCharId=SillyTavern.characterId;
@@ -2886,12 +3009,11 @@ CRITICAL RULES:
                 $card.find('.del').on('click', async () => { if(await (SillyTavern.callGenericPopup || window.callGenericPopup)(`删除 ${item.label}？`, SillyTavern.POPUP_TYPE.CONFIRM)) { if (item.index === -1) { const arr = charObj.data.alternate_greetings; if (arr.length > 0) charObj.first_mes = arr.shift(); else charObj.first_mes = ""; if(charObj.data) charObj.data.first_mes = charObj.first_mes; updateNativeCharacterUI(charObj.first_mes); } else { charObj.data.alternate_greetings.splice(item.index, 1); } await forceSave(charId); toastr.success("已删除"); renderList(-1, true); } });
             }
             
-            $card.find('.insert').on('click', async () => { 
-                const contentToSend = window.TavernHelper.substitudeMacros(item.parsedBody);
-                syncLorebookState(item.parsedLore, item.parsedExclude); 
-                await window.TavernHelper.createChatMessages([{ role: 'assistant', message: contentToSend }], { refresh: 'affected' }); 
-                toastr.success("已同步剧情并插入"); 
-                if(isAutoClose) safeClose(); 
+            $card.find('.insert').on('click', async function() {
+                const button=this;if(button.disabled)return;button.disabled=true;
+                try{const identity=greetingIdentity();if(String(identity.charId)!==String(charId))throw new Error('聊天已切换，请重新打开管理器');if(await insertGreeting(item,identity)&&isAutoClose)await safeClose();}
+                catch(error){toastr.error(error.message||'开场白插入失败');}
+                finally{button.disabled=false;}
             });
             
             $card.find('.switch').on('click', async () => { 
@@ -3027,7 +3149,9 @@ CRITICAL RULES:
     }
 
     async function bgSyncLorebook() {
-        if (typeof window.TavernHelper === 'undefined') return;
+        const branchPlan=SillyTavern.chatMetadata?.awmBranchOrigin?.worldbookPlan;
+        if(branchPlan){try{await restoreBranchWorldbook(branchPlan);}catch(error){console.error('[鱼板面分支] 世界书恢复失败',error);}return;}
+        if (typeof window.TavernHelper?.getCurrentCharPrimaryLorebook !== 'function' || typeof window.TavernHelper?.getChatMessages !== 'function') return;
         const lorebookName = window.TavernHelper.getCurrentCharPrimaryLorebook();
         if (!lorebookName) return;
 
@@ -3129,5 +3253,9 @@ CRITICAL RULES:
         console.log('[Greeting Jumper V9.0] UI 与后台动态世界书控制器已加载完成');
     })();
 
-return {open:showGreetingManager,async dispose(){if(saveTimeout&&lastOpenCharId!=null){clearTimeout(saveTimeout);await forceSave(lastOpenCharId);}if(bgDebounceTimer)clearTimeout(bgDebounceTimer);$('.gj-back-home-btn:not(.gj-home-btn-from-card)').remove();$('[id^=greeting-jumper-css]').remove();}};
+return {open:showGreetingManager,openPicker:showGreetingPicker,async dispose(){
+ greetingDisposed=true;greetingPicker?.complete(SillyTavern.POPUP_RESULT.CANCELLED);greetingPicker=null;
+ try{if(saveTimeout&&lastOpenCharId!=null){clearTimeout(saveTimeout);await forceSave(lastOpenCharId);}}
+ finally{if(bgDebounceTimer)clearTimeout(bgDebounceTimer);$('.gj-back-home-btn:not(.gj-home-btn-from-card)').remove();$('[id^=greeting-jumper-css]').remove();}
+}};
 }

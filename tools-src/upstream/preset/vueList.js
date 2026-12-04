@@ -10,10 +10,14 @@ import { clearPresetVuePromptOrderSaveSchedule, flushPendingPresetPromptChangesS
 import { LOG_PREFIX, extensionState, savePresetOptimizationSettings, settings } from './state.js';
 import { isPromptManagerReadyForFastPresetSwitch, renderPromptManagerListItemsFast, schedulePromptManagerDraggableInit } from './switchFast.js';
 import { isPresetGroupingEnabled } from './util.js';
+import { applyPresetToggleOptimization } from './saveToggle.js';
 import { cancelPresetVuePromptGroupHeaderCustomDrag, clearPresetVuePromptDragReadyFeedback, clearPresetVuePromptManualDragState, installPresetVueDynamicDragDelayHandlers, removePresetVueDynamicDragDelayHandlers, setPresetVuePromptDragScrollGuardEnabled, setPresetVuePromptDragging } from './vueDrag.js';
 import { buildPresetVuePromptListItems, createPresetVuePromptListRootComponent } from './vueRender.js';
 
 function applyPresetGrouping() {
+    // Vue rows replace the native list and its direct click bindings.
+    // The delegated toggle is required even when optional toggle optimization is off.
+    applyPresetToggleOptimization();
     installPresetExportPendingChangesGuard();
     installPresetUpdatePendingChangesGuard();
     applyPresetGroupRenameCleanup();

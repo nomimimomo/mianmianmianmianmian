@@ -1,3 +1,4 @@
+import {getManagerHost,isManagerIntegrated,requestManagerHost,setManagerHost} from './fish-integration.js';
 /** Worldbook group manager and inline previews. */
 
 import { scrollContentToItem } from './content-scroll.js';
@@ -229,7 +230,7 @@ function renderEmbeddedPanel({ backgroundCatchUp = false } = {}) {
     syncNativeQuickActionsUi();
 
     // Only refresh Group Manager when it is actually open (0 background scanning when closed!)
-    if (document.getElementById(MANAGER_OVERLAY_ID)) {
+    if (document.getElementById(MANAGER_OVERLAY_ID) && !document.getElementById(MANAGER_OVERLAY_ID).closest('#awm-worldbook-parking')) {
         refreshManagerModalContent({ backgroundCatchUp });
     }
 }
@@ -552,9 +553,8 @@ function assignBookToGroup(settings, bookMeta, targetGroupId) {
  * @returns {string}
  */
 function getCharTitleModeShortLabel(mode) {
-    if (mode === 'char_only') return '仅角色名';
-    if (mode === 'original') return '原标题';
-    return '角色+原名';
+    if (mode === 'original') return '仅原书名';
+    return '原名+归属';
 }
 
 /**
@@ -973,7 +973,8 @@ function minimizeManagerModal() {
     syncRestorePill();
 }
 
-function closeManagerModal() {
+function closeManagerModal({force=false}={}) {
+    if(isManagerIntegrated()&&!force)return;
     window.removeEventListener(ENTRY_GROUPING_STATE_CHANGED, syncPreviewEntryGrouping);
     _managerMinimized = false;
     syncRestorePill();
@@ -1573,6 +1574,10 @@ async function confirmAndDeleteWorldbooks(bookNames, { stack = false, onComplete
  */
 function openManagerModal() {
     if (!_callbacks) return;
+    if(isManagerIntegrated()&&!getManagerHost()){requestManagerHost();return;}
+    const embeddedHost=isManagerIntegrated()?getManagerHost():null;
+    const existing=document.getElementById(MANAGER_OVERLAY_ID);
+    if(embeddedHost&&existing){embeddedHost.append(existing);existing.hidden=false;existing.style.display='';}
     window.addEventListener(ENTRY_GROUPING_STATE_CHANGED, syncPreviewEntryGrouping);
     const triggerPanelCatchupScanIfNeeded = () => {
         const curSettings = _callbacks?.getState?.()?.settings;
@@ -1601,7 +1606,7 @@ function openManagerModal() {
     _hasPendingPinResort = false;
     const overlay = document.createElement('div');
     overlay.id = MANAGER_OVERLAY_ID;
-    overlay.className = 'wbo-modal-overlay wbo-floating-overlay';
+    overlay.className = 'wbo-modal-overlay wbo-floating-overlay'+(embeddedHost?' awm-worldbook-embedded':'');
     applyTauriSurface(overlay, 'backdrop');
 
     const modal = document.createElement('div');
@@ -1617,7 +1622,7 @@ function openManagerModal() {
     modal.innerHTML = `<div class="wbo-mgr-window-scroll">
         <div class="wbo-modal-header wbo-draggable-header">
             <div class="wbo-modal-header-top">
-                <span class="wbo-modal-title">世界书分组管理</span>
+                <span class="wbo-modal-title">世界书管理</span>
                 <div class="wbo-modal-header-actions">
                     <button type="button" class="wbo-icon-btn wbo-modal-settings-btn" data-action="open-settings-modal" title="显示与行为设置" aria-label="设置">
                         <i class="fa-solid fa-gear"></i>
@@ -1722,7 +1727,7 @@ function openManagerModal() {
     </div><div class="wbo-mgr-floating-tools" id="wbo-mgr-floating-tools" role="region" aria-label="世界书工具" hidden></div>`;
 
     overlay.appendChild(modal);
-    document.body.appendChild(overlay);
+    (embeddedHost||document.body).appendChild(overlay);
     _managerMinimized = false;
     syncRestorePill();
     if (!overlay._wboRestorePillSyncBound) {
@@ -1742,7 +1747,7 @@ function openManagerModal() {
     // 打开弹窗只量一次（AGENTS §23）：把同一份 rect 喂给"定位"和"自适应标记"，
     // 之前这两处各自 getBoundingClientRect() 一次，中间还夹着 style 写 → 两次强制布局。
     const measuredAtOpen = measureModalGeometry(modal);
-    const cleanupWinCtrl = attachModalWindowControls(modal, modal.querySelector('.wbo-modal-header'), { measured: measuredAtOpen });
+    const cleanupWinCtrl = embeddedHost ? ()=>{} : attachModalWindowControls(modal, modal.querySelector('.wbo-modal-header'), { measured: measuredAtOpen });
     // 之前这一行把 `applyPanelAdaptiveFlags` 的返回值丢掉了（AGENTS §21）：
     // 它内部挂了一条 window.resize，于是每开一次主管理器就多一条，实测 13 → 14 → 16 从不回落。
     const cleanupAdaptive = applyPanelAdaptiveFlags(modal, { measured: measuredAtOpen });
@@ -2621,7 +2626,7 @@ function openManagerModal() {
                 break;
             }
             case 'cycle-char-title-mode': {
-                const order = ['char_with_sub', 'char_only', 'original'];
+                const order = ['char_with_sub', 'original'];
                 const curIdx = order.indexOf(settings.charBookTitleMode);
                 const nextMode = order[(curIdx + 1) % order.length];
                 settings.charBookTitleMode = nextMode;
@@ -4017,7 +4022,9 @@ function teardownPanels() {
     document.getElementById(PROMPT_OVERLAY_ID)?.remove();
     closeFloatingGroupManager();
     closeSubModal({ all: true });
-    closeManagerModal();
+    closeManagerModal({force:true});
+    document.getElementById('awm-worldbook-parking')?.remove();
+    setManagerHost(null);
     document.getElementById(CHAR_TOGGLE_BTN_ID)?.remove();
     document.getElementById(WI_QUICK_ACTIONS_ID)?.remove();
     document.getElementById('wbo-header-bar')?.remove();
@@ -4025,7 +4032,21 @@ function teardownPanels() {
     document.getElementById(SETTINGS_ROOT_ID)?.remove();
 }
 
+/** Reuse the complete upstream manager in the fish page, with its controls and state intact. */
+function mountManagerPanel(host){
+    if(!(host instanceof HTMLElement)||!host.isConnected)return;
+    setManagerHost(host);openManagerModal();
+}
+function parkManagerPanel(){
+    if(!isManagerIntegrated())return;
+    setManagerHost(null);closeFloatingGroupManager();closeSubModal({all:true});closeGroupVisibilityPopover();
+    const overlay=document.getElementById(MANAGER_OVERLAY_ID);if(!overlay)return;
+    let parking=document.getElementById('awm-worldbook-parking');
+    if(!parking){parking=document.createElement('div');parking.id='awm-worldbook-parking';parking.hidden=true;document.body.append(parking);}
+    parking.append(overlay);
+}
 export {
+    mountManagerPanel,parkManagerPanel,
     _activePreviewControllers,
     _searchQuery,
     closeManagerModal,

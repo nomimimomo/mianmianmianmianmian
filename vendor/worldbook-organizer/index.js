@@ -1007,3 +1007,6 @@ boot();
 
 
 export async function onEnable(){_disabled=false;await init();}
+
+export {configureManagerIntegration,resetManagerIntegration} from './src/fish-integration.js';
+export {mountManagerPanel,parkManagerPanel} from './src/panel-manager.js';

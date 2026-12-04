@@ -1,33 +1,118 @@
 import {user_avatar} from '/scripts/personas.js';
+
 const context=()=>globalThis.SillyTavern?.getContext?.()||{};
 function store(){const ctx=context();if(!ctx.extensionSettings)throw Error('酒馆设置尚未就绪');return ctx.extensionSettings.awmMaskBindingsV1??={entries:{}};}
 const bindingKey=(side,id)=>side+':'+String(id);
-export function blockedMaskWords(){return new Set(Object.values(store().entries||{}).filter(e=>!e.enabled).flatMap(e=>[e.name,...(e.aliases||[])].filter(Boolean)));}
-export function boundMaskTargets(){
- const ctx=context(),result=[];for(const [key,item]of Object.entries(store().entries||{})){
-  if(!item.enabled)continue;const current=key===bindingKey('char',ctx.characters?.[ctx.characterId]?.avatar)?ctx.name2:key===bindingKey('user',user_avatar)?ctx.name1:'';
-  for(const word of new Set([current,item.name,...(item.aliases||[])].filter(Boolean)))result.push({word,on:true,style:item.style||'text',custom:item.custom||''});
- }return result.sort((a,b)=>b.word.length-a.word.length);
+const styles=[['blur','🌫️ 模糊'],['black','⬛ 涂黑'],['mosaic','🟪 马赛克'],['text','🅰️ 文字'],['emoji','😀 Emoji']];
+const nameKey=/^(?:姓名|本名|真名|全名|中文名|英文名|名字|名称|角色名|人设名|昵称|小名|别名|别称|称呼|爱称|乳名|曾用名|name|full[ _-]?name|real[ _-]?name|chinese[ _-]?name|english[ _-]?name|nick[ _-]?names?|aliases?|other[ _-]?names?|preferred[ _-]?names?|pet[ _-]?names?)$/i;
+const aliasKey=/(?:昵称|小名|别名|别称|称呼|爱称|乳名|曾用名|nick|alias|other|preferred|pet)/i;
+
+// Only explicit identity fields are used. Prose and worldbook text are never guessed.
+export function extractProfileNames(target,card){
+ const data=card?.data||card||{},names=[];
+ const add=word=>{word=String(word??'').trim().replace(/^[\s"'`“”‘’\[\]{}]+|[\s"'`“”‘’\[\]{}。.;；]+$/g,'').trim();if(!word||word.length>48||/[<>\n:=：]/.test(word)||/\{\{|\}\}|^(?:无|暂无|未知|未设置|null|none|n\/a)$/i.test(word))return;if(!names.includes(word)&&names.length<64)names.push(word);};
+ const parse=(value,key)=>{
+  if(Array.isArray(value)){for(const part of value)parse(part,key);return;}
+  if(typeof value!=='string')return;
+  let text=value.replace(/<[^>]*>/g,'').trim();
+  const parentheses=[...text.matchAll(/[（(]([^()（）]+)[)）]/g)].map(m=>m[1]);
+  text=text.replace(/[（(][^()（）]*[)）]/g,'');
+  for(let part of text.split(/[,，、;；|/\n]+/)){
+   part=part.replace(/^\s*[-*]\s+/,'').trim();
+   // Unquoted whitespace-separated Chinese nicknames are common in persona YAML.
+   if(aliasKey.test(key)&&!/[A-Za-z]/.test(part))for(const word of part.split(/\s+/))add(word);else add(part);
+  }
+  for(const part of parentheses){const explicit=part.match(/^([^：:]+)[：:]\s*(.+)$/);if(explicit&&nameKey.test(explicit[1]))parse(explicit[2],explicit[1]);else if(/^[A-Za-z][A-Za-z .'-]{0,39}$/.test(part))parse(part,'alias');}
+ };
+ parse(data.name||target?.name||'','name');if(target?.name!==data.name)parse(target?.name||'','name');
+ const visit=(object,depth=0)=>{if(!object||typeof object!=='object'||depth>3)return;for(const [key,value]of Object.entries(object)){if(nameKey.test(key))parse(value,key);else if(value&&typeof value==='object'&&!['character_book','extensions','alternate_greetings'].includes(key))visit(value,depth+1);}};
+ visit(data);
+ const description=String(data.description||'');
+ try{visit(JSON.parse(description));}catch(_){}
+ let listKey='';
+ for(const raw of description.split(/\r?\n/)){
+  const line=raw.replace(/\*\*|__/g,'').trim();
+  const xml=line.match(/<([\w\u4e00-\u9fff_-]+)\b[^>]*>([^<>]+)<\/\1>/);if(xml&&nameKey.test(xml[1]))parse(xml[2],xml[1]);
+  const table=line.match(/^\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|/);if(table&&nameKey.test(table[1].trim())){parse(table[2],table[1]);listKey='';continue;}
+  const field=line.match(/^(?:[-*+]\s+|#{1,6}\s*)?["'`]?([^:：=\[\](\n]{1,32}?)["'`]?\s*(?:[:：=]|\(\s*["'])\s*(.*)$/);
+  if(field&&nameKey.test(field[1].trim())){const key=field[1].trim(),value=/^[^:：=]+\(/.test(line)?field[2].replace(/["']?\)\s*[,;]?$/,''):field[2];parse(value,key);listKey=value.trim()? '':key;continue;}
+  if(listKey&&/^[-*]\s+/.test(line))parse(line.replace(/^[-*]\s+/,''),listKey);else if(line)listKey='';
+ }
+ return names;
 }
+
+function wordsFor(item){
+ if(Array.isArray(item.words))return item.words;
+ return [...new Set([item.name,...(item.aliases||[])].filter(Boolean))].map(word=>({word,on:item.enabled===true,style:item.style||'text',custom:item.custom||''}));
+}
+export function blockedMaskWords(){return new Set(Object.values(store().entries||{}).flatMap(item=>wordsFor(item).filter(word=>!word.on).map(word=>word.word)));}
+export function boundMaskTargets(){
+ const result=new Map(),ctx=context();
+ for(const [key,item]of Object.entries(store().entries||{})){
+  const words=wordsFor(item);for(const value of words)if(value.on)result.set(value.word,{...value,on:true});
+  // Keep current native names in sync without mixing the selected C/U owners.
+  if(!item.words&&item.enabled){const word=key===bindingKey('char',ctx.characters?.[ctx.characterId]?.avatar)?ctx.name2:key===bindingKey('user',user_avatar)?ctx.name1:'';if(word)result.set(word,{word,on:true,style:item.style||'text',custom:item.custom||''});}
+ }
+ return [...result.values()].sort((a,b)=>b.word.length-a.word.length);
+}
+
+const css=`
+#awm-cu-mask-binding{--mask-accent:var(--SmartThemeQuoteColor,#9c83af);font:inherit;min-width:0;padding:10px 0 12px;container-type:inline-size;color:var(--ink,inherit)}
+#awm-cu-mask-binding *{box-sizing:border-box}
+#awm-cu-mask-binding .mask-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 6px}
+#awm-cu-mask-binding .mask-heading strong{font-size:12px;font-weight:600;color:var(--muted,#8a8783)}
+#awm-cu-mask-binding .mask-actions{display:flex;gap:4px}
+#awm-cu-mask-binding button{font:inherit;color:inherit;cursor:pointer;box-shadow:none;min-height:0;margin:0}
+#awm-cu-mask-binding .mask-icon{border:0;background:transparent;padding:3px 6px;font-size:17px;border-radius:6px;line-height:1.2}
+#awm-cu-mask-binding .mask-icon:hover{background:var(--soft,#f8f7f5)}
+#awm-cu-mask-binding .mask-list{display:grid;grid-template-columns:minmax(0,1fr);gap:4px 20px}
+@container (min-width:660px){#awm-cu-mask-binding .mask-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
+#awm-cu-mask-binding .mask-row{display:grid;grid-template-columns:28px minmax(55px,1fr) 98px 72px;align-items:center;gap:7px;min-width:0;padding:5px 2px;border-radius:6px}
+#awm-cu-mask-binding .mask-word{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+#awm-cu-mask-binding .mask-switch{position:relative;width:28px;height:16px;min-width:28px;padding:0;border:1px solid var(--line,#c6bdca);border-radius:10px;background:var(--soft,#e6e0e8);transition:background .15s}
+#awm-cu-mask-binding .mask-switch:after{content:'';position:absolute;left:1px;top:1px;width:12px;height:12px;border-radius:50%;background:#fff;box-shadow:0 1px 2px #0003;transition:transform .15s}
+#awm-cu-mask-binding .mask-switch[aria-checked=true]{background:var(--mask-accent);border-color:var(--mask-accent)}
+#awm-cu-mask-binding .mask-switch[aria-checked=true]:after{transform:translateX(12px)}
+#awm-cu-mask-binding .mask-switch:focus-visible{outline:2px solid var(--mask-accent);outline-offset:3px}
+#awm-cu-mask-binding .mask-field{font:inherit;font-size:12px;min-width:0;width:100%;height:30px;min-height:0;margin:0;padding:4px 7px;color:inherit;background:var(--panel,#fff);border:1px solid var(--line,#c6bdca);border-radius:8px;box-shadow:none;outline:none}
+#awm-cu-mask-binding .mask-field:focus{border-color:var(--mask-accent)}
+#awm-cu-mask-binding .mask-field[hidden]{display:none}
+#awm-cu-mask-binding .mask-add{display:flex;gap:6px;margin-top:6px}
+#awm-cu-mask-binding .mask-add[hidden]{display:none}
+@container (max-width:340px){#awm-cu-mask-binding .mask-row{grid-template-columns:28px minmax(40px,1fr) 88px 60px;gap:5px}}
+`;
+
 export function mountCuMaskBinding(doc,target,side){
  if(!doc?.body)return;
- doc.getElementById('awm-cu-mask-binding')?.remove();if(!target?.id||target.kind==='new')return;
+ doc.getElementById('awm-cu-mask-binding')?.remove();if(!target?.id||target.kind!=='existing')return;
  const anchor=doc.querySelector('.avatar-row');if(!anchor)return;
+ if(!doc.getElementById('awm-cu-mask-style')){const style=doc.createElement('style');style.id='awm-cu-mask-style';style.textContent=css;doc.head.append(style);}
  const key=bindingKey(side,target.id),entries=store().entries??={};
- const legacy=context().extensionSettings?.mask_helper_manual_data?.manual?.find(item=>item.word===target.name);
- let value=entries[key]||{enabled:legacy?.on===true,name:target.name,style:legacy?.style||'text',custom:legacy?.custom||(side==='char'?'C':'U'),aliases:[]};
- value={...value,aliases:Array.isArray(value.aliases)?value.aliases:[]};
- const root=doc.createElement('div');root.id='awm-cu-mask-binding';root.style.cssText='padding:8px 0;display:grid;gap:6px;font:inherit;min-width:0';
- const line=doc.createElement('div');line.style.cssText='display:flex;align-items:center;gap:8px;flex-wrap:wrap';
- const label=doc.createElement('label');label.style.cssText='display:flex;align-items:center;gap:5px;white-space:nowrap';const enabled=doc.createElement('input');enabled.type='checkbox';enabled.style.cssText='flex:0 0 16px;width:16px;height:16px;margin:0';enabled.checked=value.enabled;label.append(enabled,doc.createTextNode('截图替换名'));
- const style=doc.createElement('select');for(const [id,text]of [['text','文字'],['emoji','Emoji'],['blur','模糊'],['black','黑条'],['mosaic','马赛克']]){const option=doc.createElement('option');option.value=id;option.textContent=text;style.append(option);}style.value=value.style;
- const replacement=doc.createElement('input');replacement.type='text';replacement.value=value.custom;replacement.placeholder=side==='char'?'角色替换名':'User 替换名';replacement.setAttribute('aria-label','截图替换名');replacement.style.cssText='flex:1 1 110px;min-width:80px;width:0';
- line.append(label,style,replacement);const details=doc.createElement('details'),summary=doc.createElement('summary'),chips=doc.createElement('div');chips.style.cssText='display:flex;gap:5px;flex-wrap:wrap;padding:6px 0';
- const addLine=doc.createElement('div');addLine.style.cssText='display:flex;gap:6px';const input=doc.createElement('input');input.placeholder='添加小名／昵称';input.style.cssText='flex:1;min-width:0';const add=doc.createElement('button');add.type='button';add.textContent='＋';add.setAttribute('aria-label','添加昵称');addLine.append(input,add);details.append(summary,chips,addLine);
- const save=()=>{value={...value,name:target.name,enabled:enabled.checked,style:style.value,custom:replacement.value};entries[key]=value;context().saveSettingsDebounced();globalThis.dispatchEvent(new Event('awm-mask-bindings-changed'));};
- const draw=()=>{summary.textContent='小名／昵称'+(value.aliases.length?' · '+value.aliases.length:'');chips.replaceChildren();for(const alias of value.aliases){const chip=doc.createElement('span');chip.style.cssText='display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border:1px solid var(--line,var(--SmartThemeBorderColor,#aaa));border-radius:12px';const remove=doc.createElement('button');remove.type='button';remove.textContent='×';remove.setAttribute('aria-label','移除昵称 '+alias);remove.style.cssText='border:0;padding:0 2px;background:none;color:inherit';remove.onclick=()=>{value.aliases=value.aliases.filter(v=>v!==alias);save();draw();};chip.append(doc.createTextNode(alias),remove);chips.append(chip);}};
- const addAlias=()=>{const names=input.value.split(/[,，、\n]+/).map(v=>v.trim()).filter(Boolean);value.aliases=[...new Set([...value.aliases,...names])];input.value='';save();draw();};add.onclick=addAlias;input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();addAlias();}};
- for(const field of [enabled,style,replacement])field.onchange=save;
- root.append(line,details);for(const control of [style,replacement,input,add]){control.style.font='inherit';control.style.color='inherit';control.style.boxSizing='border-box';control.style.borderRadius='6px';control.style.border='1px solid var(--line,var(--SmartThemeBorderColor,#aaa))';control.style.background='var(--panel,var(--SmartThemeBlurTintColor,transparent))';control.style.padding='4px 7px';}
- anchor.after(root);draw();
+ const legacy=context().extensionSettings?.mask_helper_manual_data?.manual||[];
+ const previous=entries[key],match=legacy.find(item=>item.word===target.name);
+ const defaults={on:previous?previous.enabled!==false:match?.on!==false,style:previous?.style||match?.style||'text',custom:previous?.custom||match?.custom||(side==='char'?'C':'U')};
+ const value={...previous,name:target.name,enabled:defaults.on,style:defaults.style,custom:defaults.custom,words:previous?wordsFor(previous).map(item=>({...item})):[],excluded:[...(previous?.excluded||[])]};
+ const snapshot=()=>{try{return doc.defaultView?.__mmSnapshot?.()?.card||{};}catch(_){return {};}};
+ const save=()=>{entries[key]=value;context().saveSettingsDebounced();globalThis.dispatchEvent(new Event('awm-mask-bindings-changed'));};
+ const detect=()=>{let changed=false;for(const word of extractProfileNames(target,snapshot())){if(value.excluded.includes(word)||value.words.some(item=>item.word===word))continue;const old=legacy.find(item=>item.word===word);value.words.push({word,...defaults,...(old?{on:old.on,style:old.style,custom:old.custom}:{})});changed=true;}if(changed||!previous)save();};
+ const root=doc.createElement('section');root.id='awm-cu-mask-binding';root.setAttribute('aria-label','名字打码');
+ const heading=doc.createElement('div');heading.className='mask-heading';const title=doc.createElement('strong');title.textContent='名字管理';
+ const actions=doc.createElement('div');actions.className='mask-actions';const refresh=doc.createElement('button'),plus=doc.createElement('button');
+ for(const [button,text,label]of [[refresh,'↻','从人设重新检测名字'],[plus,'＋','补充关键词']]){button.type='button';button.className='mask-icon';button.textContent=text;button.title=label;button.setAttribute('aria-label',label);}
+ actions.append(refresh,plus);heading.append(title,actions);
+ const list=doc.createElement('div');list.className='mask-list';
+ const addLine=doc.createElement('form');addLine.className='mask-add';addLine.hidden=true;const input=doc.createElement('input');input.className='mask-field';input.placeholder='补充关键词';const add=doc.createElement('button');add.type='submit';add.className='mask-icon';add.textContent='＋';addLine.append(input,add);
+ const draw=()=>{list.replaceChildren();for(const item of value.words){
+  const row=doc.createElement('div');row.className='mask-row';row.dataset.word=item.word;
+  const toggle=doc.createElement('button');toggle.type='button';toggle.className='mask-switch';toggle.setAttribute('role','switch');toggle.setAttribute('aria-checked',String(item.on));toggle.setAttribute('aria-label','打码 '+item.word);toggle.onclick=()=>{item.on=!item.on;toggle.setAttribute('aria-checked',String(item.on));save();};
+  const name=doc.createElement('span');name.className='mask-word';name.textContent=item.word;name.title=item.word;
+  const style=doc.createElement('select');style.className='mask-field';style.setAttribute('aria-label',item.word+'的打码样式');for(const [id,text]of styles){const option=doc.createElement('option');option.value=id;option.textContent=text;style.append(option);}style.value=item.style;
+  const custom=doc.createElement('input');custom.className='mask-field';custom.value=item.custom||'';custom.setAttribute('aria-label',item.word+'打码为');custom.title='文字或 Emoji，可为这个名字设置不同变体';
+  const sync=()=>{custom.hidden=!['text','emoji'].includes(item.style);custom.placeholder=item.style==='emoji'?'🌸':'XX';};
+  style.onchange=()=>{item.style=style.value;sync();save();};custom.oninput=()=>{item.custom=custom.value;save();};sync();
+  row.append(toggle,name,style,custom);list.append(row);
+ }};
+ refresh.onclick=()=>{detect();draw();};plus.onclick=()=>{addLine.hidden=!addLine.hidden;if(!addLine.hidden)input.focus();};
+ addLine.onsubmit=event=>{event.preventDefault();for(const word of input.value.split(/[,，、\n]+/).map(word=>word.trim()).filter(Boolean)){if(word.length<=48&&!value.words.some(item=>item.word===word))value.words.push({word,...defaults});}input.value='';save();draw();};
+ root.append(heading,list,addLine);anchor.after(root);detect();draw();
 }

@@ -70,14 +70,17 @@ export function buildCharacterBindingIndex({
         const avatar = String(ch?.avatar ?? '').trim();
         if (!avatar) continue;
         const charName = String(ch?.name || ch?.data?.name || charaFileName(avatar)).trim() || avatar;
-        charByFileName.set(charaFileName(avatar), { avatar, charName });
+        const charIdentity = { avatar, charName };
+        charByFileName.set(avatar, charIdentity);
+        charByFileName.set(charaFileName(avatar), charIdentity);
+        if (!charByFileName.has(charName)) charByFileName.set(charName, charIdentity);
 
         const isShallow = Boolean(ch?.shallow);
         const cached = cachedCharBindings?.[avatar];
 
         const primary = isShallow
             ? cached?.primary
-            : (typeof ch?.data?.extensions?.world === 'string' ? ch.data.extensions.world.trim() : null);
+            : String(ch?.data?.extensions?.world || ch?.extensions?.world || ch?.world || '').trim();
 
         if (primary) {
             addBinding(primary, avatar, charName, 'primary');
@@ -265,21 +268,18 @@ export function classifyWorldbooks({
         const alias = typeof cfg.aliases[realName] === 'string' ? cfg.aliases[realName].trim() : '';
         const note = typeof cfg.notes[realName] === 'string' ? cfg.notes[realName].trim() : '';
 
-        let primaryTitle = realName;
-        let subtitle = '';
-
-        if (alias) {
-            primaryTitle = alias;
-            if (cfg.aliasTitleMode === 'alias_with_sub' && alias !== realName) {
-                subtitle = realName;
-            }
-        } else if ((isInCharGroup || (isCharBound && !isExcludedFromChar)) && cfg.charBookTitleMode !== 'original') {
-            const charTitle = formatCharacterDisplayTitle(realName, charOwners, perCharBooks);
-            primaryTitle = charTitle;
-            if (cfg.charBookTitleMode === 'char_with_sub' && charTitle !== realName) {
-                subtitle = realName;
-            }
+        // Keep the real book name as the title. Owners annotate every bound book,
+        // including persona books and books shared by several characters.
+        const primaryTitle = realName;
+        const details = [];
+        if (alias && alias !== realName) details.push(alias);
+        if (cfg.charBookTitleMode !== 'original') {
+            const characters = [...new Set(charOwners.map(o => String(o.charName || '').trim()).filter(Boolean))];
+            const personas = [...new Set(personaOwners.map(name => String(name || '').trim()).filter(Boolean))];
+            if (characters.length) details.push('角色：' + characters.join('、'));
+            if (personas.length) details.push('人设：' + personas.join('、'));
         }
+        const subtitle = details.join(' · ');
 
         const groupName =
             groupId === SPECIAL_GROUPS.CHARACTER

@@ -350,18 +350,10 @@ function openSettingsModal() {
                 <div class="wbo-card">
                     <div class="wbo-ai-section-head"><span>标题显示</span></div>
                     <div class="wbo-setting-inline-row">
-                        <span>角色世界书标题</span>
+                        <span>世界书归属</span>
                         <select class="wbo-select" data-setting-select="charBookTitleMode">
-                            <option value="char_with_sub">角色名 + 小字原标题</option>
-                            <option value="char_only">仅角色名</option>
-                            <option value="original">原标题</option>
-                        </select>
-                    </div>
-                    <div class="wbo-setting-inline-row">
-                        <span>显示名展示方式</span>
-                        <select class="wbo-select" data-setting-select="aliasTitleMode">
-                            <option value="alias_with_sub">显示名 + 小字原名</option>
-                            <option value="alias_only">仅显示名</option>
+                            <option value="char_with_sub">原书名 + 角色／人设名</option>
+                            <option value="original">仅原书名</option>
                         </select>
                     </div>
                     <div class="wbo-setting-inline-row">

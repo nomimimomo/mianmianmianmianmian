@@ -898,7 +898,7 @@ function syncEnhancedPinButton(button, pinned) {
 
 function syncEnhancedWorldOptionTitle(row, meta) {
     if (!meta) return;
-    if (!meta.isCharBound && !meta.isInCharGroup && meta.primaryTitle === meta.realName) {
+    if (!meta.subtitle && !meta.isCharBound && !meta.isInCharGroup && meta.primaryTitle === meta.realName) {
         // Back to the plain file name: drop our title and give the original text back.
         row.querySelector(':scope > .wbo-gr-world-title')?.remove();
         const holder = row.querySelector(':scope > .wbo-orig-text');
@@ -906,19 +906,8 @@ function syncEnhancedWorldOptionTitle(row, meta) {
         return;
     }
     row.dataset.wboEnhancedWorld = meta.realName;
-    // A character-group book must never fall back to its file name, even when the map lacks an
-    // owner (include_in_char, shallow cards). Same fallback as the ordinary dropdown.
-    let displayTitle = meta.primaryTitle || meta.realName;
-    let displaySubtitle = meta.subtitle;
-    const titleMode = _latestSettings?.charBookTitleMode;
-    if (displayTitle === meta.realName && titleMode !== 'original'
-        && (meta.groupId === SPECIAL_GROUPS.CHARACTER || meta.isCharBound)) {
-        const ownerName = liveCharNameForBook(meta.realName) || currentChatCharName();
-        if (ownerName) {
-            displayTitle = ownerName;
-            if (titleMode === 'char_with_sub') displaySubtitle = meta.realName;
-        }
-    }
+    const displayTitle = meta.realName;
+    const displaySubtitle = meta.subtitle;
     let label = row.querySelector(':scope > .wbo-gr-world-title');
     if (!label) {
         // Keep the original text nodes in the DOM (just visually hidden): the host script may
@@ -2306,7 +2295,7 @@ function buildDiagnosticReport(mode = 'env') {
         `输入法 组合${_diag.ime.compositionStart}/${_diag.ime.compositionEnd} 失焦${_diag.ime.blur}(打字中${_diag.ime.blurDuringComposition})` + (env.tauriVersion ? ` | Tauri ${env.tauriVersion}` : ''),
         // Quick checks: what a support reply needs first — does the title pipeline work, does the
         // globals block exist, and did the script/theme flip mid-session.
-        `快检 角色书名${titleStats.charTitleIsFileName === 0 ? '正常' : '异常' + titleStats.charTitleIsFileName}`
+        `快检 原书名${titleStats.charTitleIsFileName === counts.charBooks ? '正常' : '异常' + (counts.charBooks - titleStats.charTitleIsFileName)}`
             + ` 全局块${([..._diag.trace].reverse().find((line) => line.startsWith('enh-globals:block')) || 'enh-globals:block=?').replace('enh-globals:block=', '=')}`
             + ` 脚本${_diag.scriptFlips.length ? _diag.scriptFlips.join('→') : '稳定'}`
             + ` 主题切换${_diag.themeFlips.length}`,
@@ -5160,13 +5149,10 @@ function openMobileEditorPickerSheet() {
     // inlineSub=true：副标题不再另起一行（顶部「当前角色 / 已全局」用），保证与分组行等高。
     const renderMpRowHtml = (b, { inlineSub = false } = {}) => {
         const optVal = optValueByRealName.get(b.realName) || '';
-        // 标题兜底（用户 2026-11-30）：分类没给出"角色名"时（无主/卡内书/别名缺失），
-        // 用 owner 的角色名 + 小字原名，避免整行只剩世界书文件名。
-        const rowMeta = _latestClassification?.byName?.get(b.realName);
-        const ownerName = String(rowMeta?.charOwners?.[0]?.charName || rowMeta?.charOwners?.[0]?.name || '').trim();
-        const baseTitle = String(b.primaryTitle || b.realName);
-        const rowTitle = baseTitle === b.realName && ownerName ? ownerName : baseTitle;
-        const rowSub = b.subtitle || (rowTitle !== b.realName ? b.realName : '');
+        const rowMeta = _latestClassification?.byName?.get(b.realName) || b;
+        const ownerName = rowMeta.charOwners?.[0]?.charName || rowMeta.personaOwners?.[0] || '';
+        const rowTitle = b.realName;
+        const rowSub = rowMeta.subtitle || b.subtitle || '';
         const isCurrent = b.realName === editingWorldForRender();
         const isPinned = Boolean(b.isPinned);
         return `
@@ -7861,25 +7847,8 @@ function enhanceOpenEditorDropdown() {
                 if (!(row instanceof HTMLElement)) return;
                 const meta = _latestClassification?.byName?.get(getDropdownOptionWorldName(row));
                 if (!meta) return;
-                // A character-group book must never fall back to its file name.
-                const mode = _latestSettings?.charBookTitleMode;
-                let wantedTitle = meta.primaryTitle;
-                let wantedSubtitle = meta.subtitle;
-                if (wantedTitle === meta.realName && mode !== 'original' && meta.groupId === SPECIAL_GROUPS.CHARACTER) {
-                    let ownerName = getCharNameByBook().get(meta.realName);
-                    if (!ownerName) {
-                        // Forced into 角色世界书 (`include_in_char`) or a shallow card whose binding
-                        // is not cached: fall back to the character the chat is running as.
-                        const ctx = getHostContext?.();
-                        const avatar = getCurrentCharacterAvatar?.();
-                        const current = (ctx?.characters || []).find((ch) => String(ch?.avatar || '') === avatar);
-                        ownerName = String(current?.name || ctx?.name2 || '').trim();
-                    }
-                    if (ownerName) {
-                        wantedTitle = ownerName;
-                        if (mode === 'char_with_sub') wantedSubtitle = meta.realName;
-                    }
-                }
+                const wantedTitle = meta.realName;
+                const wantedSubtitle = meta.subtitle;
                 const titleEl = row.querySelector('.wbo-s2-title');
                 if (titleEl instanceof HTMLElement && wantedTitle && titleEl.textContent !== wantedTitle) {
                     titleEl.textContent = wantedTitle;

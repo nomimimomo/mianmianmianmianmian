@@ -57,6 +57,10 @@ export function startChatTools(settings,save,applySetting=async()=>{}) {
    if(isWhiteOwned()&&!localKeys.has(key)){
     input.disabled=true;input.closest('label').title='白白工具已运行，此功能请在柏宝箱中设置，避免重复接管';
    }
+   let status=input.closest('label')?.querySelector('.awm-tool-error');
+   const error=globalThis.__awmToolErrors?.[key];
+   if(error&&!status){status=document.createElement('small');status.className='awm-tool-error';status.style.cssText='font-size:12px;opacity:.8;overflow-wrap:anywhere';input.closest('label')?.append(status);}
+   if(status){status.textContent=error||'';status.hidden=!error;}
    if(alreadyBound)return;
    input.onchange=async()=>{
     const previous=settings[key];
@@ -64,7 +68,7 @@ export function startChatTools(settings,save,applySetting=async()=>{}) {
     document.querySelectorAll('[data-awm-extra-setting="'+key+'"]').forEach(other=>other.checked=input.checked);
     if(key==='showModelInChat')update();
     input.disabled=true;
-    try{await applySetting(key);}catch(error){settings[key]=previous;save();console.error('[鱼板面工具] 开关应用失败',key,error);globalThis.toastr?.error?.('开关应用失败，请重试');}
+    try{await applySetting(key);}catch(error){settings[key]=previous;save();console.error('[鱼板面工具] 开关应用失败',key,error);globalThis.toastr?.error?.(error.message||'开关应用失败，请重试');}
     finally{bind();syncVisibility();update();}
    };
   });
