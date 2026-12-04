@@ -232,3 +232,5 @@
 @media(orientation:landscape){
  #awmMain.awm-panel-settings{grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));column-gap:24px}
 }
+
+#awmMain.awm-mask-page{display:block;overflow:auto;padding:8px 14px}#awmMain.awm-mask-page #awmMaskHost{min-width:0;max-width:100%}#awm-mask-save-status{font-size:.85em;opacity:.7;margin-inline-start:8px}

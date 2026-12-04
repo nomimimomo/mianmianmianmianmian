@@ -1,8 +1,10 @@
+import {callGenericPopup,POPUP_TYPE} from '/scripts/popup.js';
+import {deleteSelectedMessages,liveChat} from './chat-delete.js';
 import { chat, getCurrentChatId, eventSource, event_types } from '/script.js';
 import { jumpToFloor,triggerSlash } from './chat-tools.js';
-const helperCall=(name,...args)=>{const fn=globalThis.TavernHelper?.[name]||globalThis[name];if(typeof fn!=='function')throw Error('此操作需要启用酒馆助手：'+name);return fn(...args);};
-const getLastMessageId=()=>chat.length-1;
-const getChatMessages=()=>chat.map((m,i)=>({message_id:i,role:m.is_system?'system':m.is_user?'user':'assistant',name:m.name,message:m.mes,is_hidden:!!m.is_system}));
+const helperCall=(name,...args)=>{const fn=globalThis.TavernHelper?.[name]||globalThis[name];if(typeof fn!=='function')throw Error('此操作需要启用酒馆助手：'+name);return fn.apply(globalThis.TavernHelper||globalThis,args);};
+const getLastMessageId=()=>liveChat().length-1;
+const getChatMessages=()=>liveChat().map((m,i)=>({message_id:i,role:m.is_system?'system':m.is_user?'user':'assistant',name:m.name,message:m.mes,is_hidden:!!m.is_system}));
 const deleteChatMessages=(...args)=>helperCall('deleteChatMessages',...args);
 const createChatMessages=(...args)=>helperCall('createChatMessages',...args);
 const rotateChatMessages=(...args)=>helperCall('rotateChatMessages',...args);
@@ -441,64 +443,26 @@ $(() => {
           if (fail) toastr.error(`有${fail}段消息显示失败`);
         });
 
-        // 删除
-        btnDelete.on("click", function () {
-          const checked = listContainer.find(".awm-chat-history-checkbox:checked");
-          if (checked.length === 0) return void toastr.warning("请先选择要删除的消息");
-          const ids = checked.map(function () { return $(this).data("message-id"); }).get();
-          if (ids.length === 0) return;
-          $("#awm_chat_history_delete_confirm").remove();
-          const dialog = $("<dialog>", {
-            id: "awm_chat_history_delete_confirm",
-            class: "awm-chat-history-dialog",
-            open: true,
-            css: {
-              "z-index": 20001,
-              position: "fixed",
-              top: 0.4 * window.innerHeight + "px",
-              left: "50%",
-              transform: "translate(-50%, -50%)",
-              margin: "0",
-              "max-width": "95vw",
-              width: "auto"
-            }
-          });
-          const body = $("<div>", { class: "popup-body" });
-          body.append(
-            $("<div>", { class: "popup-content" }).append(
-              $("<h3>").text(`确定要删除选中的${ids.length}条消息吗？`),
-              $("<div>").text("此操作不可撤销！")
-            )
-          );
-          const controls = $("<div>", { class: "popup-controls" });
-          const okBtn = $("<div>", {
-            class: "popup-button-ok menu_button result-control menu_button_default interactable",
-            text: "是",
-            tabindex: 0,
-            css: { display: "inline-block", margin: "0 12px" },
-            click: async function () {
-              dialog.remove();
-              try {
-                await deleteChatMessages(ids);
-                toastr.success("删除成功");
-                renderMessageList(listContainer);
-              } catch (e) {
-                toastr.error("删除失败");
-              }
-            }
-          });
-          const cancelBtn = $("<div>", {
-            class: "popup-button-cancel menu_button result-control interactable",
-            text: "否",
-            tabindex: 0,
-            css: { display: "inline-block", margin: "0 12px" },
-            click: function () { dialog.remove(); }
-          });
-          controls.append(okBtn, cancelBtn);
-          body.append(controls);
-          dialog.append(body);
-          dialog.on("keydown", function (e) { if (e.key === "Escape") dialog.remove(); });
-          $("body").append(dialog);
+        // Delete once; distinguish deletion errors from rendering errors.
+        btnDelete.on('click',async function(event){
+          event.preventDefault();event.stopPropagation();
+          if(btnDelete.prop('disabled'))return;
+          const ids=listContainer.find('.awm-chat-history-checkbox:checked').map(function(){return Number($(this).data('message-id'));}).get();
+          if(!ids.length)return toastr.warning('请先选择要删除的消息');
+          const identity=getCurrentChatId();
+          btnDelete.prop('disabled',true);
+          try{
+            const message=document.createElement('div');message.textContent='确定删除选中的 '+ids.length+' 条消息？此操作不可撤销。';
+            const confirmed=await callGenericPopup(message,POPUP_TYPE.CONFIRM,null,{okButton:'删除',cancelButton:'取消'});
+            if(!confirmed)return;
+            if(getCurrentChatId()!==identity)throw Error('聊天已切换，请重新选择');
+            const result=await deleteSelectedMessages(ids);
+            if(result.switched)return;
+            renderMessageList(listContainer);
+            toastr.success('删除成功');
+            if(result.refreshError)toastr.warning('消息已删除，聊天显示刷新失败；请重新打开聊天，不要再次删除');
+          }catch(error){console.error('[鱼板面] 删除失败',error);toastr.error(error.message||'删除失败');}
+          finally{btnDelete.prop('disabled',false);}
         });
 
         // 插入

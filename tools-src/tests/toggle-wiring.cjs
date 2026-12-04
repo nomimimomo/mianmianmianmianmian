@@ -14,7 +14,7 @@ async function load(code,context,mocks){
  const script={saveSettingsDebounced:()=>{saved=JSON.parse(JSON.stringify(extensions));}};
  const code=fs.readFileSync(path.join(sourceRoot,'upstream/features/state.js'),'utf8');
  const state=await load(code,context,{'@sillytavern/scripts/extensions':{extension_settings:extensions},'@sillytavern/script':script});
- const flags=['showModelInChat','historyManagerEnabled','presetGroupingEnabled','presetTokenCountEnabled','regexQuickOperationOptimizationEnabled','messageCompletionScrollToMiddleEnabled','chatListScrollOptimizationEnabled','chatListAutoClearEnabled','chatLossMitigationEnabled','worldInfoListOptimizationEnabled','worldInfoSearchReplaceEnabled'];
+ const flags=['greetingManagerEnabled','homeChatGroupingEnabled','maskHelperEnabled','worldbookOrganizerEnabled','showModelInChat','historyManagerEnabled','presetGroupingEnabled','presetTokenCountEnabled','regexQuickOperationOptimizationEnabled','messageCompletionScrollToMiddleEnabled','chatListScrollOptimizationEnabled','chatListAutoClearEnabled','chatLossMitigationEnabled','worldInfoListOptimizationEnabled','worldInfoSearchReplaceEnabled'];
  for(const key of flags)assert.equal(state.settings[key],false,'unset feature defaults off: '+key);
  state.settings.showModelInChat=true;state.settings.presetGroupingEnabled=true;state.saveExtensionSettings();
  assert.equal(saved.awmCompatToolkit.showModelInChat,true);
@@ -26,6 +26,9 @@ async function load(code,context,mocks){
  const ns=await load(selected,context,{
   './upstream/features/state.js':Object.fromEntries(Object.keys(state).map(key=>[key,state[key]])),
   '/script.js':{eventSource:{on:(key,fn)=>events[key]=fn},event_types:{APP_READY:'ready'}},
+  './imported-tools.js':{applyGreetingManager:v=>calls.push(['greetingManagerEnabled',v]),applyMaskHelper:v=>calls.push(['maskHelperEnabled',v])},
+  './home-groups.js':{applyHomeGroups:v=>calls.push(['homeChatGroupingEnabled',v])},
+  './worldbook-organizer.js':{applyWorldbookOrganizer:enabled=>calls.push(['worldbookOrganizerEnabled',enabled])},
   './chat-tools.js':{startChatTools:(_,save,apply)=>{ui.started=true;ui.apply=apply;ui.save=save;ui.bind=()=>ui.binds=(ui.binds||0)+1;return ui.bind;}},
   './upstream/preset/state.js':{configurePresetOptimizations:()=>{}},
   './upstream/chat/state.js':{configureChatOptimizations:()=>{}},
@@ -41,7 +44,7 @@ async function load(code,context,mocks){
  });
  assert.ok(ui.started,'UI must bind before APP_READY');assert.equal(context.__awmBindExtraToolsSettings,ui.bind);
  await events.ready();assert.ok(ui.binds);assert.equal(ns.settings.showModelInChat,true);
- for(const key of ['presetGroupingEnabled','regexQuickOperationOptimizationEnabled','worldInfoListOptimizationEnabled','worldInfoSearchReplaceEnabled','messageCompletionScrollToMiddleEnabled','chatListScrollOptimizationEnabled']){
+ for(const key of ['greetingManagerEnabled','homeChatGroupingEnabled','maskHelperEnabled','worldbookOrganizerEnabled','presetGroupingEnabled','regexQuickOperationOptimizationEnabled','worldInfoListOptimizationEnabled','worldInfoSearchReplaceEnabled','messageCompletionScrollToMiddleEnabled','chatListScrollOptimizationEnabled']){
   for(const value of [true,false]){state.settings[key]=value;await ui.apply(key);assert.ok(calls.some(([k,v])=>k===key&&v===value),'live apply '+key+'='+value);}
  }
  let disconnected=0;state.extensionState.chatManagementPopupObserver={disconnect:()=>disconnected++};state.settings.chatListAutoClearEnabled=false;await ui.apply('chatListAutoClearEnabled');assert.equal(disconnected,1);

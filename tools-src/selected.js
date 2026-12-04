@@ -1,3 +1,6 @@
+import {applyGreetingManager,applyMaskHelper} from './imported-tools.js';
+import {applyHomeGroups} from './home-groups.js';
+import {applyWorldbookOrganizer} from './worldbook-organizer.js';
 import {settings,extensionState,saveExtensionSettings,loadExtensionSettings} from './upstream/features/state.js';
 import {configurePresetOptimizations} from './upstream/preset/state.js';
 import {applyPresetSwitchOptimization} from './upstream/preset/switchFast.js';
@@ -26,7 +29,12 @@ function ensurePopupCleanup(){
  popupWatcher.observe(document.body,{childList:true,subtree:true});
 }
 async function applySetting(key){
- if(!ready||isWhiteOwned())return;
+ if(!ready)return;
+ if(key==='greetingManagerEnabled'){await applyGreetingManager(settings.greetingManagerEnabled===true);return;}
+ if(key==='homeChatGroupingEnabled'){applyHomeGroups(settings.homeChatGroupingEnabled===true);return;}
+ if(key==='maskHelperEnabled'){await applyMaskHelper(settings.maskHelperEnabled===true);return;}
+ if(key==='worldbookOrganizerEnabled'){await applyWorldbookOrganizer(settings.worldbookOrganizerEnabled===true);return;}
+ if(isWhiteOwned())return;
  const preset=key==='presetGroupingEnabled'||key==='presetTokenCountEnabled';
  if(preset){
   settings.presetSwitchOptimizationEnabled=settings.presetGroupingEnabled===true;
@@ -47,7 +55,7 @@ function applyToolSetting(key){queue=queue.catch(()=>{}).then(()=>applySetting(k
 export const bindExtraToolsSettings=startChatTools(settings,saveExtensionSettings,applyToolSetting);
 globalThis.__awmBindExtraToolsSettings=bindExtraToolsSettings;
 export async function startSelectedTools(){
- for(const key of ['presetGroupingEnabled','regexQuickOperationOptimizationEnabled','worldInfoListOptimizationEnabled','messageCompletionScrollToMiddleEnabled','chatListScrollOptimizationEnabled','chatListAutoClearEnabled','chatLossMitigationEnabled'])await applyToolSetting(key);
+ for(const key of ['greetingManagerEnabled','homeChatGroupingEnabled','maskHelperEnabled','worldbookOrganizerEnabled','presetGroupingEnabled','regexQuickOperationOptimizationEnabled','worldInfoListOptimizationEnabled','messageCompletionScrollToMiddleEnabled','chatListScrollOptimizationEnabled','chatListAutoClearEnabled','chatLossMitigationEnabled'])await applyToolSetting(key);
 }
 let started=false;
 eventSource.on(event_types.APP_READY,async()=>{
