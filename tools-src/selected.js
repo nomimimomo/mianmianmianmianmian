@@ -1,8 +1,10 @@
+import {startSelectionToolbar} from './selection-toolbar.js';
+import {createSelectionPaint} from './selection-paint.js';
 import './backup-restore.js';
 import {applySwipeManager} from './swipe-manager.js';
 import {applyGreetingManager,applyMaskHelper} from './imported-tools.js';
 import {applyHomeGroups} from './home-groups.js';
-import {applyWorldbookOrganizer} from './worldbook-organizer.js';
+import {startNativeWorldbookTools,refreshNativeWorldbookTools} from './worldbook-native.js';
 import {settings,extensionState,saveExtensionSettings,loadExtensionSettings} from './upstream/features/state.js';
 import {configurePresetOptimizations} from './upstream/preset/state.js';
 import {applyPresetSwitchOptimization} from './upstream/preset/switchFast.js';
@@ -10,7 +12,6 @@ import {schedulePromptManagerTokenRefresh} from './upstream/preset/tokenizer.js'
 import {applyPresetGrouping} from './upstream/preset/vueList.js';
 import {applyRegexQuickOperationOptimization} from './upstream/features/regexQuickOps.js';
 import {configureWorldInfoPageOptimization} from './upstream/worldinfo/state.js';
-import {applyWorldInfoListOptimization} from './upstream/worldinfo/vueList.js';
 import {configureChatOptimizations} from './upstream/chat/state.js';
 import {applyFastChatListScrollOptimization,observeChatManagementPopupCleanup} from './upstream/chat/chatList.js';
 import {applyMessageCompletionScrollToMiddle} from './upstream/chat/completionScroll.js';
@@ -35,7 +36,7 @@ async function applySetting(key){
  if(key==='greetingManagerEnabled'){const enabled=settings.greetingManagerEnabled===true;try{await applyGreetingManager(enabled);}finally{await applySwipeManager(enabled);}return;}
  if(key==='homeChatGroupingEnabled'){applyHomeGroups(settings.homeChatGroupingEnabled===true);return;}
  if(key==='maskHelperEnabled'){await applyMaskHelper(settings.maskHelperEnabled===true);return;}
- if(key==='worldbookOrganizerEnabled'){await applyWorldbookOrganizer(settings.worldbookOrganizerEnabled===true);return;}
+ if(key==='worldInfoSearchReplaceEnabled'){refreshNativeWorldbookTools();return;}
  if(isWhiteOwned())return;
  const preset=key==='presetGroupingEnabled'||key==='presetTokenCountEnabled';
  if(preset){
@@ -44,7 +45,6 @@ async function applySetting(key){
   if(settings.presetGroupingEnabled&&settings.presetTokenCountEnabled)schedulePromptManagerTokenRefresh('preset tools toggled');
  }
  if(key==='regexQuickOperationOptimizationEnabled')applyRegexQuickOperationOptimization();
- if(key==='worldInfoListOptimizationEnabled'||key==='worldInfoSearchReplaceEnabled')applyWorldInfoListOptimization();
  if(key==='messageCompletionScrollToMiddleEnabled')applyMessageCompletionScrollToMiddle();
  if(key==='chatListScrollOptimizationEnabled')applyFastChatListScrollOptimization();
  if(key==='chatListAutoClearEnabled'){
@@ -58,11 +58,11 @@ function applyToolSetting(key){queue=queue.catch(()=>{}).then(async()=>{try{awai
 export const bindExtraToolsSettings=startChatTools(settings,saveExtensionSettings,applyToolSetting);
 globalThis.__awmBindExtraToolsSettings=bindExtraToolsSettings;
 export async function startSelectedTools(){
- for(const key of ['greetingManagerEnabled','homeChatGroupingEnabled','maskHelperEnabled','worldbookOrganizerEnabled','presetGroupingEnabled','regexQuickOperationOptimizationEnabled','worldInfoListOptimizationEnabled','messageCompletionScrollToMiddleEnabled','chatListScrollOptimizationEnabled','chatListAutoClearEnabled','chatLossMitigationEnabled']){try{await applyToolSetting(key);}catch(error){console.error('[鱼板面工具] 功能启动失败',key,error);}}
+ for(const key of ['greetingManagerEnabled','homeChatGroupingEnabled','maskHelperEnabled','presetGroupingEnabled','regexQuickOperationOptimizationEnabled','worldInfoSearchReplaceEnabled','messageCompletionScrollToMiddleEnabled','chatListScrollOptimizationEnabled','chatListAutoClearEnabled','chatLossMitigationEnabled']){try{await applyToolSetting(key);}catch(error){console.error('[鱼板面工具] 功能启动失败',key,error);}}
 }
 let started=false;
 async function startWhenReady(){
- if(started)return;started=true;loadExtensionSettings();ready=true;bindExtraToolsSettings();await startSelectedTools();
+ if(started)return;started=true;loadExtensionSettings();ready=true;bindExtraToolsSettings();try{startSelectionToolbar({paint:createSelectionPaint()});}catch(error){console.error('[鱼板面工具] 划线工具条初始化失败',error);}try{startNativeWorldbookTools();}catch(error){console.error('[鱼板面工具] 世界书备注初始化失败',error);}await startSelectedTools();
 }
 eventSource.on(event_types.APP_READY,startWhenReady);
 // Also handle a dynamic import after settings load; the guard prevents replay duplicates.

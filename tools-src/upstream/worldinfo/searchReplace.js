@@ -3,10 +3,12 @@ import { resetScrollHeight } from '@sillytavern/scripts/utils';
 import { loadWorldInfo, saveWorldInfo, setWIOriginalDataValue, world_names } from '@sillytavern/scripts/world-info';
 import { WORLD_INFO_SEARCH_REPLACE_PANEL_CLASS } from './constants.js';
 import { LOG_PREFIX, settings } from './state.js';
-import { getWorldInfoVueListOptimizationState } from './vueList.js';
+// Independent of the retired list/grouping manager.
+const nativeSearchReplaceState={worldInfoSearchReplacePanel:null,worldInfoSearchReplaceHandlers:[],worldInfoSearchReplaceStats:null};
+const getWorldInfoVueListOptimizationState=()=>nativeSearchReplaceState;
 
 function installWorldInfoSearchReplacePanel(state = getWorldInfoVueListOptimizationState()) {
-    if (!settings.worldInfoListOptimizationEnabled || settings.worldInfoSearchReplaceEnabled === false) {
+    if (settings.worldInfoSearchReplaceEnabled !== true) {
         removeWorldInfoSearchReplacePanel(state);
         return;
     }

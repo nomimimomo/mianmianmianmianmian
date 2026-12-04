@@ -1,4 +1,3 @@
-import * as branchService from './branch-manager.js';
 import {settings,saveExtensionSettings} from './upstream/features/state.js';
 import {createScriptScope} from './script-scope.js';
 import {boundMaskTargets,mountCuMaskBinding} from './mask-bindings.js';
@@ -9,7 +8,7 @@ let greetingStarting=null,greetingGeneration=0;
 globalThis.__awmOpenGreetingPicker=()=>{if(!greeting)throw Error('开场白跳转尚未启用');return greeting.api.openPicker();};
 function mountGreetingEntry(api){
  const entry=document.createElement('div');entry.id='awm-greeting-entry';
- const button=document.createElement('button');button.type='button';button.id='awm-greeting-add';button.textContent='＋';button.title='分支';button.setAttribute('aria-label','分支');
+ const button=document.createElement('button');button.type='button';button.id='awm-greeting-add';button.textContent='＋';button.title='开场白';button.setAttribute('aria-label','开场白');
  entry.append(button);
  const style=document.createElement('style');style.id='awm-greeting-entry-style';style.textContent=`
  #awm-greeting-entry{display:flex;flex:0 0 auto;justify-content:center;align-items:center;width:100%;padding:10px 0 14px;clear:both}
@@ -56,7 +55,7 @@ export async function applyGreetingManager(enabled){
   if(document.getElementById('greeting-jumper-css-V9-0'))throw Error('独立开场白脚本已运行，请先关闭原脚本再启用内置版');
   const module=await import(sourceUrl('greeting-manager.js'));if(generation!==greetingGeneration)return;
   const scope=createScriptScope();let api,detach;
-  try{api=module.createGreetingManager({...scope.env,branchService});detach=mountGreetingEntry(api);greeting={api,scope,detach};}
+  try{api=module.createGreetingManager({...scope.env});detach=mountGreetingEntry(api);greeting={api,scope,detach};}
   catch(error){detach?.();try{await api?.dispose();}finally{scope.dispose();}throw error;}
  })();
  try{await greetingStarting;}finally{greetingStarting=null;}
@@ -71,7 +70,7 @@ export async function applyMaskHelper(enabled){
   if(document.getElementById('mh-root'))throw Error('独立截图打码脚本已运行，请先关闭原脚本再启用内置版');
   const module=await import(sourceUrl('mask-helper.js'));const {blockedMaskWords}=await import('./mask-bindings.js');if(generation!==maskGeneration)return;
   const scope=createScriptScope();
-  try{const api=module.createMaskHelper({...scope.env,icons,boundTargets:boundMaskTargets,blockedWords:blockedMaskWords,status:()=>{},onMaskChange:updateIcon});mask={api,scope};const parking=document.createElement('div');parking.id='awm-mask-parking';parking.hidden=true;document.body.append(parking);api.mount(maskHost?.isConnected?maskHost:parking);updateIcon();}catch(error){scope.dispose();throw error;}
+  try{const api=module.createMaskHelper({...scope.env,icons,boundTargets:boundMaskTargets,blockedWords:blockedMaskWords,onMaskChange:updateIcon});mask={api,scope};updateIcon();}catch(error){scope.dispose();throw error;}
  })();
  try{await maskStarting;}finally{maskStarting=null;}
 }

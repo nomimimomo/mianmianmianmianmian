@@ -1,6 +1,6 @@
 import * as native from '/script.js';
 import {callGenericPopup,POPUP_TYPE} from '/scripts/popup.js';
-import {captureSwipeTarget,listSwipeVersions,selectSwipeVersion,deleteSwipeVersion,restoreSwipeVersion,pruneSwipeHistory,snapshotSwipeVersions,captureNativeSwipeDeletion,persistCapturedSwipeHistory} from './swipe-history.js';
+import {captureSwipeTarget,listSwipeVersions,selectSwipeVersion,deleteSwipeVersion,deleteHistoricalSwipe,keepOnlySwipeVersion,restoreSwipeVersion,pruneSwipeHistory,observeSwipeVersions,resetSwipeObservation,beginSwipeRegeneration,endSwipeRegeneration,persistCapturedSwipeHistory} from './swipe-history.js';
 
 let cleanup=null,panel=null,target=null,view='versions',renderGeneration=0,acting=false;
 const context=()=>globalThis.SillyTavern?.getContext?.()||{};
@@ -16,20 +16,24 @@ async function renderPanel(){
   current.querySelector('h3').textContent='重 R · 第 '+data.messageId+' 楼';
   const tabs=current.querySelector('.awm-swipe-tabs');tabs.replaceChildren();
   const versions=button('回复版本（'+data.versions.length+'）',()=>{view='versions';renderPanel();});versions.setAttribute('aria-pressed',String(view==='versions'));
-  const history=button('已删除 · 3 天（'+data.history.length+'）',()=>{view='history';renderPanel();});history.setAttribute('aria-pressed',String(view==='history'));tabs.append(versions,history);
+  const history=button('历史 · 3 天（'+data.history.length+'）',()=>{view='history';renderPanel();});history.setAttribute('aria-pressed',String(view==='history'));tabs.append(versions,history);
   const list=current.querySelector('.awm-swipe-list');list.replaceChildren();
   const items=view==='versions'?data.versions:data.history;
-  if(!items.length){const empty=document.createElement('p');empty.className='awm-swipe-empty';empty.textContent=view==='history'?'这层没有三天内的删除记录':'暂无回复版本';list.append(empty);}
+  if(!items.length){const empty=document.createElement('p');empty.className='awm-swipe-empty';empty.textContent=view==='history'?'这层没有三天内的历史版本':'暂无回复版本';list.append(empty);}
   for(const item of items){
    const card=document.createElement('section');card.className='awm-swipe-card';
-   const head=document.createElement('div');head.className='awm-swipe-card-head';const title=document.createElement('strong');title.textContent=view==='versions'?'版本 '+(item.index+1)+(item.current?' · 当前':''):'版本 '+(item.sourceVersion+1)+' · '+new Date(item.deletedAt).toLocaleString();head.append(title);
+   const head=document.createElement('div');head.className='awm-swipe-card-head';const title=document.createElement('strong');title.textContent=view==='versions'?'版本 '+(item.index+1)+(item.current?' · 当前':''):'版本 '+(item.sourceVersion+1)+' · 历史 · '+new Date(item.deletedAt).toLocaleString();head.append(title);
    const details=document.createElement('details'),summary=document.createElement('summary'),preview=document.createElement('pre');summary.textContent=item.text.replace(/\s+/g,' ').slice(0,150)||'空回复';preview.textContent=item.text;details.append(summary,preview);
    const actions=document.createElement('div');actions.className='awm-swipe-actions';
+   const confirm=async(text,action)=>{const content=document.createElement('div');content.textContent=text;const yes=await callGenericPopup(content,POPUP_TYPE.CONFIRM,null,{okButton:'确认',cancelButton:'取消'});if(yes)await action();};
    if(view==='versions'){
     const choose=button(item.current?'当前版本':'切换到此版本',()=>perform(()=>selectSwipeVersion(selected,item.index,item.text)));choose.disabled=item.current;
-    const remove=button('删除',()=>perform(async()=>{const content=document.createElement('div');content.textContent='删除版本 '+(item.index+1)+'？删除后可在三天内找回。';const yes=await callGenericPopup(content,POPUP_TYPE.CONFIRM,null,{okButton:'删除',cancelButton:'取消'});if(!yes)return;await deleteSwipeVersion(selected,item.index,item.text);}));remove.disabled=data.versions.length<2;
-    actions.append(choose,remove);
-   }else actions.append(button('重新插入',()=>perform(async()=>{const result=await restoreSwipeVersion(selected,item.id);globalThis.toastr?.success?.(result.alreadyPresent?'内容已在回复版本中':'已重新插入为回复版本');})));
+    const remove=button('删除',()=>perform(()=>confirm('彻底删除这个版本及鱼板面保存的对应历史？确认后不能从三天历史恢复。',()=>deleteSwipeVersion(selected,item.index,item.text))));remove.disabled=data.versions.length<2;
+    const keep=button('只保留此版本',()=>perform(()=>confirm('只保留这一版本？本楼其余当前版本及鱼板面历史将一起彻底删除。',()=>keepOnlySwipeVersion(selected,{index:item.index,text:item.text}))));
+    actions.append(choose,remove,keep);
+   }else{
+    actions.append(button('使用此版本',()=>perform(()=>restoreSwipeVersion(selected,item.id,{select:true}))),button('重新插入',()=>perform(async()=>{const result=await restoreSwipeVersion(selected,item.id);globalThis.toastr?.success?.(result.alreadyPresent?'内容已在回复版本中':'已重新插入原楼层');})),button('删除历史',()=>perform(()=>confirm('彻底删除这一历史版本？确认后无法恢复。',()=>deleteHistoricalSwipe(selected,item.id)))),button('只保留此版本',()=>perform(()=>confirm('恢复并只保留这一版本？本楼其余当前版本及鱼板面历史将一起彻底删除。',()=>keepOnlySwipeVersion(selected,{recordId:item.id})))));
+   }
    card.append(head,details,actions);list.append(card);
   }
  }catch(error){if(current===panel){closePanel();notify(error);}}
@@ -67,9 +71,21 @@ const style=`
 export function applySwipeManager(enabled){
  cleanup?.();cleanup=null;if(!enabled)return;
  const css=document.createElement('style');css.id='awm-swipe-manager-style';css.textContent=style;document.head.append(css);
- let stopped=false,pending=false,snapshots=new WeakMap(),observedChat=null,nativeArchives=Promise.resolve();const originalAttributes=new Map();
- const remember=id=>{const m=rows()[id];if(m&&!m.is_user)snapshots.set(m,snapshotSwipeVersions(m));};
- const rememberAll=()=>rows().forEach((m,id)=>remember(id));
+ let stopped=false,pending=false,observedChat=null,saveTimer=null,capturePending=false,saveRunning=false;const originalAttributes=new Map();
+ function capture(rawMessage=null,completeMessage=null,messageId=null){
+  if(stopped)return;
+  try{if(observeSwipeVersions({rawMessage,completeMessage,messageId}))queueSave();}catch(error){console.warn('[鱼板面] 回复历史捕获未完成',error);}
+ }
+ function queueSave(){capturePending=true;if(saveTimer||saveRunning||stopped)return;saveTimer=setTimeout(flushCapture,80);}
+ async function flushCapture(){
+  saveTimer=null;if(stopped||saveRunning||!capturePending)return;
+  capturePending=false;saveRunning=true;
+  // Deletion emission precedes native body replacement. Save after its event stack,
+  // and use metadata verification rather than a transient partially swapped mes.
+  let selected;try{const id=rows().findIndex(m=>!m.is_user);if(id<0)return;selected=captureSwipeTarget(id);await persistCapturedSwipeHistory(selected);}
+  catch(error){if(selected&&rows().includes(selected.message)){capturePending=true;globalThis.toastr?.warning?.('重 R 历史保存未完成：'+error.message);}}
+  finally{saveRunning=false;if(!stopped&&capturePending)saveTimer=setTimeout(flushCapture,1000);}
+ }
  function decorate(){
   pending=false;if(stopped)return;
   for(const element of originalAttributes.keys())if(!element.isConnected)originalAttributes.delete(element);
@@ -83,24 +99,15 @@ export function applySwipeManager(enabled){
  const observer=new MutationObserver(records=>{if(records.some(record=>[...record.addedNodes].some(node=>node.nodeType===1&&(node.matches?.('.mes,.swipes-counter')||node.querySelector?.('.swipes-counter')))))schedule();});
  const source=context().eventSource??native.eventSource,types=context().eventTypes??native.event_types??{},handlers=[];
  const on=(name,handler)=>{const type=types[name];if(type){source?.on?.(type,handler);handlers.push([type,handler]);}};
- on('CHAT_CHANGED',()=>{closePanel();snapshots=new WeakMap();rememberAll();schedule();pruneSwipeHistory().catch(error=>console.warn('[鱼板面] 回复历史清理未完成',error));});
- for(const event of ['MESSAGE_RECEIVED','MESSAGE_EDITED','MESSAGE_UPDATED','MESSAGE_SWIPED','GENERATION_ENDED','MORE_MESSAGES_LOADED'])on(event,id=>{if(Number.isInteger(Number(id)))remember(Number(id));else rememberAll();schedule();if(panel&&!acting)renderPanel();});
- // Native emits deletion before replacement rendering. Return immediately so its
- // handler can finish, then save history after the replacement body is consistent.
- on('MESSAGE_SWIPE_DELETED',({messageId,swipeId}={})=>{
-  const m=rows()[messageId],before=m&&snapshots.get(m);if(!before)return;
-  let captured;try{
-   captured=captureSwipeTarget(messageId);const record=captureNativeSwipeDeletion(captured,before,swipeId);
-   if(!record){globalThis.toastr?.warning?.('原生删除版本已变化，未能确认历史副本');return;}
-   // Advance immediately using raw remaining variants: native has not updated mes yet.
-   snapshots.set(m,{texts:before.texts.filter((_,i)=>i!==swipeId),info:before.info.filter((_,i)=>i!==swipeId)});
-  }catch(error){globalThis.toastr?.warning?.('已删除版本的历史捕获失败：'+error.message);return;}
-  nativeArchives=nativeArchives.catch(()=>{}).then(async()=>{try{
-   for(let tries=0;tries<60;tries++){await new Promise(resolve=>setTimeout(resolve,50));if(stopped)return;if(rows().includes(m)&&m.mes===m.swipes?.[m.swipe_id??0])break;if(tries===59)throw Error('原生版本切换尚未完成');}
-   let saved=false;for(let tries=0;tries<3&&!saved;tries++){try{await persistCapturedSwipeHistory(captured);saved=true;}catch(error){if(tries===2)throw error;await new Promise(resolve=>setTimeout(resolve,50));}}
-  }catch(error){globalThis.toastr?.warning?.('已删除版本的历史保存未完成：'+error.message);}finally{remember(messageId);if(panel&&!acting)renderPanel();}});
- });
+ on('CHAT_CHANGED',()=>{closePanel();resetSwipeObservation();capturePending=false;if(saveTimer)clearTimeout(saveTimer);saveTimer=null;capture();schedule();});
+ // Keep observing while the management window is closed. Capture complete replies,
+ // previous snapshots before regeneration/editing, and native removal before mes swaps.
+ for(const event of ['USER_MESSAGE_RENDERED','MESSAGE_EDITED','MESSAGE_UPDATED','MESSAGE_SWIPED','GENERATION_AFTER_COMMANDS','GENERATION_ENDED','GENERATION_STOPPED','MORE_MESSAGES_LOADED','MESSAGE_DELETED','CHAT_CREATED','GROUP_CHAT_CREATED'])on(event,id=>{const specific=['MESSAGE_EDITED','MESSAGE_UPDATED','MESSAGE_SWIPED','USER_MESSAGE_RENDERED'].includes(event)&&Number.isInteger(Number(id))?Number(id):null;capture(null,null,specific);schedule();if(panel&&!acting)renderPanel();});
+ for(const event of ['MESSAGE_RECEIVED','CHARACTER_MESSAGE_RENDERED'])on(event,id=>{capture(null,rows()[id]);schedule();if(panel&&!acting)renderPanel();});
+ on('GENERATION_STARTED',(type,options,dryRun)=>{capture();try{beginSwipeRegeneration(type,options,dryRun);}catch(error){console.warn(error);}});
+ on('GENERATION_ENDED',()=>{capture();endSwipeRegeneration();});
+ on('MESSAGE_SWIPE_DELETED',({messageId}={})=>{capture(rows()[messageId]);schedule();if(panel&&!acting)setTimeout(()=>renderPanel(),0);});
  const escape=event=>{if(event.key==='Escape'&&panel){event.preventDefault();closePanel();}};document.addEventListener('keydown',escape);
- rememberAll();decorate();pruneSwipeHistory().catch(error=>console.warn('[鱼板面] 回复历史清理未完成',error));
- cleanup=()=>{stopped=true;observer.disconnect();document.removeEventListener('click',openCounter,true);document.removeEventListener('keydown',key,true);document.removeEventListener('keydown',escape);for(const [type,handler]of handlers)source?.removeListener?.(type,handler);for(const [element,values]of originalAttributes)for(const [key,value]of Object.entries({role:values.role,tabindex:values.tabindex,'aria-label':values.label})){if(value===null)element.removeAttribute(key);else element.setAttribute(key,value);}css.remove();closePanel();};
+ resetSwipeObservation();capture();decorate();
+ cleanup=()=>{stopped=true;if(saveTimer)clearTimeout(saveTimer);observer.disconnect();document.removeEventListener('click',openCounter,true);document.removeEventListener('keydown',key,true);document.removeEventListener('keydown',escape);for(const [type,handler]of handlers)source?.removeListener?.(type,handler);for(const [element,values]of originalAttributes)for(const [key,value]of Object.entries({role:values.role,tabindex:values.tabindex,'aria-label':values.label})){if(value===null)element.removeAttribute(key);else element.setAttribute(key,value);}css.remove();closePanel();};
 }

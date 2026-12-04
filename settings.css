@@ -235,10 +235,6 @@
 
 
 /* Embedded manager pages and aligned tool switches. */
-#awmMain.awm-worldbook-page{display:flex;flex-direction:column;padding:0;min-height:0;overflow:hidden}
-#awmWorldbookHost{flex:1;min-width:0;min-height:0;position:relative;overflow:hidden}
-#awmWorldbookStatus:empty{display:none}
-#awmMain .awm-tool-empty{display:grid;justify-items:center;align-content:center;gap:12px;min-height:180px;opacity:.8}
 #awmMain.awm-panel-settings .awm-extra-tools-settings>.awm-extension-card{padding:12px 0;border-bottom:1px solid var(--SmartThemeBorderColor)}
 #awmMain.awm-panel-settings .awm-extra-tools-settings>.awm-extension-card:first-child{padding-top:0}
 #awmMain.awm-panel-settings .awm-extra-tools-settings .awm-extension-toggle{position:relative;gap:10px;min-height:34px!important}

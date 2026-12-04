@@ -1,1 +1,0 @@
-Source: https://github.com/Mio-Ame/worldbook-organizer, version 2.35.292. Vendored 2026-12-04. Original sources and styles retained. Integration addition: onEnable exposes existing init after onDisable.

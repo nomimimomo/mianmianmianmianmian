@@ -46,7 +46,38 @@ function wordsFor(item){
  return [...new Set([item.name,...(item.aliases||[])].filter(Boolean))].map(word=>({word,on:item.enabled===true,style:item.style||'text',custom:item.custom||''}));
 }
 export function blockedMaskWords(){return new Set(Object.values(store().entries||{}).flatMap(item=>[...(item.excluded||[]),...wordsFor(item).filter(word=>!word.on).map(word=>word.word)]));}
+const detectedBindings=new Map();
+// Seed the current C/U names even when their editors have never been opened.
+// Explicit removals/renames remain excluded during automatic refreshes.
+export function ensureCurrentMaskBindings(){
+ const ctx=context();if(!ctx.extensionSettings)return;
+ const entries=store().entries??={},pu=ctx.powerUserSettings||{};
+ const character=ctx.characters?.[ctx.characterId],persona=pu.persona_descriptions?.[user_avatar];
+ const candidates=[];
+ if(character?.avatar)candidates.push({side:'char',id:character.avatar,name:ctx.name2||character.name||character.data?.name,card:character});
+ if(user_avatar)candidates.push({side:'user',id:user_avatar,name:ctx.name1||pu.personas?.[user_avatar],card:{data:{name:pu.personas?.[user_avatar]||ctx.name1,description:persona?.description??pu.persona_description??''}}});
+ let changed=false;
+ for(const target of candidates){
+  if(!target.name)continue;
+  const key=bindingKey(target.side,target.id),previous=entries[key],data=target.card?.data||target.card;
+  const cached=detectedBindings.get(key);
+  if(cached&&cached.entry===previous&&cached.name===target.name&&cached.dataName===data?.name&&cached.description===data?.description&&cached.aliases===data?.aliases)continue;
+  const value=previous||{name:target.name,enabled:true,style:'text',custom:target.side==='char'?'C':'U',words:[],excluded:[]};
+  const words=wordsFor(value).map(item=>({...item})),excluded=value.excluded||[];
+  for(const word of extractProfileNames(target,target.card)){
+   if(excluded.includes(word)||words.some(item=>item.word===word))continue;
+   const legacy=ctx.extensionSettings.mask_helper_manual_data?.manual?.find(item=>item.word===word);
+   words.push({word,on:legacy?.on??value.enabled!==false,style:legacy?.style||value.style||'text',custom:legacy?.custom||value.custom||(target.side==='char'?'C':'U')});
+  }
+  if(!previous||JSON.stringify(words)!==JSON.stringify(value.words)){
+   entries[key]={...value,words};changed=true;
+  }
+  detectedBindings.set(key,{entry:entries[key],name:target.name,dataName:data?.name,description:data?.description,aliases:data?.aliases});
+ }
+ if(changed)ctx.saveSettingsDebounced?.();
+}
 export function boundMaskTargets(){
+ ensureCurrentMaskBindings();
  const result=new Map(),ctx=context();
  for(const [key,item]of Object.entries(store().entries||{})){
   const words=wordsFor(item);for(const value of words)if(value.on)result.set(value.word,{...value,on:true});
