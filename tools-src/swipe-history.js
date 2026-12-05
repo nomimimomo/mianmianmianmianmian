@@ -155,6 +155,15 @@ export async function listSwipeVersions(target){
  const current=new Set(data.texts);
  return {messageId:id,versions:data.texts.map((text,index)=>({index,text,current:index===data.index})),history:uniqueMessageId(message)?activeHistory().filter(item=>item.messageId===message._awmSwipeId&&!current.has(item.text)).sort((a,b)=>b.deletedAt-a.deletedAt).map(copy):[]};
 }
+export function floorsWithArchivedSwipes(){
+ const byId=new Map(messages().filter(message=>message._awmSwipeId).map(message=>[message._awmSwipeId,message]));
+ const archived=new Set();
+ for(const item of activeHistory()){
+  const message=byId.get(item.messageId);
+  if(message&&item.text!==message.mes&&!message.swipes?.includes(item.text))archived.add(message);
+ }
+ return archived;
+}
 export async function selectSwipeVersion(target,index,expectedText){return mutate(target,message=>{
  const data=normalized(message);checkIndex(data,index,expectedText);applyVersion(message,data.texts,data.info,index);return index;
 });}

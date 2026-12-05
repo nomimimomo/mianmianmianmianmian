@@ -336,37 +336,31 @@ function togglePresetVuePromptGroupCollapsed(groupId) {
     }
 
     const groupState = getPresetPromptGroupState();
-    const group = groupState.groups.find(group => group.id === groupId);
+    const manager = getPresetVuePromptListManagerState();
+    const model = manager.state;
+    const groupItems = (model?.items ?? []).filter(item => item.type === 'group');
+    const selected = groupItems.find(item => item.groupId === groupId);
+    const group = groupState.groups.find(group => group.id === (selected?.group?.id ?? groupId));
 
     if (!group) {
         return;
     }
 
-    const manager = getPresetVuePromptListManagerState();
-    const model = manager.state;
     const nextCollapsed = !group.collapsed;
+    const segments = groupItems.filter(item => item.group?.id === group.id);
 
     runPresetVuePromptBodyHeightTransition(groupId, !nextCollapsed, () => {
-        if (!nextCollapsed) {
-            clearPresetVuePromptGroupBodyUnmountTimer(manager, groupId);
-            setPresetVuePromptGroupBodyMounted(model, groupId, true);
-        }
-
         group.collapsed = nextCollapsed;
-        const modelGroup = model?.items?.find(item => item?.type === 'group' && item.groupId === groupId);
-
-        if (modelGroup) {
-            modelGroup.collapsed = group.collapsed;
-
-            if (modelGroup.group) {
-                modelGroup.group.collapsed = group.collapsed;
+        for (const segment of segments) {
+            segment.collapsed = nextCollapsed;
+            if (segment.group) segment.group.collapsed = nextCollapsed;
+            if (nextCollapsed) {
+                schedulePresetVuePromptGroupBodyUnmount(segment.groupId);
+            } else {
+                clearPresetVuePromptGroupBodyUnmountTimer(manager, segment.groupId);
+                setPresetVuePromptGroupBodyMounted(model, segment.groupId, true);
             }
         }
-
-        if (nextCollapsed) {
-            schedulePresetVuePromptGroupBodyUnmount(groupId);
-        }
-
         savePresetPromptGroupSettings();
     });
 }
@@ -381,13 +375,10 @@ function togglePresetVuePromptGroupEnabled(groupId) {
     }
 
     group.enabled = group.enabled === false;
-    const groupItem = manager.state?.items?.find(item => item?.type === 'group' && item.groupId === groupId);
-
-    if (groupItem) {
-        groupItem.enabled = group.enabled;
-
-        if (groupItem.group) {
-            groupItem.group.enabled = group.enabled;
+    for (const item of manager.state?.items ?? []) {
+        if (item.type === 'group' && item.group?.id === groupId) {
+            item.enabled = group.enabled;
+            item.group.enabled = group.enabled;
         }
     }
 

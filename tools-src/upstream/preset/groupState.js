@@ -1,10 +1,9 @@
 import { event_types, eventSource, saveSettings } from '@sillytavern/script';
 import { t } from '@sillytavern/scripts/i18n';
 import { oai_settings, promptManager } from '@sillytavern/scripts/openai';
-import { callGenericPopup, POPUP_TYPE } from '@sillytavern/scripts/popup';
-import { escapeHtml, uuidv4 } from '@sillytavern/scripts/utils';
+import { readEntryGrouping, writeEntryGrouping } from './entryGrouping.js';
 import { beginOpenAiPresetRenameSaveGate, markOpenAiPresetRenameSaveGateRenamed } from './autoBackup.js';
-import { PRESET_COMPAT_ENTRY_GROUPING_EXTENSION_PATH, PRESET_GROUP_COMPAT_CHOICE_RESULT_BASE, PRESET_GROUP_EXTENSION_PATH, PRESET_GROUP_PRESET_DELETED_HANDLER_KEY, PRESET_GROUP_PRESET_IMPORT_HANDLER_KEY, PRESET_GROUP_PRESET_RENAMED_HANDLER_KEY } from './constants.js';
+import { PRESET_COMPAT_ENTRY_GROUPING_EXTENSION_PATH, PRESET_GROUP_EXTENSION_PATH, PRESET_GROUP_PRESET_DELETED_HANDLER_KEY, PRESET_GROUP_PRESET_IMPORT_HANDLER_KEY, PRESET_GROUP_PRESET_RENAMED_HANDLER_KEY } from './constants.js';
 import { preparePromptManagerCustomDragList } from './dragCustom.js';
 import { flushScheduledPresetVuePromptOrderSave, getOpenAiPresetSaveRequestStates, getPendingOpenAiPresetSaves, getPendingPresetPromptGroupSaves, getPendingPresetPromptServiceSaves, getPresetPromptSaveRevisions, markOpenAiPresetSavePending, markPresetPromptGroupSettingsSavePending } from './pendingChanges.js';
 import { LOG_PREFIX, extensionState } from './state.js';
@@ -13,19 +12,26 @@ import { getPresetVuePromptListManagerState, getPromptManagerListElement, isPres
 
 function getPresetPromptGroupState() {
     const presetName = getPresetPromptGroupRuntimePresetName();
+    const liveToolkitState = getObjectPath(oai_settings?.extensions, PRESET_GROUP_EXTENSION_PATH);
+    const liveEntryGrouping = getObjectPath(oai_settings?.extensions, PRESET_COMPAT_ENTRY_GROUPING_EXTENSION_PATH);
 
     if (
         extensionState.presetPromptGroupRuntimePresetName !== presetName
         || !extensionState.presetPromptGroupRuntimeState
         || typeof extensionState.presetPromptGroupRuntimeState !== 'object'
+        // The stitcher can replace extension data in place without changing the preset name.
+        || extensionState.presetPromptGroupRuntimeToolkitSource !== liveToolkitState
+        || extensionState.presetPromptGroupRuntimeEntrySource !== liveEntryGrouping
+        || (extensionState.presetPromptGroupRuntimeNeedsOrder && getPresetGroupingOrderIds().length > 0)
     ) {
         const loaded = loadCurrentPresetPromptGroupStateFromPreset();
         extensionState.presetPromptGroupRuntimePresetName = presetName;
         extensionState.presetPromptGroupRuntimeState = loaded.state;
 
-        if (loaded.shouldPersist) {
-            savePresetPromptGroupSettings({ immediate: true });
-        }
+        extensionState.presetPromptGroupRuntimeExtensionPath = loaded.extensionPath;
+        extensionState.presetPromptGroupRuntimeNeedsOrder = loaded.needsOrder;
+        extensionState.presetPromptGroupRuntimeToolkitSource = liveToolkitState;
+        extensionState.presetPromptGroupRuntimeEntrySource = liveEntryGrouping;
     }
 
     return extensionState.presetPromptGroupRuntimeState;
@@ -43,47 +49,50 @@ function createEmptyPresetPromptGroupState() {
 }
 
 function loadCurrentPresetPromptGroupStateFromPreset() {
-    const validPromptIds = getCurrentPresetPromptOrderIds();
-    const importedState = readCurrentPresetPromptGroupExtensionState(validPromptIds);
-
-    if (importedState) {
-        return {
-            state: importedState,
-            shouldPersist: false,
-        };
+    const validPromptIds = getPresetGroupingOrderIds();
+    const toolkitState = readCurrentPresetExtensionField(PRESET_GROUP_EXTENSION_PATH);
+    if (Array.isArray(toolkitState?.groups)) {
+        const state = structuredClone(toolkitState);
+        normalizePresetPromptGroupState(state, validPromptIds.length ? new Set(validPromptIds) : null);
+        logPresetPromptGroupLoad(PRESET_GROUP_EXTENSION_PATH, state, {
+            ignoredGroups: toolkitState.groups.length - state.groups.length,
+            ignoredMembers: Object.keys(toolkitState.prompts ?? {}).length - Object.keys(state.prompts).length,
+        });
+        return { state, extensionPath: PRESET_GROUP_EXTENSION_PATH, needsOrder: !validPromptIds.length };
     }
 
-    const compatCandidates = getCompatPresetPromptGroupStateCandidates(validPromptIds);
-
-    if (compatCandidates.length > 1) {
-        schedulePresetPromptGroupCompatChoice(compatCandidates, validPromptIds);
-        return {
-            state: createEmptyPresetPromptGroupState(),
-            shouldPersist: false,
-        };
+    const entryGrouping = readCurrentPresetExtensionField(PRESET_COMPAT_ENTRY_GROUPING_EXTENSION_PATH);
+    if (entryGrouping !== null && entryGrouping !== undefined) {
+        const extensionPath = PRESET_COMPAT_ENTRY_GROUPING_EXTENSION_PATH;
+        if (!validPromptIds.length) {
+            return { state: createEmptyPresetPromptGroupState(), extensionPath, needsOrder: true };
+        }
+        const { state, report } = readEntryGrouping(entryGrouping, validPromptIds);
+        normalizePresetPromptGroupState(state, new Set(validPromptIds));
+        logPresetPromptGroupLoad(extensionPath, state, report);
+        return { state, extensionPath };
     }
 
-    const compatCandidate = compatCandidates[0];
-
-    if (compatCandidate) {
-        return {
-            state: compatCandidate.state,
-            shouldPersist: true,
-        };
-    }
-
-    return {
-        state: createEmptyPresetPromptGroupState(),
-        shouldPersist: false,
-    };
+    return { state: createEmptyPresetPromptGroupState(), extensionPath: PRESET_GROUP_EXTENSION_PATH };
 }
 
-function hasPresetPromptGroupStateData(state) {
-    return Boolean(
-        Array.isArray(state?.groups) && state.groups.length > 0
-        && state?.prompts && typeof state.prompts === 'object'
-        && Object.keys(state.prompts).length > 0,
-    );
+function logPresetPromptGroupLoad(format, state, report) {
+    const details = { format, groups: state.groups.length, members: Object.keys(state.prompts).length, ...report };
+    if (Object.values(report).some(count => count > 0)) {
+        console.warn(`${LOG_PREFIX} 预设分组存在无效或重叠引用`, details);
+    } else if (details.groups) {
+        console.debug(`${LOG_PREFIX} 已读取预设分组`, details);
+    }
+}
+
+function getPresetGroupingOrderIds() {
+    const order = promptManager?.serviceSettings?.prompt_order ?? oai_settings?.prompt_order;
+    const groupOrder = order?.find?.(entry => Number(entry?.character_id) === 100001)
+        ?? order?.find?.(entry => Number(entry?.character_id) === 100000)
+        ?? order?.at?.(-1);
+    return Array.isArray(groupOrder?.order)
+        ? groupOrder.order.map(entry => entry?.identifier).filter(Boolean)
+        : getCurrentPresetPromptOrderIds();
 }
 
 function normalizePresetPromptGroupState(groupState, validPromptIds = null) {
@@ -91,6 +100,7 @@ function normalizePresetPromptGroupState(groupState, validPromptIds = null) {
     groupState.groups = groupState.groups
         .filter(group => group && typeof group === 'object' && group.id)
         .map((group, index) => ({
+            ...group,
             id: String(group.id),
             name: String(group.name || t`未命名分组`),
             order: Number.isFinite(Number(group.order)) ? Number(group.order) : index,
@@ -109,10 +119,10 @@ function normalizePresetPromptGroupState(groupState, validPromptIds = null) {
         .map((group, index) => ({ ...group, order: index }));
 
     const validGroupIds = new Set(groupState.groups.map(group => group.id));
-    const normalizedPrompts = {};
+    const normalizedPrompts = Object.create(null);
 
     for (const [promptId, meta] of Object.entries(groupState.prompts ?? {})) {
-        const groupId = meta?.groupId;
+        const groupId = meta?.groupId ? String(meta.groupId) : null;
 
         if (!groupId || !validGroupIds.has(groupId)) {
             continue;
@@ -122,268 +132,10 @@ function normalizePresetPromptGroupState(groupState, validPromptIds = null) {
             continue;
         }
 
-        normalizedPrompts[promptId] = { groupId };
+        normalizedPrompts[promptId] = { ...meta, groupId };
     }
 
     groupState.prompts = normalizedPrompts;
-}
-
-function readCurrentPresetPromptGroupExtensionState(validPromptIds = getCurrentPresetPromptOrderIds()) {
-    const value = readCurrentPresetExtensionField(PRESET_GROUP_EXTENSION_PATH);
-
-    if (!value || typeof value !== 'object') {
-        return null;
-    }
-
-    const groupState = {
-        groups: Array.isArray(value.groups)
-            ? structuredClone(value.groups)
-            : [],
-        prompts: value.prompts && typeof value.prompts === 'object' ? structuredClone(value.prompts) : {},
-    };
-
-    normalizePresetPromptGroupState(groupState, new Set(validPromptIds));
-    return hasPresetPromptGroupStateData(groupState) ? groupState : null;
-}
-
-function getCompatPresetPromptGroupStateCandidates(validPromptIds = getCurrentPresetPromptOrderIds()) {
-    const entryGrouping = readCurrentPresetExtensionField(PRESET_COMPAT_ENTRY_GROUPING_EXTENSION_PATH);
-
-    if (!entryGrouping || !validPromptIds.length) {
-        return [];
-    }
-
-    return [
-        {
-            formatName: t`起止范围格式`,
-            state: convertCompatEntryGroupingRangeToPresetPromptGroupState(entryGrouping, validPromptIds),
-        },
-        {
-            formatName: t`成员列表格式`,
-            state: convertCompatEntryGroupingMembersToPresetPromptGroupState(entryGrouping, validPromptIds),
-        },
-    ].filter(candidate => hasPresetPromptGroupStateData(candidate.state));
-}
-
-function getCompatEntryGroupingEntries(entryGrouping) {
-    if (Array.isArray(entryGrouping)) {
-        return entryGrouping;
-    }
-
-    if (!entryGrouping || typeof entryGrouping !== 'object') {
-        return [];
-    }
-
-    for (const key of ['groups', 'entries', 'entryGroups', 'items']) {
-        if (Array.isArray(entryGrouping[key])) {
-            return entryGrouping[key];
-        }
-    }
-
-    return [];
-}
-
-function convertCompatEntryGroupingRangeToPresetPromptGroupState(entryGrouping, promptIds = getCurrentPresetPromptOrderIds()) {
-    const entries = getCompatEntryGroupingEntries(entryGrouping);
-
-    if (!entries.length || !promptIds.length) {
-        return null;
-    }
-
-    const validPromptIds = new Set(promptIds);
-    const groupState = {
-        groups: [],
-        prompts: {},
-    };
-    const assignedPromptIds = new Set();
-
-    for (const [index, entry] of entries.entries()) {
-        if (!entry || typeof entry !== 'object') {
-            continue;
-        }
-
-        const startIndex = promptIds.indexOf(entry.startIdentifier);
-        const endIndex = promptIds.indexOf(entry.endIdentifier);
-
-        if (startIndex < 0 || endIndex < 0) {
-            continue;
-        }
-
-        const exclusive = String(entry.mode || 'inclusive').toLowerCase() === 'exclusive';
-        const from = Math.min(startIndex, endIndex) + (exclusive ? 1 : 0);
-        const to = Math.max(startIndex, endIndex) - (exclusive ? 1 : 0);
-
-        if (from > to) {
-            continue;
-        }
-
-        const groupId = String(entry.id || uuidv4());
-        groupState.groups.push({
-            id: groupId,
-            name: String(entry.name || t`未命名分组`),
-            order: index,
-            collapsed: true,
-            enabled: true,
-        });
-
-        for (const promptId of promptIds.slice(from, to + 1)) {
-            if (!validPromptIds.has(promptId) || assignedPromptIds.has(promptId)) {
-                continue;
-            }
-
-            assignedPromptIds.add(promptId);
-            groupState.prompts[promptId] = { groupId };
-        }
-    }
-
-    normalizePresetPromptGroupState(groupState, validPromptIds);
-    return hasPresetPromptGroupStateData(groupState) ? groupState : null;
-}
-
-function convertCompatEntryGroupingMembersToPresetPromptGroupState(entryGrouping, promptIds = getCurrentPresetPromptOrderIds()) {
-    const entries = getCompatEntryGroupingEntries(entryGrouping);
-
-    if (!entries.length || !promptIds.length) {
-        return null;
-    }
-
-    const validPromptIds = new Set(promptIds);
-    const groupState = {
-        groups: [],
-        prompts: {},
-    };
-    const assignedPromptIds = new Set();
-
-    for (const [index, entry] of entries.entries()) {
-        if (!entry || typeof entry !== 'object' || !Array.isArray(entry.memberIdentifiers)) {
-            continue;
-        }
-
-        const memberIds = entry.memberIdentifiers
-            .map(identifier => String(identifier || ''))
-            .filter(identifier => validPromptIds.has(identifier) && !assignedPromptIds.has(identifier));
-
-        if (!memberIds.length) {
-            continue;
-        }
-
-        const memberIdSet = new Set(memberIds);
-        const groupId = String(entry.id || uuidv4());
-        groupState.groups.push({
-            id: groupId,
-            name: String(entry.name || t`未命名分组`),
-            order: index,
-            collapsed: true,
-            enabled: true,
-        });
-
-        for (const promptId of promptIds) {
-            if (!memberIdSet.has(promptId)) {
-                continue;
-            }
-
-            assignedPromptIds.add(promptId);
-            groupState.prompts[promptId] = { groupId };
-        }
-    }
-
-    normalizePresetPromptGroupState(groupState, validPromptIds);
-    return hasPresetPromptGroupStateData(groupState) ? groupState : null;
-}
-
-function schedulePresetPromptGroupCompatChoice(candidates, validPromptIds = getCurrentPresetPromptOrderIds()) {
-    const presetName = getPresetPromptGroupRuntimePresetName();
-    const choiceKey = getPresetPromptGroupCompatChoiceKey(presetName, candidates, validPromptIds);
-
-    if (
-        extensionState.presetPromptGroupCompatChoicePendingKey === choiceKey
-        || extensionState.presetPromptGroupCompatChoiceDismissedKey === choiceKey
-    ) {
-        return false;
-    }
-
-    extensionState.presetPromptGroupCompatChoicePendingKey = choiceKey;
-    void choosePresetPromptGroupCompatCandidate(candidates, validPromptIds, presetName, choiceKey);
-    return true;
-}
-
-function getPresetPromptGroupCompatChoiceKey(presetName, candidates, validPromptIds) {
-    const candidateKey = candidates
-        .map(candidate => {
-            const groupNames = candidate.state.groups.map(group => group.name).join(',');
-            return `${candidate.formatName}:${candidate.state.groups.length}:${Object.keys(candidate.state.prompts).length}:${groupNames}`;
-        })
-        .join('|');
-
-    return `${presetName}:${validPromptIds.length}:${candidateKey}`;
-}
-
-async function choosePresetPromptGroupCompatCandidate(candidates, validPromptIds, presetName, choiceKey) {
-    try {
-        const popupResult = await callGenericPopup(
-            renderPresetPromptGroupCompatChoicePopup(candidates),
-            POPUP_TYPE.TEXT,
-            '',
-            {
-                okButton: false,
-                cancelButton: t`取消`,
-                allowVerticalScrolling: true,
-                wider: true,
-                customButtons: candidates.map((candidate, index) => ({
-                    text: t`使用分组${getPresetPromptGroupCompatChoiceLetter(index)}`,
-                    result: PRESET_GROUP_COMPAT_CHOICE_RESULT_BASE + index,
-                    tooltip: candidate.formatName,
-                })),
-            },
-        );
-        const selectedIndex = Number(popupResult) - PRESET_GROUP_COMPAT_CHOICE_RESULT_BASE;
-        const selectedCandidate = candidates[selectedIndex];
-
-        if (!selectedCandidate) {
-            extensionState.presetPromptGroupCompatChoiceDismissedKey = choiceKey;
-            return;
-        }
-
-        if (getPresetPromptGroupRuntimePresetName() !== presetName) {
-            return;
-        }
-
-        extensionState.presetPromptGroupRuntimePresetName = presetName;
-        extensionState.presetPromptGroupRuntimeState = selectedCandidate.state;
-        normalizePresetPromptGroupState(extensionState.presetPromptGroupRuntimeState, new Set(validPromptIds));
-        savePresetPromptGroupSettings({ immediate: true });
-        syncPresetVuePromptListManagerState();
-    } finally {
-        if (extensionState.presetPromptGroupCompatChoicePendingKey === choiceKey) {
-            delete extensionState.presetPromptGroupCompatChoicePendingKey;
-        }
-    }
-}
-
-function renderPresetPromptGroupCompatChoicePopup(candidates) {
-    const lines = candidates
-        .map((candidate, index) => {
-            const letter = getPresetPromptGroupCompatChoiceLetter(index);
-            const groups = candidate.state.groups ?? [];
-            const groupNames = groups.map(group => group.name).filter(Boolean);
-            const previewNames = groupNames.slice(0, 6).map(name => escapeHtml(name));
-            const suffix = groupNames.length > previewNames.length ? '...' : '';
-            const preview = [...previewNames, suffix].filter(Boolean).join('、') || t`无`;
-
-            return `<p><strong>${t`分组`}${letter}</strong>${t`有${groups.length}个分组`}：${preview}</p>`;
-        })
-        .join('');
-
-    return `
-        <div class="awm-compat-preset-group-import-choice">
-            <p>${t`检测到当前预设同时包含两种可兼容的分组格式，请选择要导入的分组。`}</p>
-            ${lines}
-        </div>
-    `;
-}
-
-function getPresetPromptGroupCompatChoiceLetter(index) {
-    return String.fromCharCode(65 + index);
 }
 
 function getCurrentPresetPromptOrderIds() {
@@ -403,32 +155,36 @@ function savePresetPromptGroupSettings({ force = false } = {}) {
     return changed;
 }
 
-function getCurrentPresetPromptGroupExtensionPayload() {
+function getCurrentPresetPromptGroupExtensionPayload({ preserveSource = false } = {}) {
     const presetName = oai_settings?.preset_settings_openai;
-
     if (!presetName) {
         return null;
     }
-
-    const promptIds = getCurrentPresetPromptOrderIds();
-
+    const promptIds = getPresetGroupingOrderIds();
     if (!promptIds.length) {
         return null;
     }
 
-    const groupState = getSerializableCurrentPresetPromptGroupState(promptIds);
-    const existingPresetGroupState = readCurrentPresetExtensionField(PRESET_GROUP_EXTENSION_PATH);
-
-    if (!hasPresetPromptGroupStateData(groupState) && !existingPresetGroupState) {
+    const state = getSerializableCurrentPresetPromptGroupState(promptIds);
+    const extensionPath = extensionState.presetPromptGroupRuntimeExtensionPath;
+    const existing = readCurrentPresetExtensionField(extensionPath);
+    if (!state.groups.length && existing == null) {
         return null;
     }
 
-    const serialized = JSON.stringify(groupState);
+    const groupState = extensionPath === PRESET_COMPAT_ENTRY_GROUPING_EXTENSION_PATH
+        ? (preserveSource && existing != null ? existing : writeEntryGrouping(state, promptIds))
+        : state;
     return {
         presetName,
+        extensionPath,
         groupState,
-        syncKey: `${presetName}:${serialized}`,
+        syncKey: getPresetPromptGroupSyncKey(presetName, extensionPath, groupState),
     };
+}
+
+function getPresetPromptGroupSyncKey(presetName, extensionPath, groupState) {
+    return `${presetName}:${extensionPath}:${JSON.stringify(groupState)}`;
 }
 
 function applyPresetPromptGroupExtensionPayloadToMemory(payload) {
@@ -436,24 +192,32 @@ function applyPresetPromptGroupExtensionPayloadToMemory(payload) {
         return;
     }
 
+    const extensionPath = payload.extensionPath ?? PRESET_GROUP_EXTENSION_PATH;
     if (oai_settings?.preset_settings_openai === payload.presetName) {
         oai_settings.extensions = oai_settings.extensions && typeof oai_settings.extensions === 'object'
             ? oai_settings.extensions
             : {};
-        setObjectPath(oai_settings.extensions, PRESET_GROUP_EXTENSION_PATH, payload.groupState);
+        setObjectPath(oai_settings.extensions, extensionPath, payload.groupState);
+        if (extensionState.presetPromptGroupRuntimePresetName === payload.presetName) {
+            if (extensionPath === PRESET_COMPAT_ENTRY_GROUPING_EXTENSION_PATH) {
+                extensionState.presetPromptGroupRuntimeEntrySource = payload.groupState;
+            } else {
+                extensionState.presetPromptGroupRuntimeToolkitSource = payload.groupState;
+            }
+        }
 
         if (promptManager?.serviceSettings && typeof promptManager.serviceSettings === 'object') {
             promptManager.serviceSettings.extensions = promptManager.serviceSettings.extensions && typeof promptManager.serviceSettings.extensions === 'object'
                 ? promptManager.serviceSettings.extensions
                 : {};
-            setObjectPath(promptManager.serviceSettings.extensions, PRESET_GROUP_EXTENSION_PATH, payload.groupState);
+            setObjectPath(promptManager.serviceSettings.extensions, extensionPath, payload.groupState);
         }
     }
 
 }
 
 function syncCurrentPresetPromptGroupStateToPresetExtensionField({ force = false, persist = true, payload = null } = {}) {
-    payload ||= getCurrentPresetPromptGroupExtensionPayload();
+    payload ||= getCurrentPresetPromptGroupExtensionPayload({ preserveSource: true });
 
     if (!payload) {
         return false;
@@ -491,10 +255,11 @@ async function flushCurrentPresetPromptGroupSettings({ force = false } = {}) {
     return true;
 }
 
-function getSerializableCurrentPresetPromptGroupState(promptIds = getCurrentPresetPromptOrderIds()) {
+function getSerializableCurrentPresetPromptGroupState(promptIds = getPresetGroupingOrderIds()) {
     const groupState = getPresetPromptGroupState();
     const serializable = {
-        version: 1,
+        ...groupState,
+        version: groupState.version ?? 1,
         groups: structuredClone(groupState.groups ?? []),
         prompts: structuredClone(groupState.prompts ?? {}),
     };
@@ -588,42 +353,28 @@ async function handlePresetPromptGroupRenamedBefore(event) {
 }
 
 function captureRenamedPresetGroupStash(oldName, newName) {
-    const live = getObjectPath(oai_settings?.extensions, PRESET_GROUP_EXTENSION_PATH);
-    const source = hasPresetPromptGroupStateData(live)
-        ? live
-        : (extensionState.presetPromptGroupRuntimePresetName === oldName ? extensionState.presetPromptGroupRuntimeState : null);
-
-    if (!hasPresetPromptGroupStateData(source)) {
+    if (oai_settings?.preset_settings_openai !== oldName) {
         return null;
     }
-
-    return {
-        newName,
-        groupState: structuredClone(source),
-    };
+    const payload = getCurrentPresetPromptGroupExtensionPayload({ preserveSource: true });
+    return payload ? { ...payload, newName, groupState: structuredClone(payload.groupState) } : null;
 }
 
 function restoreRenamedPresetGroupStash(newName) {
     const stash = extensionState.renamedPresetGroupStash;
     delete extensionState.renamedPresetGroupStash;
-
-    if (!stash || stash.newName !== newName || !hasPresetPromptGroupStateData(stash.groupState)) {
+    if (!stash || stash.newName !== newName) {
         return false;
     }
 
-    const groupState = structuredClone(stash.groupState);
     const payload = {
+        ...stash,
         presetName: newName,
-        groupState,
-        syncKey: `${newName}:${JSON.stringify(groupState)}`,
+        syncKey: getPresetPromptGroupSyncKey(newName, stash.extensionPath, stash.groupState),
     };
-
-    // 写回 oai_settings.extensions / serviceSettings(当前预设已是新名),随后的
-    // update_oai_preset 会基于 oai_settings 落盘,从而把分组持久化到新预设文件。
     applyPresetPromptGroupExtensionPayloadToMemory(payload);
     extensionState.presetPromptGroupExtensionSyncKey = payload.syncKey;
-    extensionState.presetPromptGroupRuntimePresetName = newName;
-    extensionState.presetPromptGroupRuntimeState = structuredClone(groupState);
+    resetPresetPromptGroupRuntimeState(newName);
     markOpenAiPresetSavePending(newName);
     return true;
 }
@@ -688,7 +439,7 @@ function migratePendingPresetPromptSaveMapAfterRename(map, oldName, newName) {
     };
 
     if (migratedEntry.groupState) {
-        migratedEntry.syncKey = `${newName}:${JSON.stringify(migratedEntry.groupState)}`;
+        migratedEntry.syncKey = getPresetPromptGroupSyncKey(newName, migratedEntry.extensionPath, migratedEntry.groupState);
     }
 
     map.set(newName, migratedEntry);
@@ -781,6 +532,10 @@ function resetPresetPromptGroupRuntimeState(presetName = null) {
 
     delete extensionState.presetPromptGroupRuntimePresetName;
     delete extensionState.presetPromptGroupRuntimeState;
+    delete extensionState.presetPromptGroupRuntimeExtensionPath;
+    delete extensionState.presetPromptGroupRuntimeNeedsOrder;
+    delete extensionState.presetPromptGroupRuntimeToolkitSource;
+    delete extensionState.presetPromptGroupRuntimeEntrySource;
 }
 
 export {
@@ -789,24 +544,16 @@ export {
     applyPresetGroupRenameCleanup,
     applyPresetPromptGroupExtensionPayloadToMemory,
     captureRenamedPresetGroupStash,
-    choosePresetPromptGroupCompatCandidate,
     collapseImportedPresetPromptGroups,
-    convertCompatEntryGroupingMembersToPresetPromptGroupState,
-    convertCompatEntryGroupingRangeToPresetPromptGroupState,
     createEmptyPresetPromptGroupState,
     flushCurrentPresetPromptGroupSettings,
-    getCompatEntryGroupingEntries,
-    getCompatPresetPromptGroupStateCandidates,
     getCurrentPresetPromptGroupExtensionPayload,
     getCurrentPresetPromptOrderIds,
-    getPresetPromptGroupCompatChoiceKey,
-    getPresetPromptGroupCompatChoiceLetter,
     getPresetPromptGroupRuntimePresetName,
     getPresetPromptGroupState,
     getSerializableCurrentPresetPromptGroupState,
     handlePresetPromptGroupRenamed,
     handlePresetPromptGroupRenamedBefore,
-    hasPresetPromptGroupStateData,
     loadCurrentPresetPromptGroupStateFromPreset,
     migrateOpenAiPresetSaveRequestStateAfterRename,
     migratePendingOpenAiPresetSaveSetAfterRename,
@@ -814,11 +561,8 @@ export {
     migratePendingPresetPromptSaveRevisionAfterRename,
     migratePendingPresetPromptSavesAfterRename,
     normalizePresetPromptGroupState,
-    readCurrentPresetPromptGroupExtensionState,
-    renderPresetPromptGroupCompatChoicePopup,
     resetPresetPromptGroupRuntimeState,
     restoreRenamedPresetGroupStash,
     savePresetPromptGroupSettings,
-    schedulePresetPromptGroupCompatChoice,
     syncCurrentPresetPromptGroupStateToPresetExtensionField,
 };

@@ -87,36 +87,69 @@ function buildPresetVuePromptListItems() {
         });
     }
 
-    const groupItemsById = new Map();
+    const seenGroups = new Set();
+    const reservedViewIds = new Set(groupsById.keys());
+    const emptyGroupsByAnchor = new Map();
+    const assignedGroupIds = new Set(Object.values(groupState.prompts).map(meta => meta.groupId));
+    const viewPromptIds = new Set(promptItems.map(item => item.id));
+    const endAnchor = Symbol('after all prompts');
 
-    for (const item of promptItems) {
-        if (item.groupId) {
-            const group = groupsById.get(item.groupId);
-            let groupItem = groupItemsById.get(item.groupId);
+    function appendGroup(group, viewId) {
+        const item = {
+            id: `group:${viewId}`,
+            type: 'group',
+            groupId: viewId,
+            group,
+            name: group.name,
+            collapsed: group.collapsed,
+            enabled: group.enabled,
+            count: 0,
+            children: [],
+        };
+        items.push(item);
+        return item;
+    }
 
-            if (!groupItem) {
-                groupItem = {
-                    id: `group:${item.groupId}`,
-                    type: 'group',
-                    groupId: item.groupId,
-                    group,
-                    name: group?.name ?? t`未命名分组`,
-                    collapsed: Boolean(group?.collapsed),
-                    enabled: group?.enabled !== false,
-                    count: 0,
-                    children: [],
-                };
-                groupItemsById.set(item.groupId, groupItem);
-                items.push(groupItem);
+    for (const group of groupState.groups) {
+        if (!Object.hasOwn(group, 'anchor') || assignedGroupIds.has(group.id)) continue;
+        const anchor = group.anchor === '' || viewPromptIds.has(group.anchor) ? group.anchor : endAnchor;
+        if (!emptyGroupsByAnchor.has(anchor)) emptyGroupsByAnchor.set(anchor, []);
+        emptyGroupsByAnchor.get(anchor).push(group);
+    }
+
+    const pendingEmptyGroups = [...emptyGroupsByAnchor.get('') ?? []];
+    const appendPendingEmptyGroups = () => {
+        for (const group of pendingEmptyGroups.splice(0)) appendGroup(group, group.id);
+    };
+    appendPendingEmptyGroups();
+
+    let currentGroupId = null;
+    let groupItem = null;
+    for (const [index, item] of promptItems.entries()) {
+        const groupId = item.groupId;
+        if (groupId) {
+            if (groupId !== currentGroupId) {
+                let viewId = groupId;
+                if (seenGroups.has(groupId)) {
+                    viewId = `${groupId}:part:${item.id}`;
+                    while (reservedViewIds.has(viewId)) viewId += '-';
+                    reservedViewIds.add(viewId);
+                }
+                seenGroups.add(groupId);
+                groupItem = appendGroup(groupsById.get(groupId), viewId);
             }
-
+            item.groupId = groupItem.groupId;
             groupItem.children.push(item);
             groupItem.count = groupItem.children.length;
-            continue;
+        } else {
+            items.push(item);
         }
-
-        items.push(item);
+        currentGroupId = groupId;
+        pendingEmptyGroups.push(...emptyGroupsByAnchor.get(item.id) ?? []);
+        if (!groupId || promptItems[index + 1]?.groupId !== groupId) appendPendingEmptyGroups();
     }
+    pendingEmptyGroups.push(...emptyGroupsByAnchor.get(endAnchor) ?? []);
+    appendPendingEmptyGroups();
 
     return items;
 }
@@ -413,7 +446,7 @@ function renderPresetVuePromptGroup(h, vueDraggableNext, item) {
                     onClick: event => {
                         event.preventDefault();
                         event.stopPropagation();
-                        togglePresetVuePromptGroupEnabled(item.groupId);
+                        togglePresetVuePromptGroupEnabled(item.group.id);
                     },
                 }),
                 h('span', {
@@ -422,7 +455,7 @@ function renderPresetVuePromptGroup(h, vueDraggableNext, item) {
                     onClick: event => {
                         event.preventDefault();
                         event.stopPropagation();
-                        void renamePresetVuePromptGroup(item.groupId);
+                        void renamePresetVuePromptGroup(item.group.id);
                     },
                 }),
                 h('span', {
@@ -431,7 +464,7 @@ function renderPresetVuePromptGroup(h, vueDraggableNext, item) {
                     onClick: event => {
                         event.preventDefault();
                         event.stopPropagation();
-                        void deletePresetVuePromptGroup(item.groupId);
+                        void deletePresetVuePromptGroup(item.group.id);
                     },
                 }),
             ]),

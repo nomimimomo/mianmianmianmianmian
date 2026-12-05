@@ -7,6 +7,7 @@ const repo=require('path').resolve(__dirname,'../..');
  if(name==='script.js')body='export const chat=[];export const eventSource={on(){}};export const event_types={};export const getCurrentChatId=()=>"a";export const showMoreMessages=async()=>{};export const getFirstDisplayedMessageId=()=>0;';
  else if(name==='scripts/slash-commands.js')body='export const executeSlashCommandsWithOptions=async()=>{};';
  else if(name==='chat-tools.js')body=fs.readFileSync(repo+'/tools-src/chat-tools.js','utf8');
+ else if(name==='selection-actions.js')body=fs.readFileSync(repo+'/tools-src/selection-actions.js','utf8');
  else body='<div id="extensions_settings"></div><div id="awm-panel-v03"><main id="awmMain"></main></div>';
  await route.fulfill({body,contentType:name.endsWith('.js')?'text/javascript':'text/html; charset=utf-8'});});
  await page.goto('http://settings.test/');await page.addStyleTag({content:fs.readFileSync(repo+'/settings.css','utf8')});

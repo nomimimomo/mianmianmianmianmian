@@ -1,5 +1,6 @@
 import { chat, eventSource, event_types, getCurrentChatId, showMoreMessages, getFirstDisplayedMessageId } from '/script.js';
 import { executeSlashCommandsWithOptions } from '/scripts/slash-commands.js';
+import { bindSelectionSettings } from './selection-actions.js';
 
 export function modelName(message) {
  const index=Number.isInteger(message?.swipe_id)?message.swipe_id:0;
@@ -47,6 +48,7 @@ export function startChatTools(settings,save,applySetting=async()=>{}) {
  const bound=new WeakSet();
  const bind=()=>{
   syncVisibility();update();
+  bindSelectionSettings(settings,save);
   document.querySelectorAll('[data-awm-extra-setting]').forEach(input=>{
    const alreadyBound=bound.has(input);bound.add(input);
    const key=input.dataset.awmExtraSetting;

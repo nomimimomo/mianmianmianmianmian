@@ -21,7 +21,7 @@ const repo=process.env.AWM_REPO||path.resolve(__dirname,'../..');
  // Without opening the window, capture an overwritten complete reply.
  await page.evaluate(async()=>{messages[0].mes='third edited';messages[0].swipes[2]='third edited';await events.emit(types.MESSAGE_UPDATED,0);});
  await page.waitForFunction(()=>disk[0].chat_metadata.awmSwipeHistoryV1.items.some(i=>i.text==='third edited'));
- await page.locator('.swipes-counter span').click();await page.waitForSelector('#awm-swipe-manager .awm-swipe-card');assert.equal(await page.locator('.awm-swipe-card').count(),3);assert.equal(await page.locator('.awm-swipe-card').first().locator('b').count(),0);
+ await page.locator('.swipes-counter span').click();await page.waitForSelector('#awm-swipe-manager .awm-swipe-card');assert.equal(await page.locator('.awm-swipe-card').count(),4);assert.equal(await page.locator('.awm-swipe-card').first().locator('b').count(),0);
  await page.getByRole('button',{name:/历史 · 3 天/}).click();assert.equal(await page.locator('.awm-swipe-card').count(),1);assert.ok((await page.locator('.awm-swipe-card').textContent()).includes('third'));
  await page.getByRole('button',{name:'使用此版本',exact:true}).click();await page.waitForFunction(()=>messages[0].mes==='third');assert.equal(await page.evaluate(()=>messages[0].swipes.filter(t=>t==='third').length),1);
  await page.getByRole('button',{name:/回复版本/}).click();await page.waitForFunction(()=>document.querySelectorAll('.awm-swipe-card').length===4);
@@ -39,6 +39,18 @@ const repo=process.env.AWM_REPO||path.resolve(__dirname,'../..');
  await page.getByRole('button',{name:/回复版本/}).click();await page.waitForFunction(()=>document.querySelectorAll('.awm-swipe-card').length===1);await page.setViewportSize({width:390,height:850});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  await page.getByRole('button',{name:'×',exact:true}).click();await page.evaluate(()=>{document.querySelector('#chat .swipes-counter').outerHTML='<span class="swipes-counter"><span>1/1</span></span>';});await page.waitForFunction(()=>document.querySelector('.swipes-counter').getAttribute('role')==='button');await page.locator('.swipes-counter').press('Enter');await page.waitForSelector('#awm-swipe-manager');
  await page.evaluate(()=>events.emit(types.CHAT_CHANGED));assert.equal(await page.locator('#awm-swipe-manager').count(),0);await page.waitForTimeout(150);
- await page.evaluate(()=>api.applySwipeManager(false));assert.equal(await page.locator('.swipes-counter').getAttribute('role'),null);await page.locator('.swipes-counter').click();assert.equal(await page.locator('#awm-swipe-manager').count(),0);assert.deepEqual(errors,[]);assert.deepEqual(await page.evaluate(()=>notices.filter(t=>t.includes('失败')||t.includes('未完成')||t.includes('停止'))),[]);
+ await page.evaluate(async()=>{
+  const message=messages[0];message.mes='当前正文';message.swipes=['当前正文'];
+  metadata.awmSwipeHistoryV1.items.push({id:'old-version',messageId:message._awmSwipeId,sourceVersion:1,deletedAt:Date.now(),text:'本楼已覆盖的正文'});
+  messages.push({mes:'其他楼层正文',is_user:false,swipes:['其他楼层正文']});
+  ctx.characters[0].chat='小剧场·其他聊天文件';
+  document.querySelector('.swipes-counter').style.display='none';
+  await events.emit(types.MESSAGE_UPDATED,0);
+ });
+ await page.locator('.awm-swipe-history-entry').click();await page.waitForSelector('#awm-swipe-manager .awm-swipe-card');
+ const all=await page.locator('.awm-swipe-list').textContent();
+ assert.match(all,/当前正文/);assert.match(all,/本楼已覆盖的正文/);assert.doesNotMatch(all,/其他楼层|小剧场/);
+ await page.evaluate(()=>api.applySwipeManager(false));assert.equal(await page.locator('.swipes-counter').getAttribute('role'),null);assert.equal(await page.locator('.awm-swipe-history-entry').count(),0);
+ await page.evaluate(()=>{document.querySelector('.swipes-counter').style.display='';});await page.locator('.swipes-counter').click();assert.equal(await page.locator('#awm-swipe-manager').count(),0);assert.deepEqual(errors,[]);assert.deepEqual(await page.evaluate(()=>notices.filter(t=>t.includes('失败')||t.includes('未完成')||t.includes('停止'))),[]);
  console.log('PASS: closed-panel overwrite/native rapid capture; native counter opens safe vertical cards; restore/select metadata; cancel/delete current+history; keep historical only; arrows preserved; keyboard/mobile/cleanup. Browser fixture only.');
 }finally{await browser.close();}})().catch(error=>{console.error(error);process.exitCode=1;});

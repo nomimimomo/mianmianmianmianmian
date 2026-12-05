@@ -1,8 +1,112 @@
 import { WORLD_INFO_SEARCH_REPLACE_PANEL_CLASS } from './constants.js';
-import { settings } from './state.js';
-import { getWorldInfoVueListOptimizationState } from './vueList.js';
+import { LOG_PREFIX, getWorldInfoPageOptimizationState, settings } from './state.js';
+import { installWorldInfoMobileHeaderLayoutStyle, removeWorldInfoMobileHeaderLayoutStyle } from './mobileLayoutStyle.js';
 
-function installWorldInfoMobileHeaderLayoutWatcher(state = getWorldInfoVueListOptimizationState()) {
+let nativeMobilePopup = null;
+let nativeMobileObserver = null;
+let nativeMobileQuery = null;
+let nativeMobileMode = null;
+
+function startNativeWorldInfoMobileLayout() {
+    if (nativeMobileQuery) return;
+    nativeMobileQuery = globalThis.matchMedia?.('(max-width: 600px)');
+    if (!nativeMobileQuery) return;
+    if (nativeMobileQuery.addEventListener) {
+        nativeMobileQuery.addEventListener('change', refreshNativeWorldInfoMobileLayout);
+    } else {
+        nativeMobileQuery.addListener(refreshNativeWorldInfoMobileLayout);
+    }
+    refreshNativeWorldInfoMobileLayout();
+}
+
+function refreshNativeWorldInfoMobileLayout() {
+    if (!nativeMobileQuery) return;
+    const popup = document.getElementById('world_popup');
+    const external = globalThis.__baiBaiToolkitExtensionInstalled
+        && globalThis.SillyTavern?.getContext?.()?.extensionSettings?.baiBaiToolkit?.worldInfoListOptimizationEnabled !== false;
+    const mode = !nativeMobileQuery.matches ? 'desktop'
+        : external || popup?.dataset.baiBaiWorldInfoPopupLayout === 'true' ? 'external'
+        : !popup ? 'missing' : 'native';
+    const nextPopup = mode === 'native' ? popup : null;
+
+    if (nativeMobilePopup !== nextPopup) {
+        nativeMobileObserver?.disconnect();
+        nativeMobileObserver = null;
+        if (nativeMobilePopup) {
+            restoreWorldInfoPopupLayout(nativeMobilePopup);
+            restoreWorldInfoMobileExpandedLayouts(nativeMobilePopup);
+            restoreWorldInfoMobileHeaderLayouts(nativeMobilePopup);
+            removeWorldInfoMobileHeaderLayoutStyle();
+        }
+        nativeMobilePopup = nextPopup;
+
+        if (nativeMobilePopup) {
+            installWorldInfoMobileHeaderLayoutStyle();
+            applyWorldInfoPopupLayout();
+            applyNativeWorldInfoMobileEntries(getWorldInfoEntryElements(popup));
+            nativeMobileObserver = new MutationObserver(updateNativeWorldInfoMobileEntries);
+            nativeMobileObserver.observe(popup, { childList: true, subtree: true });
+        }
+    }
+
+    if (nativeMobileMode !== mode) {
+        nativeMobileMode = mode;
+        const message = {
+            native: '已启用手机世界书布局',
+            desktop: '使用原生桌面世界书布局',
+            external: '手机世界书布局由现有扩展负责',
+            missing: '找不到原生世界书编辑器，暂未启用手机布局',
+        }[mode];
+        if (mode === 'missing') console.warn(LOG_PREFIX, message);
+        else console.info(LOG_PREFIX, message);
+    }
+}
+
+function updateNativeWorldInfoMobileEntries(mutations) {
+    refreshNativeWorldInfoMobileLayout();
+    if (!nativeMobilePopup) return;
+    const list = nativeMobilePopup.querySelector('#world_popup_entries_list');
+    if (!list) return;
+
+    const entries = new Set();
+    for (const mutation of mutations) {
+        for (const node of mutation.addedNodes) {
+            if (!(node instanceof HTMLElement)) continue;
+            if (node === list) {
+                applyWorldInfoPopupLayout();
+                getWorldInfoEntryElements(list).forEach(entry => entries.add(entry));
+            } else if (node.matches('.world_entry') && node.parentElement === list) {
+                entries.add(node);
+            } else if (node.matches('.world_entry_edit')) {
+                const entry = node.closest('.world_entry');
+                if (entry?.parentElement === list) entries.add(entry);
+            }
+        }
+    }
+    applyNativeWorldInfoMobileEntries(entries);
+}
+
+function applyNativeWorldInfoMobileEntries(entries) {
+    let headers = 0;
+    let editors = 0;
+    for (const entry of entries) {
+        if (entry.dataset.awmCompatWorldInfoMobileHeaderLayout !== 'true') {
+            applyWorldInfoMobileHeaderLayout(entry);
+            if (entry.dataset.awmCompatWorldInfoMobileHeaderLayout === 'true') headers++;
+            else console.warn(LOG_PREFIX, '手机世界书条目头部结构不匹配', { uid: entry.getAttribute('uid') });
+        }
+        // SillyTavern adds the full editor only when an entry is expanded.
+        for (const edit of entry.querySelectorAll('.world_entry_edit')) {
+            if (edit.dataset.awmCompatWorldInfoMobileExpandedLayout === 'true') continue;
+            applyWorldInfoMobileExpandedLayout(edit);
+            if (edit.dataset.awmCompatWorldInfoMobileExpandedLayout === 'true') editors++;
+            else console.warn(LOG_PREFIX, '手机世界书条目正文结构不匹配', { uid: entry.getAttribute('uid') });
+        }
+    }
+    if (headers || editors) console.debug(LOG_PREFIX, '手机世界书布局已更新', { headers, editors });
+}
+
+function installWorldInfoMobileHeaderLayoutWatcher(state = getWorldInfoPageOptimizationState()) {
     if (state.mobileHeaderLayoutHandler) {
         return;
     }
@@ -40,7 +144,7 @@ function installWorldInfoMobileHeaderLayoutWatcher(state = getWorldInfoVueListOp
     handler();
 }
 
-function installWorldInfoMobileLayoutMutationObserver(state = getWorldInfoVueListOptimizationState()) {
+function installWorldInfoMobileLayoutMutationObserver(state = getWorldInfoPageOptimizationState()) {
     if (state.mobileLayoutMutationObserver) {
         return;
     }
@@ -94,12 +198,12 @@ function installWorldInfoMobileLayoutMutationObserver(state = getWorldInfoVueLis
     state.mobileLayoutMutationObserver = observer;
 }
 
-function removeWorldInfoMobileLayoutMutationObserver(state = getWorldInfoVueListOptimizationState()) {
+function removeWorldInfoMobileLayoutMutationObserver(state = getWorldInfoPageOptimizationState()) {
     state.mobileLayoutMutationObserver?.disconnect();
     state.mobileLayoutMutationObserver = null;
 }
 
-function removeWorldInfoMobileHeaderLayoutWatcher(state = getWorldInfoVueListOptimizationState()) {
+function removeWorldInfoMobileHeaderLayoutWatcher(state = getWorldInfoPageOptimizationState()) {
     const handler = state.mobileHeaderLayoutHandler;
     const mediaQuery = state.mobileHeaderLayoutMediaQuery;
 
@@ -120,8 +224,8 @@ function removeWorldInfoMobileHeaderLayoutWatcher(state = getWorldInfoVueListOpt
 }
 
 function shouldUseWorldInfoMobileHeaderLayout() {
-    return settings.worldInfoListOptimizationEnabled
-        && Boolean(globalThis.matchMedia?.('(max-width: 600px)').matches);
+    return Boolean(nativeMobilePopup || (settings.worldInfoListOptimizationEnabled
+        && globalThis.matchMedia?.('(max-width: 600px)').matches));
 }
 
 function applyWorldInfoMobileHeaderLayouts(root = document) {
@@ -160,7 +264,7 @@ function applyWorldInfoPopupLayout() {
     if (!(popup instanceof HTMLElement)
         || !(list instanceof HTMLElement)
         || list.parentElement !== popup
-        || popup.dataset.baiBaiWorldInfoPopupLayout === 'true') {
+        || popup.dataset.awmCompatWorldInfoPopupLayout === 'true') {
         return;
     }
 
@@ -192,8 +296,8 @@ function applyWorldInfoPopupLayout() {
 
     applyWorldInfoPopupHeaderRows(header, sourceStash, movedNodes);
 
-    popup.dataset.baiBaiWorldInfoPopupLayout = 'true';
-    popup.__baiBaiWorldInfoPopupLayout = {
+    popup.dataset.awmCompatWorldInfoPopupLayout = 'true';
+    popup.__awmCompatWorldInfoPopupLayout = {
         header,
         marker,
         nodesBeforeList,
@@ -201,9 +305,8 @@ function applyWorldInfoPopupLayout() {
     };
 }
 
-function restoreWorldInfoPopupLayout() {
-    const popup = document.getElementById('world_popup');
-    const state = popup?.__baiBaiWorldInfoPopupLayout;
+function restoreWorldInfoPopupLayout(popup = document.getElementById('world_popup')) {
+    const state = popup?.__awmCompatWorldInfoPopupLayout;
 
     if (!(popup instanceof HTMLElement) || !state?.header) {
         return;
@@ -222,8 +325,8 @@ function restoreWorldInfoPopupLayout() {
     }
 
     state.header.remove();
-    delete popup.__baiBaiWorldInfoPopupLayout;
-    delete popup.dataset.baiBaiWorldInfoPopupLayout;
+    delete popup.__awmCompatWorldInfoPopupLayout;
+    delete popup.dataset.awmCompatWorldInfoPopupLayout;
 }
 
 function applyWorldInfoPopupHeaderRows(header, sourceStash, movedNodes) {
@@ -342,6 +445,23 @@ function moveWorldInfoPopupLayoutNode(node, target, movedNodes) {
     target.append(node);
 }
 
+function rememberMovedNodes(nodes) {
+    const placeholders = new Map();
+    for (const node of nodes) {
+        if (!(node instanceof Node)) continue;
+        const placeholder = document.createComment('awm-compat-world-info-layout-placeholder');
+        node.before(placeholder);
+        placeholders.set(node, placeholder);
+    }
+    return placeholders;
+}
+
+function restoreMovedNodes(placeholders) {
+    for (const [node, placeholder] of placeholders) {
+        if (placeholder.parentNode) placeholder.replaceWith(node);
+    }
+}
+
 function findWorldInfoPopupOrNode(root, createButton) {
     if (!(root instanceof HTMLElement)) {
         return null;
@@ -367,7 +487,7 @@ function findWorldInfoPopupOrNode(root, createButton) {
 }
 
 function applyWorldInfoMobileExpandedLayout(edit) {
-    if (!(edit instanceof HTMLElement) || edit.dataset.baiBaiWorldInfoMobileExpandedLayout === 'true') {
+    if (!(edit instanceof HTMLElement) || edit.dataset.awmCompatWorldInfoMobileExpandedLayout === 'true') {
         return;
     }
 
@@ -398,51 +518,32 @@ function applyWorldInfoMobileExpandedLayout(edit) {
 
     const mobileAdvancedBlock = document.createElement('div');
     mobileAdvancedBlock.className = 'awm-compat-wi-mobile-expanded-advanced flex-container flexFlowColumn flexGap10';
-
-    if (contentHeader instanceof HTMLElement) {
-        contentHeader.classList.add('awm-compat-wi-mobile-content-header');
-    }
-
-    if (contentTitleGroup instanceof HTMLElement) {
-        contentTitleGroup.classList.add('awm-compat-wi-mobile-content-title-group');
-    }
-
-    if (contentMeta instanceof HTMLElement) {
-        contentMeta.classList.add('awm-compat-wi-mobile-content-meta');
-    }
+    const advancedNodes = [logicBlock, secondaryKeyBlock, recursionOptions].filter(node => node instanceof HTMLElement);
+    const extraNodes = [
+        perEntryOverridesBlock,
+        commentContainer,
+        ...Array.from(edit.children).filter(child => child !== mainRow),
+    ].filter(node => node instanceof HTMLElement);
+    const placeholders = rememberMovedNodes([contentMaximize, ...advancedNodes, ...extraNodes]);
+    const contentClasses = [
+        [contentHeader, 'awm-compat-wi-mobile-content-header'],
+        [contentTitleGroup, 'awm-compat-wi-mobile-content-title-group'],
+        [contentMeta, 'awm-compat-wi-mobile-content-meta'],
+        [contentMaximize, 'awm-compat-wi-mobile-content-maximize'],
+    ].filter(([node]) => node instanceof HTMLElement).map(([node, name]) => {
+        const hadClass = node.hasAttribute('class');
+        node.classList.add(name);
+        return { node, name, hadClass };
+    });
 
     const tokenGapTextNode = compactWorldInfoMobileTokenGap(contentMeta);
     const contentTextareaRowsState = setWorldInfoMobileContentTextareaRows(contentTextarea, 14);
 
     if (contentMaximize instanceof HTMLElement) {
-        contentMaximize.classList.add('awm-compat-wi-mobile-content-maximize');
         contentHeader?.append(contentMaximize);
     }
 
-    [
-        logicBlock,
-        secondaryKeyBlock,
-        recursionOptions,
-    ].forEach(node => {
-        if (node instanceof HTMLElement) {
-            mobileAdvancedBlock.append(node);
-        }
-    });
-
-    const extraNodes = [
-        mobileAdvancedBlock.childElementCount > 0 ? mobileAdvancedBlock : null,
-        perEntryOverridesBlock,
-        commentContainer,
-        ...Array.from(edit.children).filter(child => child !== mainRow),
-    ].filter(node => node instanceof HTMLElement);
-
-    const placeholders = new Map();
-
-    for (const node of extraNodes) {
-        const placeholder = document.createComment('awm-compat-world-info-mobile-expanded-placeholder');
-        node.before(placeholder);
-        placeholders.set(node, placeholder);
-    }
+    mobileAdvancedBlock.append(...advancedNodes);
 
     mainRow.classList.add('awm-compat-wi-mobile-expanded-main');
 
@@ -460,6 +561,7 @@ function applyWorldInfoMobileExpandedLayout(edit) {
     const extraContent = document.createElement('div');
     extraContent.className = 'awm-compat-wi-mobile-expanded-extra-content inline-drawer-content flex-container flexFlowColumn flexGap10 paddingBottom5px';
     extraContent.style.display = 'none';
+    if (advancedNodes.length) extraContent.append(mobileAdvancedBlock);
     extraContent.append(...extraNodes);
 
     const toggleHandler = (event) => {
@@ -477,27 +579,16 @@ function applyWorldInfoMobileExpandedLayout(edit) {
     extraDrawer.append(extraHeader, extraContent);
     edit.append(extraDrawer);
 
-    edit.dataset.baiBaiWorldInfoMobileExpandedLayout = 'true';
-    edit.__baiBaiWorldInfoMobileExpandedLayout = {
+    edit.dataset.awmCompatWorldInfoMobileExpandedLayout = 'true';
+    edit.__awmCompatWorldInfoMobileExpandedLayout = {
         mainRow,
-        keywordsBlock,
-        primaryKeyBlock,
-        mobileAdvancedBlock,
-        logicBlock,
-        secondaryKeyBlock,
-        contentHeader,
-        contentTitleGroup,
-        contentMeta,
-        contentMaximize,
+        contentClasses,
         tokenGapTextNode,
         contentTextareaRowsState,
-        recursionOptions,
-        contentBlock,
         extraDrawer,
         extraHeader,
         toggleHandler,
         placeholders,
-        extraNodes,
     };
 }
 
@@ -557,29 +648,10 @@ function restoreWorldInfoMobileContentTextareaRows(state) {
 }
 
 function restoreWorldInfoMobileExpandedLayout(edit) {
-    const state = edit?.__baiBaiWorldInfoMobileExpandedLayout;
+    const state = edit?.__awmCompatWorldInfoMobileExpandedLayout;
 
     if (!(edit instanceof HTMLElement) || !state?.extraDrawer) {
         return;
-    }
-
-    if (state.keywordsBlock instanceof HTMLElement) {
-        [state.primaryKeyBlock, state.logicBlock, state.secondaryKeyBlock].forEach(node => {
-            if (node instanceof Node) {
-                state.keywordsBlock.append(node);
-            }
-        });
-    }
-
-    const contentHeader = state.contentBlock instanceof HTMLElement
-        ? state.contentBlock.querySelector('label[for="content "] small > span.alignitemscenter')
-        : null;
-    if (contentHeader instanceof HTMLElement && state.recursionOptions instanceof HTMLElement) {
-        contentHeader.append(state.recursionOptions);
-    }
-
-    if (state.contentTitleGroup instanceof HTMLElement && state.contentMaximize instanceof HTMLElement) {
-        state.contentTitleGroup.append(state.contentMaximize);
     }
 
     if (state.tokenGapTextNode?.node?.nodeType === Node.TEXT_NODE) {
@@ -588,39 +660,23 @@ function restoreWorldInfoMobileExpandedLayout(edit) {
 
     restoreWorldInfoMobileContentTextareaRows(state.contentTextareaRowsState);
 
-    [
-        state.contentHeader,
-        state.contentTitleGroup,
-        state.contentMeta,
-        state.contentMaximize,
-    ].forEach(node => {
-        if (node instanceof HTMLElement) {
-            node.classList.remove(
-                'awm-compat-wi-mobile-content-header',
-                'awm-compat-wi-mobile-content-title-group',
-                'awm-compat-wi-mobile-content-meta',
-                'awm-compat-wi-mobile-content-maximize',
-            );
-        }
-    });
+    for (const { node, name, hadClass } of state.contentClasses) {
+        node.classList.remove(name);
+        if (!hadClass && !node.classList.length) node.removeAttribute('class');
+    }
 
     state.mainRow?.classList?.remove('awm-compat-wi-mobile-expanded-main');
 
-    for (const node of state.extraNodes || []) {
-        const placeholder = state.placeholders?.get(node);
-        if (node instanceof Node && placeholder instanceof Comment && placeholder.parentNode) {
-            placeholder.replaceWith(node);
-        }
-    }
+    restoreMovedNodes(state.placeholders);
 
     state.extraHeader?.removeEventListener?.('click', state.toggleHandler);
     state.extraDrawer.remove();
-    delete edit.__baiBaiWorldInfoMobileExpandedLayout;
-    delete edit.dataset.baiBaiWorldInfoMobileExpandedLayout;
+    delete edit.__awmCompatWorldInfoMobileExpandedLayout;
+    delete edit.dataset.awmCompatWorldInfoMobileExpandedLayout;
 }
 
 function applyWorldInfoMobileHeaderLayout(entry) {
-    if (!(entry instanceof HTMLElement) || entry.dataset.baiBaiWorldInfoMobileHeaderLayout === 'true') {
+    if (!(entry instanceof HTMLElement) || entry.dataset.awmCompatWorldInfoMobileHeaderLayout === 'true') {
         return;
     }
 
@@ -658,20 +714,23 @@ function applyWorldInfoMobileHeaderLayout(entry) {
         return;
     }
 
-    const originalNodes = [
+    const placeholders = rememberMovedNodes([
         dragHandle,
         thinControls,
         moveButton,
         duplicateButton,
         deleteButton,
-    ].filter(node => node instanceof Node);
-    const placeholders = new Map();
-
-    for (const node of originalNodes) {
-        const placeholder = document.createComment('awm-compat-world-info-mobile-header-placeholder');
-        node.before(placeholder);
-        placeholders.set(node, placeholder);
-    }
+        titleStatus,
+        entryStateSelector,
+        positionLabel,
+        depthLabel,
+        positionBlock,
+        depthBlock,
+        orderBlock,
+        probabilityBlock,
+        killSwitch,
+        toggle,
+    ]);
 
     const layout = document.createElement('div');
     layout.className = 'awm-compat-wi-mobile-header';
@@ -750,31 +809,13 @@ function applyWorldInfoMobileHeaderLayout(entry) {
     layout.append(hiddenStash, grid, footer);
     header.append(layout);
 
-    entry.dataset.baiBaiWorldInfoMobileHeaderLayout = 'true';
-    entry.__baiBaiWorldInfoMobileHeaderLayout = {
-        placeholders,
-        layout,
-        hiddenStash,
-        nodes: originalNodes,
-        thinControls,
-        body,
-        titleStatus,
-        entryStateSelector,
-        positionLabel,
-        depthLabel,
-        controls,
-        toggle,
-        killSwitch,
-        positionBlock,
-        depthBlock,
-        orderBlock,
-        probabilityBlock,
-    };
+    entry.dataset.awmCompatWorldInfoMobileHeaderLayout = 'true';
+    entry.__awmCompatWorldInfoMobileHeaderLayout = { placeholders, layout };
 }
 
 function restoreWorldInfoMobileHeaderLayouts(root = document) {
     getWorldInfoEntryElements(root)
-        .filter(entry => entry.dataset.baiBaiWorldInfoMobileHeaderLayout === 'true')
+        .filter(entry => entry.dataset.awmCompatWorldInfoMobileHeaderLayout === 'true')
         .forEach(entry => {
         restoreWorldInfoMobileHeaderLayout(entry);
     });
@@ -793,54 +834,16 @@ function getWorldInfoEntryElements(root = document) {
 }
 
 function restoreWorldInfoMobileHeaderLayout(entry) {
-    const state = entry?.__baiBaiWorldInfoMobileHeaderLayout;
+    const state = entry?.__awmCompatWorldInfoMobileHeaderLayout;
 
     if (!(entry instanceof HTMLElement) || !state?.layout) {
         return;
     }
 
-    if (state.titleStatus instanceof HTMLElement && state.entryStateSelector instanceof HTMLElement) {
-        state.titleStatus.append(state.entryStateSelector);
-    }
-
-    if (state.positionBlock instanceof HTMLElement && state.positionLabel instanceof HTMLElement) {
-        state.positionBlock.prepend(state.positionLabel);
-    }
-
-    if (state.depthBlock instanceof HTMLElement && state.depthLabel instanceof HTMLElement) {
-        state.depthBlock.prepend(state.depthLabel);
-    }
-
-    if (state.body instanceof HTMLElement && state.titleStatus instanceof HTMLElement && state.controls instanceof HTMLElement) {
-        state.body.append(state.titleStatus, state.controls);
-    }
-
-    if (state.controls instanceof HTMLElement) {
-        [state.positionBlock, state.depthBlock, state.orderBlock, state.probabilityBlock].forEach(node => {
-            if (node instanceof Node) {
-                state.controls.append(node);
-            }
-        });
-    }
-
-    if (state.thinControls instanceof HTMLElement) {
-        [state.toggle, state.killSwitch, state.body].forEach(node => {
-            if (node instanceof Node) {
-                state.thinControls.append(node);
-            }
-        });
-    }
-
-    for (const node of state.nodes || []) {
-        const placeholder = state.placeholders?.get(node);
-        if (node instanceof Node && placeholder instanceof Comment && placeholder.parentNode) {
-            placeholder.replaceWith(node);
-        }
-    }
-
+    restoreMovedNodes(state.placeholders);
     state.layout.remove();
-    delete entry.__baiBaiWorldInfoMobileHeaderLayout;
-    delete entry.dataset.baiBaiWorldInfoMobileHeaderLayout;
+    delete entry.__awmCompatWorldInfoMobileHeaderLayout;
+    delete entry.dataset.awmCompatWorldInfoMobileHeaderLayout;
 }
 
 export {
@@ -870,4 +873,6 @@ export {
     restoreWorldInfoPopupLayout,
     setWorldInfoMobileContentTextareaRows,
     shouldUseWorldInfoMobileHeaderLayout,
+    startNativeWorldInfoMobileLayout,
+    refreshNativeWorldInfoMobileLayout,
 };

@@ -118,6 +118,9 @@
 #awmPresetSearchDialog select{font-size:.85em;padding-left:5px;padding-right:0}
 #awmPresetSearchDialog .awm-preset-summary{flex:none;margin:0;padding:0 var(--awm-tool-pad) 8px;font-size:.85em;line-height:1.4;opacity:.8;overflow-wrap:anywhere}
 #awmPresetSearchDialog .awm-preset-results{flex:1;min-height:0;overflow:auto;overflow-x:hidden;padding:0 var(--awm-tool-pad) var(--awm-tool-pad);overscroll-behavior:contain}
+#awmPresetSearchDialog .awm-preset-result-group{border-inline-start:2px solid var(--SmartThemeBorderColor);padding-inline-start:8px;margin-block-end:9px;min-width:0;overflow-wrap:anywhere}
+#awmPresetSearchDialog .awm-preset-result-group-label{display:flex;flex-wrap:wrap;gap:4px 8px;margin:5px 0;font-size:.9em}
+#awmPresetSearchDialog .awm-preset-group-disabled{font-weight:normal;opacity:.8}
 #awmPresetSearchDialog .awm-preset-result{border:1px solid var(--SmartThemeBorderColor);border-radius:var(--mainBorderRadius,7px);margin:0 0 7px;overflow:hidden}
 #awmPresetSearchDialog .awm-preset-result-head{display:flex;align-items:center;gap:8px;padding:7px 9px;background:var(--black30a)}
 #awmPresetSearchDialog .awm-preset-entry-name{flex:1;justify-content:flex-start;display:block;min-height:0;border:0;padding:0;background:transparent;text-align:left;font-weight:600;overflow-wrap:anywhere}

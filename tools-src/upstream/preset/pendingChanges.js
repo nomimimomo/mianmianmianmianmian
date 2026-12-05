@@ -505,6 +505,7 @@ function markPresetPromptGroupSettingsSavePending(payload = null) {
     markPresetPromptSaveRevisionChanged(payload.presetName, manager);
     getPendingPresetPromptGroupSaves(manager).set(payload.presetName, {
         presetName: payload.presetName,
+        extensionPath: payload.extensionPath,
         groupState: structuredClone(payload.groupState),
         syncKey: payload.syncKey,
     });
@@ -650,6 +651,7 @@ function applyPendingPresetPromptGroupSaveToMemory(entry) {
 
     applyPresetPromptGroupExtensionPayloadToMemory({
         presetName: entry.presetName,
+        extensionPath: entry.extensionPath,
         groupState: structuredClone(entry.groupState),
         syncKey: entry.syncKey || `${entry.presetName}:${JSON.stringify(entry.groupState)}`,
     });
@@ -1035,7 +1037,7 @@ function getPresetVuePromptGroupAssignmentsFromModel(model) {
         if (item?.type === 'group') {
             for (const child of item.children ?? []) {
                 if (child?.type === 'prompt' && !Object.prototype.hasOwnProperty.call(assignments, child.id)) {
-                    assignments[child.id] = item.groupId;
+                    assignments[child.id] = item.group?.id ?? item.groupId;
                 }
             }
             continue;
@@ -1069,7 +1071,7 @@ function savePresetVuePromptGroupAssignments(assignments, { persist = true } = {
     }
 
     groupState.prompts = nextPrompts;
-    groupState.groups = groupState.groups.filter(group => usedGroupIds.has(group.id));
+    groupState.groups = groupState.groups.filter(group => usedGroupIds.has(group.id) || Object.hasOwn(group, 'anchor'));
     normalizePresetPromptGroupState(groupState, validPromptIds);
 
     if (persist) {
@@ -1084,7 +1086,7 @@ function removeUnusedPresetPromptGroups(groupState) {
             .filter(Boolean),
     );
 
-    groupState.groups = groupState.groups.filter(group => usedGroupIds.has(group.id));
+    groupState.groups = groupState.groups.filter(group => usedGroupIds.has(group.id) || Object.hasOwn(group, 'anchor'));
 }
 
 function updatePresetVuePromptItemEnabled(promptId, enabled) {

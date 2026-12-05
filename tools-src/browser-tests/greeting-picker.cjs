@@ -20,10 +20,19 @@ const repo=path.resolve(__dirname,'../..');
  });
  await page.evaluate(async()=>{window.tools=await import('/tools-src/imported-tools.js');await tools.applyGreetingManager(true);});
  assert.equal(await page.locator('#awm-greeting-add').count(),1,'+ present without helper or extensions menu');assert.equal(await page.locator('#chat>.mes:last-child').count(),1,'native last-message selector preserved');
- await page.getByRole('button',{name:'开场白',exact:true}).click();assert.equal(await page.locator('.awm-greeting-choice').count(),2);assert.equal(await page.getByRole('tab',{name:'聊天分支',exact:true}).count(),0);assert.equal(await page.getByRole('button',{name:'新建分支',exact:true}).count(),0);assert.equal(await page.locator('.awm-greeting-preview').count(),2);assert.equal(await page.evaluate(()=>window.unsafe),undefined);
+ await page.getByRole('button',{name:'开场白',exact:true}).click();assert.equal(await page.locator('.awm-greeting-choice').count(),2);assert.equal(await page.getByRole('tab',{name:'聊天分支',exact:true}).count(),0);assert.equal(await page.getByRole('button',{name:'新建分支',exact:true}).count(),0);assert.equal(await page.getByRole('button',{name:'开场白管理',exact:true}).count(),0);assert.equal(await page.locator('.awm-greeting-preview').count(),2);assert.equal(await page.evaluate(()=>window.unsafe),undefined);
  await page.getByRole('button',{name:'插入当前聊天',exact:true}).first().click();assert.ok((await page.evaluate(()=>notices)).some(([kind,text])=>kind==='error'&&text.includes('启用酒馆助手')));assert.equal(await page.locator('.test-popup').count(),1);
  await page.evaluate(()=>{TavernHelper={createChatMessages:async(messages,options)=>{insertions.push({messages,options});return new Promise(resolve=>window.finishInsert=resolve);}};});
  await page.getByRole('button',{name:'插入当前聊天',exact:true}).first().click();await page.getByRole('button',{name:'插入当前聊天',exact:true}).first().evaluate(button=>button.dispatchEvent(new MouseEvent('click',{bubbles:true})));assert.equal(await page.evaluate(()=>insertions.length),1);await page.evaluate(()=>finishInsert());await page.waitForSelector('.test-popup',{state:'detached'});assert.equal(await page.evaluate(()=>insertions[0].options.refresh),'affected');
+ await page.setViewportSize({width:390,height:800});
+ await page.evaluate(()=>{TavernHelper.setChatMessages=async ([patch])=>{
+  window.greetingSwitch=patch;
+  if('message' in patch){ctx.chat[0].mes=patch.message;return;}
+  ctx.chat[0].mes=patch.swipes[patch.swipe_id];ctx.chat[0].swipe_id=patch.swipe_id;ctx.chat[0].swipes=patch.swipes;
+ };});
+ await page.getByRole('button',{name:'开场白',exact:true}).click();
+ await page.getByRole('button',{name:'设为开场',exact:true}).last().click();await page.waitForSelector('.test-popup',{state:'detached'});
+ assert.equal(await page.evaluate(()=>greetingSwitch.swipe_id),1);assert.match(await page.evaluate(()=>ctx.chat[0].mes),/第二个开场白/);
  await page.evaluate(()=>{document.getElementById('chat').innerHTML='<div class="mes" mesid="4"><div class="mes_block"><div class="mes_text">新楼层</div></div></div>';});await page.waitForSelector('#chat .mes[mesid="4"] #awm-greeting-add');assert.equal(await page.locator('#awm-greeting-add').count(),1);
  await page.evaluate(()=>{ctx.characterId=undefined;emit('changed');});await page.waitForSelector('#awm-greeting-add',{state:'detached'});
  await page.evaluate(()=>{ctx.characterId=0;emit('changed');});await page.waitForSelector('#awm-greeting-add');await page.evaluate(()=>tools.applyGreetingManager(false));assert.equal(await page.locator('#awm-greeting-add').count(),0);assert.equal(await page.evaluate(()=>[...listeners.values()].reduce((count,set)=>count+set.size,0)),0);

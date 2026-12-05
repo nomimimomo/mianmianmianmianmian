@@ -1,6 +1,25 @@
 const fs=require('fs'),path=require('path'),assert=require('assert/strict');
 const {chromium}=require(process.env.AWM_PLAYWRIGHT||'playwright');
 const repo=path.resolve(__dirname,'../..'),jquery=process.env.AWM_JQUERY||require.resolve('jquery/dist/jquery.min.js');
+const mobileEntry=`<div class="world_entry" uid="1"><form class="world_entry_form wi-card-entry"><div class="inline-drawer">
+ <div class="inline-drawer-header"><span class="drag-handle">☰</span><div class="world_entry_thin_controls">
+ <button type="button" class="inline-drawer-toggle">展开条目</button><button type="button" class="killSwitch">启用</button>
+ <div class="flex-container alignitemscenter wide100p"><div class="WIEntryTitleAndStatus"><div class="flex-container"><textarea name="comment">条目一</textarea></div><select name="entryStateSelector"><option>常驻</option></select></div>
+ <div class="WIEnteryHeaderControls"><div name="PositionBlock"><label>位置</label><select name="position"><option>角色之前</option></select></div>
+ <div class="world_entry_form_control"><label>深度</label><input name="depth" type="number" value="4"></div>
+ <div class="world_entry_form_control"><label>顺序</label><input name="order" type="number" value="100"></div>
+ <div class="probabilityContainer"><label>概率</label><input name="probability" type="number" value="80"></div></div></div></div>
+ <button type="button" class="move_entry_button menu_button">移动</button><button type="button" class="duplicate_entry_button menu_button">复制</button><button type="button" class="delete_entry_button menu_button">删除</button></div>
+ <div class="inline-drawer-content inline-drawer-outlet" hidden></div></div></form></div>`;
+const mobileEdit=`<div class="world_entry_edit"><div class="flex-container wide100p alignitemscenter">
+ <div name="keywordsAndLogicBlock"><div class="keyprimary world_entry_form_control"><textarea name="key">主关键词</textarea></div>
+ <div class="world_entry_form_control"><select name="entryLogicType"><option>AND ANY</option></select></div><div class="keysecondary world_entry_form_control"><textarea name="keysecondary">次关键词</textarea></div></div>
+ <div name="perEntryOverridesBlock"><input name="scanDepth" value="2"></div>
+ <div name="contentAndCharFilterBlock"><div class="world_entry_form_control"><label for="content "><small><span class="alignitemscenter">
+ <span class="alignitemscenter flex-container">正文 <button type="button" class="editor_maximize">放大</button></span>
+ <span>Token&nbsp; <span class="world_entry_form_token_counter">42</span></span><span><input type="checkbox" name="excludeRecursion"></span></span></small></label>
+ <textarea name="content" rows="8">一段世界书正文</textarea></div></div><div class="commentContainer">备注</div></div>
+ <div class="native-advanced"><input name="group" value="原生逻辑组"></div></div>`;
 (async()=>{const browser=await chromium.launch({executablePath:process.env.AWM_CHROME||undefined,headless:true});try{
  for(const mobile of [false,true]){
  const page=await browser.newPage({viewport:{width:mobile?390:1300,height:850},hasTouch:mobile}),errors=[];let reads=0;
@@ -20,6 +39,15 @@ const repo=path.resolve(__dirname,'../..'),jquery=process.env.AWM_JQUERY||requir
   await route.fulfill({body,contentType:type});
  });
  await page.goto('http://native.test/');
+ await page.evaluate(({mobileEntry,mobileEdit})=>{
+  const list=document.getElementById('world_popup_entries_list'),popup=document.createElement('div');
+  popup.id='world_popup';popup.append(document.getElementById('world_editor_select'));popup.insertAdjacentHTML('beforeend','<div><button type="button" id="world_create_button">新世界书</button><small>或</small><input id="world_info_search"><div id="world_info_pagination">第 1 页</div></div>');
+  list.before(popup);popup.append(list);list.innerHTML=mobileEntry;
+  const entry=list.firstElementChild,header=entry.querySelector('.inline-drawer-header'),drawer=entry.querySelector('.inline-drawer-content');
+  window.worldFixture={headerHTML:header.innerHTML,entry,depth:entry.querySelector('[name=depth]'),mobileEntry,mobileEdit,updates:0};
+  worldFixture.depth.addEventListener('input',()=>worldFixture.updates++);
+  header.querySelector('.inline-drawer-toggle').addEventListener('click',()=>{if(!drawer.firstChild){drawer.innerHTML=mobileEdit;worldFixture.editHTML=drawer.firstElementChild.innerHTML;}drawer.hidden=!drawer.hidden;});
+ },{mobileEntry,mobileEdit});
  await page.evaluate(async()=>{
   window.ext={awmCompatToolkit:{worldbookOrganizerEnabled:true,worldInfoListOptimizationEnabled:true,worldInfoSearchReplaceEnabled:true}};window.events={};window.opened=[];window.saves=0;window.changes=0;window.drops=0;
   window.power={personas:{u:'江君在',v:'第二User'},persona_descriptions:{u:{lorebook:'[user]朋友'},v:{lorebook:'共用书'}}};window.wi={charLore:[{name:'a',extraBooks:['共用书']},{name:'b.png',extraBooks:['共用书']}]};
@@ -43,6 +71,48 @@ const repo=path.resolve(__dirname,'../..'),jquery=process.env.AWM_JQUERY||requir
  const remove=page.locator('.select2-selection__choice__remove');if(mobile)await remove.tap();else await remove.click();
  assert.equal(await page.evaluate(()=>changes),1);assert.deepEqual(await page.evaluate(()=>opened),['[user]朋友']);
  assert.equal(await page.locator('.awm-compat-wi-search-replace-panel').count(),1,'search/replace mounts directly beside native entries');
+ const entry=page.locator('#world_popup_entries_list > [uid="1"]');
+ const grid=entry.locator('.awm-compat-wi-mobile-header-grid');
+ assert.equal(await grid.count(),mobile?1:0);
+ const openEntry=entry.locator('.inline-drawer-toggle');if(mobile)await openEntry.tap();else await openEntry.click();
+ if(!mobile)await page.setViewportSize({width:390,height:850});
+ await grid.waitFor();
+ assert.equal(await grid.evaluate(node=>getComputedStyle(node).display),'grid');
+ assert.equal(await page.locator('#world_popup > .awm-compat-wi-popup-header > #world_editor_select').count(),1);
+ assert.equal(await entry.locator('.awm-compat-wi-mobile-number-group input').count(),2);
+ assert.equal(await entry.locator('textarea[name=content]').getAttribute('rows'),'14');
+ assert.equal(await entry.locator('.awm-compat-wi-mobile-expanded-main [name=key]').isVisible(),true);
+ assert.equal(await entry.locator('.awm-compat-wi-mobile-expanded-extra-content [name=keysecondary]').isVisible(),false);
+ const extra=entry.getByText('更多设置',{exact:true});if(mobile)await extra.tap();else await extra.click();
+ assert.equal(await entry.locator('.awm-compat-wi-mobile-expanded-extra-content [name=keysecondary]').isVisible(),true);
+ assert.equal(await entry.locator('.awm-compat-wi-mobile-expanded-extra-content [name=group]').isVisible(),true);
+ assert.equal(await entry.locator('.awm-compat-wi-mobile-expanded-extra-content [name=excludeRecursion]').isVisible(),true);
+ await entry.locator('[name=depth]').fill('6');
+ assert.equal(await page.evaluate(()=>worldFixture.updates),1,'original depth listener still works');
+ await openEntry.click();assert.equal(await extra.isVisible(),false,'native entry collapse still hides editor');
+ await openEntry.click();
+ await page.setViewportSize({width:1300,height:850});
+ await grid.waitFor({state:'detached'});
+ assert.equal(await page.locator('.awm-compat-wi-popup-header').count(),0);
+ assert.equal(await entry.locator('textarea[name=content]').getAttribute('rows'),'8');
+ const originalMarkup=await page.evaluate(()=>({
+  header:worldFixture.headerHTML,edit:worldFixture.editHTML,
+  restoredHeader:worldFixture.entry.querySelector('.inline-drawer-header').innerHTML,
+  restoredEdit:worldFixture.entry.querySelector('.world_entry_edit').innerHTML,
+ }));
+ assert.equal(originalMarkup.restoredHeader,originalMarkup.header,'desktop header restores in its original order');
+ assert.equal(originalMarkup.restoredEdit,originalMarkup.edit,'desktop editor restores in its original order');
+ assert.equal(await page.evaluate(()=>worldFixture.depth===worldFixture.entry.querySelector('[name=depth]')&&worldFixture.depth.value==='6'),true,'current native node and edit survive rotation');
+ if(mobile){
+  await page.setViewportSize({width:390,height:850});await grid.waitFor();
+  await openEntry.tap();
+  await page.evaluate(()=>worldFixture.entry.querySelector('.inline-drawer-outlet').replaceChildren());
+  await openEntry.tap();await extra.waitFor();
+  assert.equal(await extra.count(),1,'layout reapplies when SillyTavern discards and recreates the entry editor');
+  await page.evaluate(()=>worldFixture.entry.insertAdjacentHTML('afterend',worldFixture.mobileEntry.replace('uid="1"','uid="2"')));
+  await page.locator('#world_popup_entries_list > [uid="2"] .awm-compat-wi-mobile-header-grid').waitFor();
+  assert.equal(await entry.locator('.awm-compat-wi-mobile-header-grid').count(),1,'entry change does not duplicate layout');
+ }
  await page.evaluate(()=>{for(let i=0;i<5;i++)api.refreshNativeWorldbookTools();});await page.waitForTimeout(50);assert.equal(reads,1,'rendering/reopening does not reread cards');
  await page.evaluate(()=>events.CHARACTER_EDITED.forEach(fn=>fn({detail:{id:1,character:ctx.characters[1]}})));
  await page.waitForFunction(()=>!document.querySelector('#world_editor_select option[value="1"]').label.includes('乙角色'));assert.equal(reads,2,'only edited shallow card reread');
@@ -54,8 +124,9 @@ const repo=path.resolve(__dirname,'../..'),jquery=process.env.AWM_JQUERY||requir
  if(mobile)await page.locator('.bai-bai-wi-global-selector-chip-label').tap();else await page.locator('.bai-bai-wi-global-selector-chip-label').click();assert.equal(await page.evaluate(()=>opened.at(-1)),'甲世界书');assert.equal(await page.evaluate(()=>drops),beforeDrops,'window capture avoids earlier-registered external document handler');
  if(mobile)await page.locator('.bai-bai-wi-global-selector-chip-remove').tap();else await page.locator('.bai-bai-wi-global-selector-chip-remove').click();assert.equal(await page.evaluate(()=>changes),2);
  assert.equal(await page.locator('.awm-compat-wi-search-replace-panel').count(),0,'external search/replace is left to BaiBai');
+ assert.equal(await page.locator('.awm-compat-wi-mobile-header-grid,.awm-compat-wi-popup-header').count(),0,'mobile layout yields and restores original nodes when the external extension owns it');
  assert.equal(await page.locator('#wbo-manager-overlay,#wbo-wand-entry,.awm-compat-wi-global-selector-dropdown').count(),0);
  assert.deepEqual(await page.evaluate(()=>[ext.awmCompatToolkit.worldbookOrganizerEnabled,ext.awmCompatToolkit.worldInfoListOptimizationEnabled]),[undefined,undefined]);assert.deepEqual(errors,[]);
- await page.close();console.log('PASS: '+(mobile?'mobile touch':'desktop')+' native worldbook notes, original identity, all owners, direct edit/×, edited-card cache invalidation, independent search/replace and external selector coexistence');
+ await page.close();console.log('PASS: '+(mobile?'mobile touch':'desktop')+' native worldbook layout, entry editor, viewport restoration, owner notes, direct edit/×, cache invalidation, search/replace and external coexistence');
  }
  }finally{await browser.close();}})().catch(error=>{console.error(error);process.exitCode=1;});

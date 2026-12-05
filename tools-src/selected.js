@@ -10,6 +10,7 @@ import {configurePresetOptimizations} from './upstream/preset/state.js';
 import {applyPresetSwitchOptimization} from './upstream/preset/switchFast.js';
 import {schedulePromptManagerTokenRefresh} from './upstream/preset/tokenizer.js';
 import {applyPresetGrouping} from './upstream/preset/vueList.js';
+import {getPresetPromptGroupState} from './upstream/preset/groupState.js';
 import {applyRegexQuickOperationOptimization} from './upstream/features/regexQuickOps.js';
 import {configureWorldInfoPageOptimization} from './upstream/worldinfo/state.js';
 import {configureChatOptimizations} from './upstream/chat/state.js';
@@ -24,7 +25,7 @@ import {startChatTools} from './chat-tools.js';
 import './history-manager.js';
 import {eventSource,event_types,settingsReady} from '/script.js';
 const isWhiteOwned=()=>Boolean(globalThis.__baiBaiToolkitExtensionInstalled);
-let ready=false,queue=Promise.resolve(),popupWatcher=null;
+let ready=false,queue=Promise.resolve(),popupWatcher=null,appliedGreetingAndSwipes=false;
 function ensurePopupCleanup(){
  if(!settings.chatListAutoClearEnabled)return;
  if(observeChatManagementPopupCleanup()||popupWatcher)return;
@@ -33,7 +34,25 @@ function ensurePopupCleanup(){
 }
 async function applySetting(key){
  if(!ready)return;
- if(key==='greetingManagerEnabled'){const enabled=settings.greetingManagerEnabled===true;try{await applyGreetingManager(enabled);}finally{await applySwipeManager(enabled);}return;}
+ if(key==='greetingManagerEnabled'){
+  const enabled=settings.greetingManagerEnabled===true;
+  try {
+   await applyGreetingManager(enabled);
+   await applySwipeManager(enabled);
+   appliedGreetingAndSwipes=enabled;
+   console.debug('[鱼板面工具] 开场白与重 R 已更新', {enabled});
+  } catch (error) {
+   const restored=await Promise.allSettled([
+    Promise.resolve().then(()=>applyGreetingManager(appliedGreetingAndSwipes)),
+    Promise.resolve().then(()=>applySwipeManager(appliedGreetingAndSwipes)),
+   ]);
+   for(const result of restored)if(result.status==='rejected'){
+    console.error('[鱼板面工具] 恢复开场白或重 R 状态失败',result.reason);
+   }
+   throw error;
+  }
+  return;
+ }
  if(key==='homeChatGroupingEnabled'){applyHomeGroups(settings.homeChatGroupingEnabled===true);return;}
  if(key==='maskHelperEnabled'){await applyMaskHelper(settings.maskHelperEnabled===true);return;}
  if(key==='worldInfoSearchReplaceEnabled'){refreshNativeWorldbookTools();return;}
@@ -62,9 +81,9 @@ export async function startSelectedTools(){
 }
 let started=false;
 async function startWhenReady(){
- if(started)return;started=true;loadExtensionSettings();ready=true;bindExtraToolsSettings();try{startSelectionToolbar({paint:createSelectionPaint()});}catch(error){console.error('[鱼板面工具] 划线工具条初始化失败',error);}try{startNativeWorldbookTools();}catch(error){console.error('[鱼板面工具] 世界书备注初始化失败',error);}await startSelectedTools();
+ if(started)return;started=true;loadExtensionSettings();ready=true;bindExtraToolsSettings();try{startSelectionToolbar({paint:createSelectionPaint(),settings});}catch(error){console.error('[鱼板面工具] 划线工具条初始化失败',error);}try{startNativeWorldbookTools();}catch(error){console.error('[鱼板面工具] 世界书备注初始化失败',error);}await startSelectedTools();
 }
 eventSource.on(event_types.APP_READY,startWhenReady);
 // Also handle a dynamic import after settings load; the guard prevents replay duplicates.
 if(settingsReady)void startWhenReady().catch(error=>console.error('[鱼板面工具] 初始化失败',error));
-export {settings,saveExtensionSettings};
+export {settings,saveExtensionSettings,getPresetPromptGroupState};

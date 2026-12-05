@@ -1,8 +1,8 @@
 import * as native from '/script.js';
 import {callGenericPopup,POPUP_TYPE} from '/scripts/popup.js';
-import {captureSwipeTarget,listSwipeVersions,selectSwipeVersion,deleteSwipeVersion,deleteHistoricalSwipe,keepOnlySwipeVersion,restoreSwipeVersion,pruneSwipeHistory,observeSwipeVersions,resetSwipeObservation,beginSwipeRegeneration,endSwipeRegeneration,persistCapturedSwipeHistory} from './swipe-history.js';
+import {captureSwipeTarget,listSwipeVersions,floorsWithArchivedSwipes,selectSwipeVersion,deleteSwipeVersion,deleteHistoricalSwipe,keepOnlySwipeVersion,restoreSwipeVersion,pruneSwipeHistory,observeSwipeVersions,resetSwipeObservation,beginSwipeRegeneration,endSwipeRegeneration,persistCapturedSwipeHistory} from './swipe-history.js';
 
-let cleanup=null,panel=null,target=null,view='versions',renderGeneration=0,acting=false;
+let cleanup=null,panel=null,target=null,view='all',renderGeneration=0,acting=false;
 const context=()=>globalThis.SillyTavern?.getContext?.()||{};
 const rows=()=>context().chat??native.chat??[];
 const notify=error=>globalThis.toastr?.error?.(error?.message||String(error));
@@ -15,18 +15,22 @@ async function renderPanel(){
   const data=await listSwipeVersions(selected);if(current!==panel||render!==renderGeneration)return;
   current.querySelector('h3').textContent='重 R · 第 '+data.messageId+' 楼';
   const tabs=current.querySelector('.awm-swipe-tabs');tabs.replaceChildren();
+  const all=button('全部版本（'+(data.versions.length+data.history.length)+'）',()=>{view='all';renderPanel();});all.setAttribute('aria-pressed',String(view==='all'));
   const versions=button('回复版本（'+data.versions.length+'）',()=>{view='versions';renderPanel();});versions.setAttribute('aria-pressed',String(view==='versions'));
-  const history=button('历史 · 3 天（'+data.history.length+'）',()=>{view='history';renderPanel();});history.setAttribute('aria-pressed',String(view==='history'));tabs.append(versions,history);
+  const history=button('历史 · 3 天（'+data.history.length+'）',()=>{view='history';renderPanel();});history.setAttribute('aria-pressed',String(view==='history'));tabs.append(all,versions,history);
   const list=current.querySelector('.awm-swipe-list');list.replaceChildren();
-  const items=view==='versions'?data.versions:data.history;
+  const items=[
+   ...(view!=='history'?data.versions.map(item=>({item,archived:false})):[]),
+   ...(view!=='versions'?data.history.map(item=>({item,archived:true})):[]),
+  ];
   if(!items.length){const empty=document.createElement('p');empty.className='awm-swipe-empty';empty.textContent=view==='history'?'这层没有三天内的历史版本':'暂无回复版本';list.append(empty);}
-  for(const item of items){
+  for(const {item,archived} of items){
    const card=document.createElement('section');card.className='awm-swipe-card';
-   const head=document.createElement('div');head.className='awm-swipe-card-head';const title=document.createElement('strong');title.textContent=view==='versions'?'版本 '+(item.index+1)+(item.current?' · 当前':''):'版本 '+(item.sourceVersion+1)+' · 历史 · '+new Date(item.deletedAt).toLocaleString();head.append(title);
+   const head=document.createElement('div');head.className='awm-swipe-card-head';const title=document.createElement('strong');title.textContent=archived?'版本 '+(item.sourceVersion+1)+' · 历史 · '+new Date(item.deletedAt).toLocaleString():'版本 '+(item.index+1)+(item.current?' · 当前':'');head.append(title);
    const details=document.createElement('details'),summary=document.createElement('summary'),preview=document.createElement('pre');summary.textContent=item.text.replace(/\s+/g,' ').slice(0,150)||'空回复';preview.textContent=item.text;details.append(summary,preview);
    const actions=document.createElement('div');actions.className='awm-swipe-actions';
    const confirm=async(text,action)=>{const content=document.createElement('div');content.textContent=text;const yes=await callGenericPopup(content,POPUP_TYPE.CONFIRM,null,{okButton:'确认',cancelButton:'取消'});if(yes)await action();};
-   if(view==='versions'){
+   if(!archived){
     const choose=button(item.current?'当前版本':'切换到此版本',()=>perform(()=>selectSwipeVersion(selected,item.index,item.text)));choose.disabled=item.current;
     const remove=button('删除',()=>perform(()=>confirm('彻底删除这个版本及鱼板面保存的对应历史？确认后不能从三天历史恢复。',()=>deleteSwipeVersion(selected,item.index,item.text))));remove.disabled=data.versions.length<2;
     const keep=button('只保留此版本',()=>perform(()=>confirm('只保留这一版本？本楼其余当前版本及鱼板面历史将一起彻底删除。',()=>keepOnlySwipeVersion(selected,{index:item.index,text:item.text}))));
@@ -39,7 +43,8 @@ async function renderPanel(){
  }catch(error){if(current===panel){closePanel();notify(error);}}
 }
 export async function openSwipeManager(messageId){
- const selected=captureSwipeTarget(messageId);closePanel();target=selected;view='versions';
+ const selected=captureSwipeTarget(messageId);closePanel();target=selected;view='all';
+ console.info('[鱼板面] 打开重 R 版本列表', {floor:messageId});
  const overlay=document.createElement('div');overlay.id='awm-swipe-manager';overlay.setAttribute('role','dialog');overlay.setAttribute('aria-modal','true');overlay.setAttribute('aria-label','重 R 版本管理');
  const dialog=document.createElement('div');dialog.className='awm-swipe-dialog';const header=document.createElement('header'),title=document.createElement('h3');title.textContent='重 R';header.append(title,button('×',closePanel));
  const tabs=document.createElement('div');tabs.className='awm-swipe-tabs';const list=document.createElement('div');list.className='awm-swipe-list';dialog.append(header,tabs,list);overlay.append(dialog);document.documentElement.append(overlay);panel=overlay;
@@ -48,6 +53,8 @@ export async function openSwipeManager(messageId){
 const style=`
 #chat .swipes-counter{pointer-events:auto;cursor:pointer}
 #chat .swipes-counter:focus-visible{outline:1px solid currentColor;outline-offset:3px}
+#chat .awm-swipe-history-entry{display:block;margin:4px 0 4px auto;min-height:32px;padding:3px 8px;font:inherit;font-size:.85em;color:inherit;border:1px solid var(--SmartThemeBorderColor,#aaa);border-radius:6px;background:transparent;cursor:pointer}
+#chat .awm-swipe-history-entry[hidden]{display:none}
 #awm-swipe-manager{position:fixed;z-index:100110;inset:0;display:grid;place-items:center;padding:18px;background:#0004;color:var(--SmartThemeBodyColor,#444)}
 #awm-swipe-manager *{box-sizing:border-box}
 #awm-swipe-manager .awm-swipe-dialog{width:min(820px,100%);max-height:88dvh;min-height:180px;display:flex;flex-direction:column;gap:14px;padding:20px;background:var(--SmartThemeBlurTintColor,#f4f3f1);border:1px solid var(--SmartThemeBorderColor,#bbb);border-radius:14px;box-shadow:0 8px 35px #0003;backdrop-filter:blur(12px)}
@@ -71,7 +78,7 @@ const style=`
 export function applySwipeManager(enabled){
  cleanup?.();cleanup=null;if(!enabled)return;
  const css=document.createElement('style');css.id='awm-swipe-manager-style';css.textContent=style;document.head.append(css);
- let stopped=false,pending=false,observedChat=null,saveTimer=null,capturePending=false,saveRunning=false;const originalAttributes=new Map();
+ let stopped=false,pending=false,observedChat=null,saveTimer=null,capturePending=false,saveRunning=false;const originalAttributes=new Map(),fallbacks=new Map();
  function capture(rawMessage=null,completeMessage=null,messageId=null){
   if(stopped)return;
   try{if(observeSwipeVersions({rawMessage,completeMessage,messageId}))queueSave();}catch(error){console.warn('[鱼板面] 回复历史捕获未完成',error);}
@@ -91,11 +98,32 @@ export function applySwipeManager(enabled){
   for(const element of originalAttributes.keys())if(!element.isConnected)originalAttributes.delete(element);
   const currentChat=document.getElementById('chat');if(currentChat!==observedChat){observer.disconnect();observedChat=currentChat;if(currentChat)observer.observe(currentChat,{childList:true,subtree:true});}
   for(const counter of document.querySelectorAll('#chat .mes .swipes-counter')){if(!originalAttributes.has(counter))originalAttributes.set(counter,{role:counter.getAttribute('role'),tabindex:counter.getAttribute('tabindex'),label:counter.getAttribute('aria-label')});counter.setAttribute('role','button');counter.setAttribute('tabindex','0');counter.setAttribute('aria-label','查看这一楼的重 R 版本');}
+  for(const [row,fallback] of fallbacks){if(!row.isConnected||!row.contains(fallback)){fallback.remove();fallbacks.delete(row);}}
+  const chat=rows(),archived=floorsWithArchivedSwipes();
+  for(const row of currentChat?.querySelectorAll('.mes[mesid]')??[]){
+   const id=Number(row.getAttribute('mesid')),message=chat[id],counter=row.querySelector('.swipes-counter');
+   const eligible=message&&!message.is_user&&!message.is_system&&(message.swipes?.length>1||archived.has(message));
+   const counterStyle=counter&&getComputedStyle(counter);
+   const visible=counterStyle?.pointerEvents!=='none'&&(
+    counter?.checkVisibility?.({checkOpacity:true,checkVisibilityCSS:true})??
+    Boolean(counter?.getClientRects().length&&counterStyle.visibility==='visible'&&Number(counterStyle.opacity)>0)
+   );
+   let fallback=fallbacks.get(row);
+   if(eligible&&!visible){
+    if(!fallback){
+     fallback=button('重 R',null);fallback.className='awm-swipe-history-entry';
+     fallback.setAttribute('aria-label','查看这一楼的重 R 版本');
+     (row.querySelector('.mes_block')??row).append(fallback);fallbacks.set(row,fallback);
+    }
+    fallback.hidden=false;
+   }else if(fallback)fallback.hidden=true;
+  }
  }
  const schedule=()=>{if(pending||stopped)return;pending=true;requestAnimationFrame(decorate);};
- const openCounter=event=>{const counter=event.target.closest?.('#chat .mes .swipes-counter,#chat .mes .mes_swipe_picker');if(!counter)return;const row=counter.closest('.mes[mesid]'),id=Number(row?.getAttribute('mesid'));if(!Number.isInteger(id)||rows()[id]?.is_user)return;event.preventDefault();event.stopPropagation();event.stopImmediatePropagation();openSwipeManager(id).catch(notify);};
+ const openCounter=event=>{const counter=event.target.closest?.('#chat .mes :is(.swipes-counter,.mes_swipe_picker,.awm-swipe-history-entry)');const row=counter?.closest('.mes[mesid]');if(!row)return;const id=Number(row.getAttribute('mesid')),message=rows()[id];if(!Number.isInteger(id)||!message||message.is_user||message.is_system)return;event.preventDefault();event.stopPropagation();event.stopImmediatePropagation();openSwipeManager(id).catch(notify);};
  const key=event=>{if(event.key==='Enter'||event.key===' '){if(event.target.matches?.('#chat .mes .swipes-counter'))openCounter(event);}};
  document.addEventListener('click',openCounter,true);document.addEventListener('keydown',key,true);
+ window.addEventListener('resize',schedule);
  const observer=new MutationObserver(records=>{if(records.some(record=>[...record.addedNodes].some(node=>node.nodeType===1&&(node.matches?.('.mes,.swipes-counter')||node.querySelector?.('.swipes-counter')))))schedule();});
  const source=context().eventSource??native.eventSource,types=context().eventTypes??native.event_types??{},handlers=[];
  const on=(name,handler)=>{const type=types[name];if(type){source?.on?.(type,handler);handlers.push([type,handler]);}};
@@ -109,5 +137,5 @@ export function applySwipeManager(enabled){
  on('MESSAGE_SWIPE_DELETED',({messageId}={})=>{capture(rows()[messageId]);schedule();if(panel&&!acting)setTimeout(()=>renderPanel(),0);});
  const escape=event=>{if(event.key==='Escape'&&panel){event.preventDefault();closePanel();}};document.addEventListener('keydown',escape);
  resetSwipeObservation();capture();decorate();
- cleanup=()=>{stopped=true;if(saveTimer)clearTimeout(saveTimer);observer.disconnect();document.removeEventListener('click',openCounter,true);document.removeEventListener('keydown',key,true);document.removeEventListener('keydown',escape);for(const [type,handler]of handlers)source?.removeListener?.(type,handler);for(const [element,values]of originalAttributes)for(const [key,value]of Object.entries({role:values.role,tabindex:values.tabindex,'aria-label':values.label})){if(value===null)element.removeAttribute(key);else element.setAttribute(key,value);}css.remove();closePanel();};
+ cleanup=()=>{stopped=true;if(saveTimer)clearTimeout(saveTimer);observer.disconnect();window.removeEventListener('resize',schedule);document.removeEventListener('click',openCounter,true);document.removeEventListener('keydown',key,true);document.removeEventListener('keydown',escape);for(const [type,handler]of handlers)source?.removeListener?.(type,handler);for(const [element,values]of originalAttributes)for(const [key,value]of Object.entries({role:values.role,tabindex:values.tabindex,'aria-label':values.label})){if(value===null)element.removeAttribute(key);else element.setAttribute(key,value);}for(const fallback of fallbacks.values())fallback.remove();css.remove();closePanel();};
 }

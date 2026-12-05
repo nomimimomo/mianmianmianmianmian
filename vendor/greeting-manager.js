@@ -2284,18 +2284,22 @@ CRITICAL RULES:
         await window.TavernHelper.setChatMessages([{ message_id: 0 }], { refresh: 'affected' });
     }
 
-    async function jumpToGreeting(targetIndex, contentToUse) {
+    async function jumpToGreeting(targetIndex, contentToUse, identity) {
         if (!SillyTavern.chat || SillyTavern.chat.length === 0) return false;
 
+        const msgZero = SillyTavern.chat[0];
+        const helper = window.TavernHelper;
+        if (typeof helper?.setChatMessages !== 'function') throw new Error('切换开场白需要启用酒馆助手');
+        if (msgZero.is_user || msgZero.is_system) throw new Error('这个聊天没有可切换的首楼开场白');
         if (SillyTavern.chat.length > 1) { if (!await (SillyTavern.callGenericPopup || window.callGenericPopup)("确认切换开场白？当前已有聊天记录。", SillyTavern.POPUP_TYPE.CONFIRM, "", { okButton: "确定", cancelButton: "取消" })) return false; }
-        
-        const msgZero = SillyTavern.chat[0]; 
-        const swipes = msgZero.swipes || [msgZero.mes];
+        if (identity) requireGreetingIdentity(identity);
+        if (SillyTavern.chat[0] !== msgZero) throw new Error('首楼已经变化，请重新选择开场白');
+        const swipes = msgZero.swipes ? [...msgZero.swipes] : [msgZero.mes];
         while (swipes.length <= targetIndex) swipes.push(contentToUse);
         swipes[targetIndex] = contentToUse;
-        msgZero.swipe_id = targetIndex;
-        msgZero.mes = contentToUse;
-        await window.TavernHelper.setChatMessages([{ message_id: 0, swipes: swipes, swipe_id: targetIndex, message: contentToUse }], { refresh: 'affected' });
+        // Tavern Helper uses the text-edit path whenever the patch contains message.
+        await helper.setChatMessages([{ message_id: 0, swipes, swipe_id: targetIndex }], { refresh: 'affected' });
+        console.info('[鱼板面] 已切换开场白', {index:targetIndex});
         return true; 
     }
     
@@ -2823,19 +2827,19 @@ CRITICAL RULES:
         .awm-greeting-picker{text-align:left;display:grid;gap:12px;max-width:720px;margin:auto}
         .awm-greeting-picker-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
         .awm-greeting-picker-list{display:grid;gap:8px;max-height:60vh;overflow:auto}
-        .awm-greeting-picker input,.awm-greeting-choice,.awm-greeting-manage{font:inherit;color:inherit;box-sizing:border-box;border:1px solid var(--SmartThemeBorderColor,#aaa);border-radius:8px;background:var(--SmartThemeBlurTintColor,transparent)}
-        .awm-greeting-picker input{width:100%;padding:8px 10px}.awm-greeting-manage{padding:5px 12px;cursor:pointer}
+        .awm-greeting-picker input,.awm-greeting-choice{font:inherit;color:inherit;box-sizing:border-box;border:1px solid var(--SmartThemeBorderColor,#aaa);border-radius:8px;background:var(--SmartThemeBlurTintColor,transparent)}
+        .awm-greeting-picker input{width:100%;padding:8px 10px}
         .awm-greeting-choice{display:grid;gap:4px;width:100%;padding:10px 12px;text-align:left;cursor:pointer}
         .awm-greeting-choice:hover{border-color:currentColor}.awm-greeting-choice:disabled{opacity:.5;cursor:wait}
         .awm-greeting-choice small{opacity:.65;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
         .awm-greeting-picker-empty{padding:18px;text-align:center;opacity:.6}.awm-greeting-preview summary{font-size:.85em;opacity:.7;cursor:pointer}.awm-greeting-preview pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:32vh;overflow:auto;font:inherit;font-size:.9em;margin:6px 0}`;
         const header=document.createElement('div');header.className='awm-greeting-picker-head';
         const title=document.createElement('strong');title.textContent='开场白';
-        const manage=document.createElement('button');manage.type='button';manage.className='awm-greeting-manage';manage.textContent='开场白管理';header.append(title,manage);
+        header.append(title);
         const search=document.createElement('input');search.type='search';search.placeholder='搜索开场白';search.setAttribute('aria-label','搜索开场白');
         const list=document.createElement('div');list.className='awm-greeting-picker-list';root.append(style,header,search,list);
         style.textContent+=`.awm-greeting-picker-tabs{display:flex;gap:6px}.awm-greeting-picker-tabs button{flex:1;padding:7px 10px;border:0;border-radius:7px;background:transparent;color:inherit;font:inherit;cursor:pointer;opacity:.55}.awm-greeting-picker-tabs button[aria-selected="true"]{opacity:1;background:var(--SmartThemeQuoteColor,#8882)}.awm-greeting-choice-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}.awm-greeting-choice-actions button{padding:5px 10px;border:1px solid var(--SmartThemeBorderColor,#aaa);border-radius:6px;background:transparent;color:inherit;font:inherit;cursor:pointer}.awm-greeting-saved{cursor:pointer}.awm-greeting-choice[data-current="true"]{border-color:currentColor}`;
-        let picker,openManager=false,busy=false;
+        let picker,busy=false;
         const busyState=value=>{busy=value;root.querySelectorAll('button,input').forEach(control=>control.disabled=value);};
         const runAction=async action=>{if(busy)return;busyState(true);try{if(await action()!==false)picker.complete(SillyTavern.POPUP_RESULT.AFFIRMATIVE);}catch(error){toastr.error(error.message||'开场白操作失败');}finally{busyState(false);}};
         const draw=()=>{
@@ -2848,17 +2852,21 @@ CRITICAL RULES:
                 if(preview){const text=document.createElement('small');text.textContent=preview.slice(0,160);choice.append(text);}
                 const details=document.createElement('details');details.className='awm-greeting-preview';const summary=document.createElement('summary');summary.textContent='预览';const body=document.createElement('pre');body.textContent=greetingText(item);details.append(summary,body);choice.append(details);
                 const actions=document.createElement('div');actions.className='awm-greeting-choice-actions';
+                if(SillyTavern.chat?.[0]&&!SillyTavern.chat[0].is_user&&!SillyTavern.chat[0].is_system){
+                    const choose=document.createElement('button');choose.type='button';choose.textContent='设为开场';
+                    choose.onclick=()=>runAction(()=>jumpToGreeting(item.index,item.raw,identity));
+                    actions.append(choose);
+                }
                 const insert=document.createElement('button');insert.type='button';insert.textContent='插入当前聊天';insert.onclick=()=>runAction(()=>insertGreeting(item,identity));actions.append(insert);
                 choice.append(actions);
                 list.append(choice);
             }
             if(!list.childElementCount){const empty=document.createElement('div');empty.className='awm-greeting-picker-empty';empty.textContent='没有匹配的开场白';list.append(empty);}
         };
-        search.oninput=draw;manage.onclick=()=>{if(busy)return;openManager=true;picker.complete(SillyTavern.POPUP_RESULT.AFFIRMATIVE);};
+        search.oninput=draw;
         draw();
         picker=new SillyTavern.Popup($(root),SillyTavern.POPUP_TYPE.TEXT,'',{large:true,okButton:'关闭'});greetingPicker=picker;
         try{await picker.show();}finally{if(greetingPicker===picker)greetingPicker=null;}
-        if(openManager&&!greetingDisposed){requireGreetingIdentity(identity);await showGreetingManager();}
     }
 
 

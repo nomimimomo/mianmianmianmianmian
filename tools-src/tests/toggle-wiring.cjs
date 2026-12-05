@@ -23,15 +23,15 @@ async function load(code,context,mocks){
  state.loadExtensionSettings();assert.equal(state.settings.showModelInChat,true,'load must not reset the same settings object');
  extensions.awmCompatToolkit=JSON.parse(JSON.stringify(saved.awmCompatToolkit));state.loadExtensionSettings();assert.equal(state.settings.presetGroupingEnabled,true);
  const fresh=await load(code,vm.createContext({}),{'@sillytavern/scripts/extensions':{extension_settings:JSON.parse(JSON.stringify(saved))},'@sillytavern/script':script});assert.equal(fresh.settings.showModelInChat,true,'persisted after full module reload');
- const events={},calls=[],ui={};let failGreeting=false;const record=key=>()=>calls.push([key,state.settings[key]]);
+ const events={},calls=[],ui={};let failGreeting=false,failSwipe=false;const record=key=>()=>calls.push([key,state.settings[key]]);
  const selected=fs.readFileSync(path.join(sourceRoot,'selected.js'),'utf8');
  const ns=await load(selected,context,{
   './upstream/features/state.js':Object.fromEntries(Object.keys(state).map(key=>[key,state[key]])),
   '/script.js':{eventSource:{on:(key,fn)=>events[key]=fn},event_types:{APP_READY:'ready'}},
-  './imported-tools.js':{applyGreetingManager:v=>{calls.push(['greetingManagerEnabled',v]);if(failGreeting)throw Error('greeting fixture failure');},applyMaskHelper:v=>calls.push(['maskHelperEnabled',v])},
+  './imported-tools.js':{applyGreetingManager:v=>{calls.push(['greetingManagerEnabled',v]);if(v&&failGreeting)throw Error('greeting fixture failure');},applyMaskHelper:v=>calls.push(['maskHelperEnabled',v])},
   './selection-toolbar.js':{startSelectionToolbar:()=>{}},
   './selection-paint.js':{createSelectionPaint:()=>({})},
-  './swipe-manager.js':{applySwipeManager:v=>calls.push(['swipeManagerEnabled',v])},
+  './swipe-manager.js':{applySwipeManager:v=>{calls.push(['swipeManagerEnabled',v]);if(v&&failSwipe)throw Error('swipe fixture failure');}},
   './home-groups.js':{applyHomeGroups:v=>calls.push(['homeChatGroupingEnabled',v])},
   './worldbook-native.js':{startNativeWorldbookTools:()=>{calls.push(['nativeWorldbookStarted',true]);throw Error('native worldbook fixture failure');},refreshNativeWorldbookTools:()=>calls.push(['worldInfoSearchReplaceEnabled',state.settings.worldInfoSearchReplaceEnabled])},
   './chat-tools.js':{startChatTools:(_,save,apply)=>{ui.started=true;ui.apply=apply;ui.save=save;ui.bind=()=>ui.binds=(ui.binds||0)+1;return ui.bind;}},
@@ -55,6 +55,10 @@ async function load(code,context,mocks){
  state.settings.chatLossMitigationEnabled=true;await ui.apply('chatLossMitigationEnabled');assert.ok(calls.some(([k,v])=>k==='chatLossMitigationEnabled'&&v));
  const callStart=calls.length;failGreeting=true;state.settings.greetingManagerEnabled=true;state.settings.homeChatGroupingEnabled=true;
  await ns.startSelectedTools();assert.match(context.__awmToolErrors.greetingManagerEnabled,/fixture failure/);assert.ok(calls.slice(callStart).some(([key,value])=>key==='homeChatGroupingEnabled'&&value),'a failed greeting must not stop homepage grouping');
- failGreeting=false;await ui.apply('greetingManagerEnabled');assert.equal(context.__awmToolErrors.greetingManagerEnabled,undefined,'successful retry clears error');
+ assert.ok(!calls.slice(callStart).some(([key,value])=>key==='swipeManagerEnabled'&&value),'failed greeting must not leave swipe capture enabled');
+ failGreeting=false;failSwipe=true;
+ await assert.rejects(ui.apply('greetingManagerEnabled'),/swipe fixture failure/);
+ assert.deepEqual(calls.slice(-2),[['greetingManagerEnabled',false],['swipeManagerEnabled',false]],'failed swipe enable restores both features');
+ failSwipe=false;await ui.apply('greetingManagerEnabled');assert.equal(context.__awmToolErrors.greetingManagerEnabled,undefined,'successful retry clears error');
  console.log('PASS: retired worldbook flags migrate without touching user plugin data; native notes start once with isolated failure; isolated tool startup failure and successful retry; defaults off, real settings persistence, same-object reload, full reload, UI before APP_READY, live enable/disable dispatch, cleanup observer teardown');
 })().catch(error=>{console.error(error);process.exitCode=1;});

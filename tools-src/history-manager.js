@@ -216,6 +216,7 @@ $(() => {
       }
 
       menuBtn.on("click", () => {
+        if (document.documentElement.dataset.awmHistoryManager === 'off') return;
         $("#options").hide();
         let listContainer;
         let modal = $("#awm_chat_history_manager_modal");
@@ -416,55 +417,58 @@ $(() => {
           boxes.slice(Math.min(idx1, idx2), Math.max(idx1, idx2) + 1).prop("checked", true);
         });
 
-        // 隐藏
-        btnHide.on("click", async function () {
+        let visibilityPending = false;
+        async function setSelectedVisibility(hidden) {
+          if (visibilityPending) return;
           const checked = listContainer.find(".awm-chat-history-checkbox:checked");
-          if (checked.length === 0) return void toastr.warning("请先选择要隐藏的消息");
-          const ids = checked.map(function () { return $(this).data("message-id"); }).get();
-          if (ids.length === 0) return;
-          ids.sort((a, b) => a - b);
-          const ranges = [];
-          let start = ids[0], end = ids[0];
-          for (let i = 1; i <= ids.length; i++) {
-            if (ids[i] === end + 1) end = ids[i];
-            else {
-              ranges.push(start === end ? `${start}` : `${start}-${end}`);
-              start = end = ids[i];
-            }
-          }
-          let ok = 0, fail = 0;
-          for (const range of ranges) {
-            try { await triggerSlash(`/hide ${range}`); ok++; } catch (e) { fail++; }
-          }
-          if (ok) { toastr.success(`已隐藏${ok}段消息`); renderMessageList(listContainer); }
-          if (fail) toastr.error(`有${fail}段消息隐藏失败`);
-          renderMessageList(listContainer);
-        });
+          const label = hidden ? '隐藏' : '显示';
+          if (!checked.length) return void toastr.warning(`请先选择要${label}的消息`);
 
-        // 显示
-        btnShow.on("click", async function () {
-          const checked = listContainer.find(".awm-chat-history-checkbox:checked");
-          if (checked.length === 0) return void toastr.warning("请先选择要显示的消息");
-          const ids = checked.map(function () { return $(this).data("message-id"); }).get();
-          if (ids.length === 0) return;
-          ids.sort((a, b) => a - b);
+          const ids = checked.map(function () { return Number($(this).data("message-id")); }).get().sort((a, b) => a - b);
+          const snapshot = historySelectionSnapshot(ids);
+          if (snapshot.items.some(item => !item.message || renderedHistory[item.id]?.message !== item.message
+            || renderedHistory[item.id]?.stamp !== item.stamp)) {
+            toastr.error('所选楼层已变化，请重新选择');
+            renderMessageList(listContainer);
+            return;
+          }
           const ranges = [];
-          let start = ids[0], end = ids[0];
-          for (let i = 1; i <= ids.length; i++) {
-            if (ids[i] === end + 1) end = ids[i];
-            else {
-              ranges.push(start === end ? `${start}` : `${start}-${end}`);
-              start = end = ids[i];
+          for (const item of snapshot.items) {
+            const previous = ranges.at(-1);
+            if (previous?.at(-1).id === item.id - 1) previous.push(item);
+            else ranges.push([item]);
+          }
+
+          visibilityPending = true;
+          let verified = 0;
+          try {
+            for (const items of ranges) {
+              if (document.documentElement.dataset.awmHistoryManager === 'off') throw Error('聊天记录管理已关闭');
+              requireHistorySelection({chatId: snapshot.chatId, items});
+              const start = items[0].id;
+              const end = items.at(-1).id;
+              await triggerSlash(`/${hidden ? 'hide' : 'unhide'} ${start === end ? start : `${start}-${end}`}`);
+              if (getCurrentChatId() !== snapshot.chatId) throw Error('聊天已切换，请重新选择');
+              const messages = liveChat();
+              if (items.some(({id, message}) => messages[id] !== message || Boolean(message.is_system) !== hidden)) {
+                throw Error(`酒馆未确认第 ${start === end ? start : `${start}–${end}`} 楼的${label}状态`);
+              }
+              verified += items.length;
             }
+            console.debug('[鱼板面] 聊天记录提示词可见性已更新', {hidden, count: verified});
+            toastr.success(`已${label}${verified}条消息`);
+          } catch (error) {
+            console.warn('[鱼板面] 聊天记录提示词可见性核对未通过', {hidden, verified, requested: ids.length, error});
+            toastr.error(verified ? `已确认${label}${verified}条。剩余未确认：${error.message}` : error.message);
+          } finally {
+            visibilityPending = false;
+            if (listContainer[0]?.isConnected && getCurrentChatId() === snapshot.chatId) renderMessageList(listContainer);
           }
-          let ok = 0, fail = 0;
-          for (const range of ranges) {
-            try { await triggerSlash(`/unhide ${range}`); ok++; } catch (e) { fail++; }
-          }
-          if (ok) { toastr.success(`已显示${ok}段消息`); renderMessageList(listContainer); }
-          if (fail) toastr.error(`有${fail}段消息显示失败`);
-          renderMessageList(listContainer);
-        });
+        }
+        btnHide.attr('title', '从发送给 AI 的提示词中排除所选消息')
+          .on('click', () => setSelectedVisibility(true));
+        btnShow.attr('title', '允许所选消息重新进入发送给 AI 的提示词')
+          .on('click', () => setSelectedVisibility(false));
 
         // Delete once; distinguish deletion errors from rendering errors.
         btnDelete.on('click',async function(event){

@@ -1,9 +1,11 @@
 // A single presentation surface for the existing selection actions. Original
 // roots stay intact: their delegated handlers and private selected-text state
 // must not be replaced by cloned buttons or synthetic click forwarding.
-export function startSelectionToolbar({document:doc=document,window:win=window,paint=null}={}){
+import {selectionSettingsChanged,showSelectionAction} from './selection-actions.js';
+
+export function startSelectionToolbar({document:doc=document,window:win=window,paint=null,settings={}}={}){
  win.__awmSelectionToolbarCleanup?.();
- const ids=['awmInlineSelection','pk-repo-selection','be-float-bar','pk-snip-action-menu'];
+ const ids=['awmInlineSelection','be-float-bar','pk-repo-selection','pk-snip-action-menu'];
  const toolbar=doc.createElement('div');toolbar.id='awmSelectionToolbar';toolbar.hidden=true;
  toolbar.setAttribute('role','toolbar');toolbar.setAttribute('aria-label','鱼板面划线操作');
  const style=doc.createElement('style');style.id='awm-selection-toolbar-style';
@@ -15,13 +17,15 @@ export function startSelectionToolbar({document:doc=document,window:win=window,p
  #awmSelectionToolbar #awmInlineSelection[hidden]{display:none!important}
  #awmSelectionToolbar :is(#pk-repo-selection,#pk-snip-action-menu):not(.show){display:none!important}
  #awmSelectionToolbar #be-float-bar:not(.show){display:none!important}
- #awmSelectionToolbar button{box-sizing:border-box;display:inline-flex!important;align-items:center;justify-content:center;gap:5px;flex-direction:row!important;min-height:38px!important;min-width:38px!important;max-width:100%;margin:0!important;padding:6px 9px!important;white-space:nowrap;border:0!important;border-radius:6px!important;background:transparent!important;color:inherit!important;font-size:13px!important;line-height:1.3!important;touch-action:manipulation}
+ #awmSelectionToolbar button{box-sizing:border-box;display:inline-flex!important;align-items:center;justify-content:center;gap:4px;flex-direction:row!important;height:30px!important;width:auto!important;min-height:30px!important;min-width:30px!important;max-width:100%;margin:0!important;padding:3px 6px!important;white-space:nowrap;border:0!important;border-radius:5px!important;background:transparent!important;color:inherit!important;font-size:12px!important;line-height:1.25!important;touch-action:manipulation}
+ #awmSelectionToolbar button svg{width:14px!important;height:14px!important;flex:none}
  #awmSelectionToolbar button:hover{background:color-mix(in srgb,currentColor 9%,transparent)!important}
  #awmSelectionToolbar button:focus-visible{outline:2px solid var(--SmartThemeQuoteColor,#9b7da6);outline-offset:-2px}
  #awmSelectionToolbar button:disabled{opacity:.4!important}
- #awmSelectionToolbar [hidden]{display:none!important}
- #awmSelectionToolbar .pk-action-divider{display:none}
- @media(max-width:600px){#awmSelectionToolbar{max-width:calc(100vw - 16px);gap:0;padding:3px}#awmSelectionToolbar button{min-height:42px!important;padding:6px 8px!important}}
+ #awmSelectionToolbar :is([hidden],[data-awm-selection-hidden],.pk-action-divider,.be-fbtn-divider){display:none!important}
+ #awmSelectionToolbar #be-float-bar{animation:none!important}
+ #awmSelectionToolbar #be-float-bar::after{display:none}
+ @media(pointer:coarse){#awmSelectionToolbar{gap:0;padding:2px}#awmSelectionToolbar button{height:38px!important;min-height:38px!important;min-width:38px!important}}
  `;
  doc.head.append(style);doc.body.append(toolbar);
  const mounts=new Map();let saved=null,blocked=null,suspended=false,frame=0,stopped=false,pressed=false,pressTimer=0,layer=null;
@@ -39,9 +43,13 @@ export function startSelectionToolbar({document:doc=document,window:win=window,p
  function valid(record){return record&&record.owner===identity()&&record.body.isConnected&&record.body.contains(record.range.startContainer)&&record.body.contains(record.range.endContainer)&&record.range.toString()===record.text&&(!record.message||context().chat?.[record.id]===record.message&&JSON.stringify([record.message.mes,record.message.swipe_id])===record.stamp);}
  const sameRange=(a,b)=>a&&b&&a.startContainer===b.startContainer&&a.startOffset===b.startOffset&&a.endContainer===b.endContainer&&a.endOffset===b.endOffset;
  function visible(node){
-  if(node.hidden)return false;
-  if(node.id==='awmInlineSelection')return true;
-  return node.classList.contains('show');
+  let hasAction=false;
+  for(const button of node.querySelectorAll('button')){
+   const enabled=showSelectionAction(button,settings);
+   button.toggleAttribute('data-awm-selection-hidden',!enabled);
+   if(enabled&&!button.hidden&&button.style.display!=='none')hasAction=true;
+  }
+  return hasAction&&!node.hidden&&(node.id==='awmInlineSelection'||node.classList.contains('show'));
  }
  function mount(){
   for(const id of ids){
@@ -91,10 +99,14 @@ export function startSelectionToolbar({document:doc=document,window:win=window,p
   }
   const inline=mounts.get('awmInlineSelection')?.node;
   const picking=mounts.get('pk-snip-action-menu')?.node;
-  const any=[...mounts.values()].some(({node,slot})=>node.parentElement===slot&&node.isConnected&&visible(node));
+  let any=false;
+  for(const {node,slot} of mounts.values()){
+   slot.hidden=node.parentElement!==slot||!node.isConnected||!visible(node);
+   any||=!slot.hidden;
+  }
   const editing=doc.querySelector('#chat [data-awm-editor]');
   // Paragraph-tap editing and the repo's explicit picking mode remain available.
-  const show=any&&!editing&&!suspended&&(saved||inline&&!inline.hidden||picking&&visible(picking));
+  const show=any&&!editing&&!suspended&&(saved||inline&&!mounts.get(inline.id).slot.hidden||picking&&!mounts.get(picking.id).slot.hidden);
   toolbar.hidden=!show;if(show)position(saved?.range);
  }
  function schedule(){if(!stopped&&!frame)frame=win.requestAnimationFrame(update);}
@@ -132,6 +144,7 @@ export function startSelectionToolbar({document:doc=document,window:win=window,p
  bodyObserver.observe(doc.body,{childList:true});
  const resize=new win.ResizeObserver(schedule);resize.observe(toolbar);
  doc.addEventListener('selectionchange',selectionChanged);
+ doc.addEventListener(selectionSettingsChanged,schedule);
  doc.addEventListener('selectstart',selectStart,true);
  win.addEventListener('pointerdown',down,true);win.addEventListener('pointerup',up,true);win.addEventListener('pointercancel',up,true);
  win.addEventListener('click',clicked,true);win.addEventListener('touchend',clicked,true);
@@ -143,9 +156,12 @@ export function startSelectionToolbar({document:doc=document,window:win=window,p
   if(stopped)return;stopped=true;win.cancelAnimationFrame(frame);win.clearTimeout(pressTimer);
   bodyObserver.disconnect();layerObserver.disconnect();resize.disconnect();
   for(const {node,anchor,observer,slot} of mounts.values()){
-   observer.disconnect();if(node.parentElement===slot&&anchor.isConnected)anchor.replaceWith(node);else anchor.remove();
+   observer.disconnect();
+   for(const button of node.querySelectorAll('[data-awm-selection-hidden]'))button.removeAttribute('data-awm-selection-hidden');
+   if(node.parentElement===slot&&anchor.isConnected)anchor.replaceWith(node);else anchor.remove();
   }
   toolbar.remove();style.remove();paint?.dispose();doc.removeEventListener('selectionchange',selectionChanged);
+  doc.removeEventListener(selectionSettingsChanged,schedule);
   doc.removeEventListener('selectstart',selectStart,true);
   win.removeEventListener('pointerdown',down,true);win.removeEventListener('pointerup',up,true);win.removeEventListener('pointercancel',up,true);
   win.removeEventListener('click',clicked,true);win.removeEventListener('touchend',clicked,true);

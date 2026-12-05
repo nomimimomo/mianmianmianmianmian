@@ -13,8 +13,8 @@ const repo=process.env.AWM_REPO||path.resolve(__dirname,'../..');
     *{box-sizing:border-box}body{margin:0;font:16px sans-serif;background:#eee;color:#333}#chat{padding:130px 14px 0;width:100%}.mes_text{line-height:1.8}button{font:inherit}.source{position:fixed;display:none;padding:12px;background:#fff;box-shadow:0 3px 12px #888}.source.show{display:flex}.source[hidden]{display:none}#awmInlineSelection{display:block}#pk-layer{position:fixed;inset:0;pointer-events:none}#pk-layer>*{pointer-events:auto}#outside{position:fixed;bottom:0;left:0}
    </style><div id="chat"><div class="mes" mesid="0"><div class="mes_text"><p>江君在看着选中的正文，原段落保持不变。</p><p>第二段正文 <em>保留原美化</em>。</p></div></div></div>
    <i id="fish-before"></i><div id="awmInlineSelection" class="source" hidden><button type="button" data-fish>编辑选中文字</button></div><i id="fish-after"></i>
-   <i id="be-before"></i><div id="be-float-bar" class="source"><button type="button" data-be="copy">BE复制</button><button type="button" data-be="quote">BE引用</button></div><i id="be-after"></i>
-   <div id="pk-layer"><i id="repo-before"></i><div id="pk-repo-selection" class="source"><button type="button" data-repo="copy">仓库复制</button><button type="button" data-repo="translate">仓库翻译</button><button type="button" data-repo="disabled" disabled>禁用操作</button><button type="button" data-repo="hidden" hidden>隐藏操作</button></div><i id="repo-after"></i><i id="snip-before"></i><div id="pk-snip-action-menu" class="source"><button type="button" data-snip="save">收录片段</button><button type="button" data-snip="cancel">取消收录</button></div><i id="snip-after"></i></div><button id="outside">外部控件</button>`});
+   <i id="be-before"></i><div id="be-float-bar" class="source"><button type="button" data-be="copy" data-act="excerpt">书摘</button><button type="button" data-be="quote" data-act="thought">想法</button></div><i id="be-after"></i>
+   <div id="pk-layer"><i id="repo-before"></i><div id="pk-repo-selection" class="source"><button type="button" data-repo="copy" data-repo-action="collect">收藏</button><button type="button" data-repo="translate" data-repo-action="beautify">美化</button><button type="button" data-repo="disabled" disabled>禁用操作</button><button type="button" data-repo="hidden" hidden>隐藏操作</button></div><i id="repo-after"></i><i id="snip-before"></i><div id="pk-snip-action-menu" class="source"><button type="button" data-snip="save" data-snip-action="collect">收录片段</button><button type="button" data-snip="cancel">取消收录</button></div><i id="snip-after"></i></div><button id="outside">外部控件</button><div data-awm-extra-tools-slot></div>`});
   });
   await page.goto('http://selection.test/');
   await page.evaluate(async()=>{
@@ -55,11 +55,29 @@ const repo=process.env.AWM_REPO||path.resolve(__dirname,'../..');
     repoSelected=text;snipSelected=text;document.getElementById('pk-repo-selection')?.classList.add('show');document.getElementById('pk-snip-action-menu')?.classList.add('show');originalNodes.awmInlineSelection.hidden=!fishEnabled;
    });
    window.selectText=()=>{document.querySelector('.mes_text').dispatchEvent(new Event('selectstart',{bubbles:true}));const node=document.querySelector('.mes_text p').firstChild,range=document.createRange(),offset=node.textContent.indexOf('选中的正文');range.setStart(node,offset);range.setEnd(node,offset+'选中的正文'.length);const s=getSelection();s.removeAllRanges();s.addRange(range);document.dispatchEvent(new Event('selectionchange'));};
-   window.module=await import('/tools-src/selection-toolbar.js');const {createSelectionPaint}=await import('/tools-src/selection-paint.js');window.paint=createSelectionPaint();window.dispose=module.startSelectionToolbar({document,window,paint});
+   window.module=await import('/tools-src/selection-toolbar.js');const {createSelectionPaint}=await import('/tools-src/selection-paint.js');
+   const {bindSelectionSettings}=await import('/tools-src/selection-actions.js');window.settings={};window.bindSelectionSettings=bindSelectionSettings;window.saveSelection=()=>window.savedActions=structuredClone(settings.selectionToolbarActions);
+   bindSelectionSettings(settings,saveSelection);window.paint=createSelectionPaint();window.dispose=module.startSelectionToolbar({document,window,paint,settings});
   });
   const select=async()=>{await page.evaluate(()=>selectText());await page.waitForFunction(()=>!document.getElementById('awmSelectionToolbar').hidden);};
   await select();
   assert.equal(await page.locator('#awmSelectionToolbar').count(),1);
+  assert.deepEqual(await page.locator('#awmSelectionToolbar button:visible').allTextContents(),['编辑选中文字','书摘','美化']);
+  for(const option of ['edit','excerpt','beautify'])await page.locator(`[data-awm-selection-action="${option}"]`).uncheck();
+  await page.evaluate(()=>selectText());
+  await page.waitForFunction(()=>document.getElementById('awmSelectionToolbar').hidden);
+  await page.locator('[data-awm-selection-action="collect"]').check();
+  await select();
+  assert.deepEqual(await page.locator('#awmSelectionToolbar button:visible').allTextContents(),['收藏','收录片段']);
+  await page.evaluate(()=>{
+   const slot=document.querySelector('[data-awm-extra-tools-slot]');slot.replaceChildren();
+   bindSelectionSettings({selectionToolbarActions:savedActions},saveSelection);
+  });
+  assert.equal(await page.locator('[data-awm-selection-action="collect"]').isChecked(),true);
+  assert.equal(await page.locator('[data-awm-selection-action="edit"]').isChecked(),false);
+  await page.evaluate(()=>{document.querySelector('[data-awm-extra-tools-slot]').replaceChildren();bindSelectionSettings(settings,saveSelection);});
+  for(const option of ['edit','excerpt','beautify','thought','other'])await page.locator(`[data-awm-selection-action="${option}"]`).check();
+  await select();
   assert.ok(await page.evaluate(()=>Object.entries(originalNodes).every(([id,node])=>document.getElementById(id)===node&&node.parentElement.classList.contains('awm-selection-slot')&&node.closest('#awmSelectionToolbar'))),'move the actual plugin roots without copying or wrapping their buttons');
   await page.locator('[data-repo="copy"]').click();await page.locator('[data-repo="copy"]').click();
   assert.deepEqual(await page.evaluate(()=>calls.filter(c=>c.source==='repo'&&c.action==='copy').map(c=>[c.type,c.trusted,c.text,c.privateText])),[['pointerdown',true,'选中的正文','选中的正文']],'original document outside guard and delegated root handler preserve private text; pointerdown+click executes once');

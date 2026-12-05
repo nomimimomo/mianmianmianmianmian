@@ -4,6 +4,7 @@ import {power_user} from '/scripts/power-user.js';
 import {settings,saveExtensionSettings} from './upstream/features/state.js';
 import {buildWorldbookOwners,ownerNote,characterBinding} from './worldbook-binding-index.js';
 import {installWorldInfoSearchReplacePanel,removeWorldInfoSearchReplacePanel} from './upstream/worldinfo/searchReplace.js';
+import {startNativeWorldInfoMobileLayout,refreshNativeWorldInfoMobileLayout} from './upstream/worldinfo/mobileLayout.js';
 
 const selects='#world_editor_select,#world_info,select#WIMultiSelector,#WIMultiSelector select,.character_world_info_selector,.character_extra_world_info_selector';
 const choiceSelector='#WIMultiSelector .select2-selection__choice,.awm-compat-wi-global-selector-chip,.bai-bai-wi-global-selector-chip';
@@ -61,6 +62,7 @@ function render(){
  if(editorDisplay){const name=nameForOption(editorSelect?.selectedOptions?.[0]);if(name)appendNote(editorDisplay,name);}
  const external=Boolean(globalThis.__baiBaiToolkitExtensionInstalled);
  if(settings.worldInfoSearchReplaceEnabled===true&&!external)installWorldInfoSearchReplacePanel(panelState);else removeWorldInfoSearchReplacePanel(panelState);
+ refreshNativeWorldInfoMobileLayout();
 }
 function scheduleRender(){if(queued)return;queued=true;queueMicrotask(()=>{queued=false;render();});}
 function rebuild(){
@@ -89,6 +91,7 @@ async function refresh(){
 export function refreshNativeWorldbookTools(){if(started){rebuild();void refresh();}}
 export function startNativeWorldbookTools(){
  if(started)return;started=true;
+ startNativeWorldInfoMobileLayout();
  const style=document.createElement('style');style.id='awm-worldbook-owner-note-style';style.textContent='.awm-worldbook-owner-note{opacity:.7;font-size:.86em;white-space:normal}#WIMultiSelector .select2-selection__choice__display,.awm-compat-wi-global-selector-chip-label,.bai-bai-wi-global-selector-chip-label{cursor:pointer}';document.head.append(style);
  const findChoice=event=>{const target=event.target instanceof Element?event.target:null;if(!target||target.closest(removeSelector))return null;const choice=target.closest(choiceSelector);return choice&&nameForChoice(choice)?choice:null;};
  // The external selector handles pointerdown on document in capture phase.
