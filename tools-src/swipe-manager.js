@@ -1,6 +1,7 @@
 import * as native from '/script.js';
-import {captureSwipeTarget,pruneSwipeHistory,observeSwipeVersions,resetSwipeObservation,beginSwipeRegeneration,endSwipeRegeneration,persistCapturedSwipeHistory} from './swipe-history.js';
+import {captureNativeSwipeDeletion,captureSwipeTarget,importSwipeBackups,observeSwipeVersions,resetSwipeObservation,snapshotNativeSwipeVersions,beginSwipeRegeneration,endSwipeRegeneration,persistCapturedSwipeHistory} from './swipe-history.js';
 import {closeReplyDialog,isReplyDialogBusy,isReplyDialogOpen,openReplyDialog,refreshReplyDialog} from './branch-dialog.js';
+import {getBranchChat} from './branch-message.js';
 
 let cleanup = null;
 const context = () => globalThis.SillyTavern?.getContext?.() || {};
@@ -50,7 +51,8 @@ const style=`
 export function applySwipeManager(enabled){
  cleanup?.();cleanup=null;if(!enabled)return;
  const css=document.createElement('style');css.id='awm-swipe-manager-style';css.textContent=style;document.head.append(css);
- let stopped=false,pending=false,observedChat=null,saveTimer=null,capturePending=false,saveRunning=false;const originalAttributes=new Map(),fallbacks=new Map();
+ let stopped=false,pending=false,observedChat=null,saveTimer=null,capturePending=false,saveRunning=false,deleteCandidate=null;
+ const originalAttributes=new Map(),fallbacks=new Map();
  function capture(rawMessage=null,completeMessage=null,messageId=null){
   if(stopped)return;
   try{if(observeSwipeVersions({rawMessage,completeMessage,messageId}))queueSave();}catch(error){console.warn('[鱼板面] 回复历史捕获未完成',error);}
@@ -61,7 +63,7 @@ export function applySwipeManager(enabled){
   capturePending=false;saveRunning=true;
   // Deletion emission precedes native body replacement. Save after its event stack,
   // and use metadata verification rather than a transient partially swapped mes.
-  let selected;try{const id=rows().findIndex(m=>!m.is_user);if(id<0)return;selected=captureSwipeTarget(id);await persistCapturedSwipeHistory(selected);}
+  let selected;try{const id=rows().findIndex(m=>m&&!m.is_user&&!m.is_system);if(id<0)return;selected=captureSwipeTarget(id);await persistCapturedSwipeHistory(selected);}
   catch(error){if(selected&&rows().includes(selected.message)){capturePending=true;globalThis.toastr?.warning?.('重 R 历史保存未完成：'+error.message);}}
   finally{saveRunning=false;if(!stopped&&capturePending)saveTimer=setTimeout(flushCapture,1000);}
  }
@@ -99,31 +101,63 @@ export function applySwipeManager(enabled){
  const schedule=()=>{if(pending||stopped)return;pending=true;requestAnimationFrame(decorate);};
  const openCounter=event=>{const counter=event.target.closest?.('#chat .mes :is(.swipes-counter,.mes_swipe_picker,.awm-swipe-history-entry)');const row=counter?.closest('.mes[mesid]');if(!row)return;const id=Number(row.getAttribute('mesid')),message=rows()[id];if(!Number.isInteger(id)||!message||message.is_user||message.is_system)return;event.preventDefault();event.stopPropagation();event.stopImmediatePropagation();openSwipeManager(id).catch(notify);};
  const key=event=>{if(event.key==='Enter'||event.key===' '){if(event.target.matches?.('#chat .mes .swipes-counter'))openCounter(event);}};
+ // As in st-regen-splice's native bin, copy the raw array at the real
+ // deletion control, before the host's confirmation and splice.
+ const beforeNativeDelete=event=>{
+  const button=event.target.closest?.('.mes_edit_delete,.swipe_picker_delete');
+  if(!button||button.getAttribute('aria-disabled')==='true')return;
+  let floor=button.closest('.mes[mesid]')?.getAttribute('mesid');
+  let index=null;
+  if(button.classList.contains('swipe_picker_delete')){
+   const dialog=button.closest('dialog')??button.closest('[role=dialog],.popup');
+   floor=dialog?.querySelector('[id^="swipe_picker_id_"]')?.id.slice('swipe_picker_id_'.length);
+   const value=button.closest('[data-swipe-id]')?.getAttribute('data-swipe-id');
+   if(value!=null)index=Number(value);
+  }
+  if(floor==null)return;
+  try{
+   const target=captureSwipeTarget(Number(floor));
+   deleteCandidate={target,snapshot:snapshotNativeSwipeVersions(target.message),index};
+  }catch(error){console.debug('[鱼板面] 酒馆删除前未取到楼层',error.message);}
+ };
+ document.addEventListener('click',beforeNativeDelete,true);
  document.addEventListener('click',openCounter,true);document.addEventListener('keydown',key,true);
  window.addEventListener('resize',schedule);
  const observer=new MutationObserver(records=>{if(records.some(record=>[...record.addedNodes].some(node=>node.nodeType===1&&(node.matches?.('.mes,.swipes-counter')||node.querySelector?.('.swipes-counter')))))schedule();});
  const source=context().eventSource??native.eventSource,types=context().eventTypes??native.event_types??{},handlers=[];
  const on=(name,handler)=>{const type=types[name];if(type){source?.on?.(type,handler);handlers.push([type,handler]);}};
  const refresh = () => { if (isReplyDialogOpen()&&!isReplyDialogBusy()) void refreshReplyDialog(); };
- let pruning=false;
- const checkBackups=async()=>{
-  if(stopped||pruning||document.visibilityState==='hidden')return;
-  pruning=true;
-  try{await pruneSwipeHistory();refresh();}
-  catch(error){console.warn('[鱼板面] 分支备份清理未完成',error.message);}
-  finally{pruning=false;}
+ let lastCheck=null,backupQueue=Promise.resolve();
+ const checkBackupsOnOpen=()=>{
+  let identity;
+  try{identity=getBranchChat().key;}catch{lastCheck=null;return;}
+  if(identity===lastCheck)return;
+  lastCheck=identity;
+  backupQueue=backupQueue.then(async()=>{
+   if(stopped||getBranchChat().key!==identity)return;
+   await importSwipeBackups();
+   refresh();
+  }).catch(error=>console.warn('[鱼板面] 打开聊天时补查分支未完成',error.message));
  };
- const backupTimer=setInterval(checkBackups,5*60*1000);
- on('CHAT_CHANGED',()=>{closeReplyDialog();resetSwipeObservation();capturePending=false;if(saveTimer)clearTimeout(saveTimer);saveTimer=null;capture();schedule();void checkBackups();});
+ on('CHAT_CHANGED',()=>{closeReplyDialog();deleteCandidate=null;resetSwipeObservation();capturePending=false;if(saveTimer)clearTimeout(saveTimer);saveTimer=null;capture();schedule();checkBackupsOnOpen();});
  // Keep observing while the management window is closed. Capture complete replies,
  // previous snapshots before regeneration/editing, and native removal before mes swaps.
  for(const event of ['USER_MESSAGE_RENDERED','MESSAGE_EDITED','MESSAGE_UPDATED','MESSAGE_SWIPED','GENERATION_AFTER_COMMANDS','GENERATION_ENDED','GENERATION_STOPPED','MORE_MESSAGES_LOADED','MESSAGE_DELETED','CHAT_CREATED','GROUP_CHAT_CREATED'])on(event,id=>{const specific=['MESSAGE_EDITED','MESSAGE_UPDATED','MESSAGE_SWIPED','USER_MESSAGE_RENDERED'].includes(event)&&Number.isInteger(Number(id))?Number(id):null;capture(null,null,specific);schedule();refresh();});
  for(const event of ['MESSAGE_RECEIVED','CHARACTER_MESSAGE_RENDERED'])on(event,id=>{capture(null,rows()[id]);schedule();refresh();});
- on('GENERATION_STARTED',(type,options,dryRun)=>{capture();try{beginSwipeRegeneration(type,options,dryRun);}catch(error){console.warn(error);}});
+ on('GENERATION_STARTED',(type,options,dryRun)=>{deleteCandidate=null;capture();try{beginSwipeRegeneration(type,options,dryRun);}catch(error){console.warn(error);}});
  on('GENERATION_ENDED',()=>{capture();endSwipeRegeneration();});
- on('MESSAGE_SWIPE_DELETED',({messageId}={})=>{capture(rows()[messageId]);schedule();if(isReplyDialogOpen())setTimeout(refresh,0);});
- document.addEventListener('visibilitychange',checkBackups);
- window.addEventListener('awm-chat-backups-changed',checkBackups);
- resetSwipeObservation();capture();decorate();void checkBackups();
- cleanup=()=>{stopped=true;if(saveTimer)clearTimeout(saveTimer);clearInterval(backupTimer);observer.disconnect();window.removeEventListener('resize',schedule);window.removeEventListener('awm-chat-backups-changed',checkBackups);document.removeEventListener('visibilitychange',checkBackups);document.removeEventListener('click',openCounter,true);document.removeEventListener('keydown',key,true);for(const [type,handler]of handlers)source?.removeListener?.(type,handler);for(const [element,values]of originalAttributes)for(const [key,value]of Object.entries({role:values.role,tabindex:values.tabindex,'aria-label':values.label})){if(value===null)element.removeAttribute(key);else element.setAttribute(key,value);}for(const fallback of fallbacks.values())fallback.remove();css.remove();closeReplyDialog();};
+ on('MESSAGE_SWIPE_DELETED',({messageId,swipeId}={})=>{
+  const candidate=deleteCandidate;deleteCandidate=null;
+  try{
+   const target=captureSwipeTarget(Number(messageId));
+   const snapshot=candidate?.target.message===target.message&&candidate.target.owner.key===target.owner.key
+    &&(candidate.index===null||candidate.index===Number(swipeId))?candidate.snapshot:null;
+   const record=captureNativeSwipeDeletion(target,snapshot,Number(swipeId));
+   if(record)queueSave();
+   else capture(target.message);
+  }catch(error){notify(error);}
+  schedule();if(isReplyDialogOpen())setTimeout(refresh,0);
+ });
+ resetSwipeObservation();capture();decorate();checkBackupsOnOpen();
+ cleanup=()=>{stopped=true;if(saveTimer)clearTimeout(saveTimer);observer.disconnect();window.removeEventListener('resize',schedule);document.removeEventListener('click',beforeNativeDelete,true);document.removeEventListener('click',openCounter,true);document.removeEventListener('keydown',key,true);for(const [type,handler]of handlers)source?.removeListener?.(type,handler);for(const [element,values]of originalAttributes)for(const [key,value]of Object.entries({role:values.role,tabindex:values.tabindex,'aria-label':values.label})){if(value===null)element.removeAttribute(key);else element.setAttribute(key,value);}for(const fallback of fallbacks.values())fallback.remove();css.remove();closeReplyDialog();};
 }

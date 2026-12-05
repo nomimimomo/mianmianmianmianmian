@@ -51,9 +51,35 @@ export async function writeStore(owner, data, headers) {
 
 export function recordKey(id, text) { return id + ':' + fingerprint(text); }
 
+export function hasReplyText(text) {
+    return typeof text === 'string' && !!text
+        .replace(/<\/?(?:content|p|div|span)\s*>|<br\s*\/?>|&nbsp;/gi, '')
+        .replace(/[\s\u200B\uFEFF]/gu, '');
+}
+
+export function branchNumbers(records) {
+    const byText = new Map();
+    const used = new Set();
+    function numberFor(text, preferred) {
+        if (byText.has(text)) return byText.get(text);
+        let number = preferred;
+        if (!Number.isSafeInteger(number) || number < 1 || used.has(number)) {
+            number = 1;
+            for (const previous of used) number = Math.max(previous + 1, number);
+        }
+        byText.set(text, number);
+        used.add(number);
+        return number;
+    }
+    for (const item of records) if (hasReplyText(item.text)) numberFor(item.text, item.number ?? (item.sourceVersion + 1));
+    return numberFor;
+}
+
 export function appendRecord(data, record) {
+    if (!hasReplyText(record.text)) return false;
     if (data.removed.includes(recordKey(record.messageId, record.text))) return false;
     if (data.items.some(item => item.messageId === record.messageId && item.text === record.text)) return false;
-    data.items.push(record);
+    const numberFor = branchNumbers(data.items.filter(item => item.messageId === record.messageId));
+    data.items.push({...record, number:numberFor(record.text, record.number ?? (record.sourceVersion + 1))});
     return true;
 }

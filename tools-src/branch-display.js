@@ -1,22 +1,5 @@
-function normalizeForDisplay(text) {
-    return text.normalize('NFC').replace(/[\uFF01-\uFF5E]/g, char =>
-        String.fromCharCode(char.charCodeAt(0) - 0xFEE0))
-        .replace(/<\/?(?:b|strong|em|i|u)>/gi, '')
-        .replace(/[“”]/g, '"').replace(/[‘’]/g, "'")
-        .replace(/(?<=[\p{Script=Han}])\s+(?=[\p{Script=Han}])/gu, '')
-        .replace(/\s+/g, ' ')
-        .replace(/(?<!\d)[,.，。；;、]+(?!\d)\s*/g, ' ')
-        .replace(/(?<=[\p{Script=Han}]) +(?=[\p{Script=Han}])/gu, '')
-        .replace(/[,.，。；;、]+\s*$/, '')
-        .trim();
-}
-
-function normalizeSmallWording(text) {
-    // Limit automatic merging to small, neutral variants. A one-character change
-    // can reverse an action or change a name, time, quotation or number.
-    return text
-        .replace(/(轻轻|缓缓|慢慢|默默|悄悄|静静|低声|轻声)地(?=\p{Script=Han})/gu, '$1')
-        .replace(/稍稍|稍微|略微/g, '稍微');
+export function hasBranchText(item) {
+    return typeof item.text === 'string' && item.text.trim().length > 0;
 }
 
 export function groupBranchDisplay(versions, history) {
@@ -27,12 +10,13 @@ export function groupBranchDisplay(versions, history) {
     const groups = [];
     const positions = new Map();
     for (const item of items) {
-        const text = normalizeForDisplay(item.text);
-        const key = text ? normalizeSmallWording(text) : item.text;
-        const existing = positions.get(key);
+        if (!hasBranchText(item)) continue;
+        // Exact copies share a card. Different full texts stay independently
+        // accessible even when only punctuation or formatting changed.
+        const existing = positions.get(item.text);
         if (!existing) {
             const group = {item, related: []};
-            positions.set(key, group);
+            positions.set(item.text, group);
             groups.push(group);
             continue;
         }

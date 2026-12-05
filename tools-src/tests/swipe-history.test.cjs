@@ -180,3 +180,77 @@ test('legacy backups without an integrity field require an exact floor ID',async
     await t.api.importSwipeBackups(t.target());
     assert.deepEqual(await texts(t),['exact stable floor']);
 });
+
+test('empty swipe slots stay hidden and the sole real reply retains its number through native deletion and reload',async()=>{
+    const original='完整第二版';
+    const t=await setup({messages:[{name:'角色',mes:original,swipe_id:1,swipes:['',original,'<content>\u200b<br></content>']}]});
+    const {api,state,target}=t;
+    const m=state.messages[0];
+    const versions=async()=>Array.from((await api.listSwipeVersions(target())).versions,row=>[row.number,row.text]);
+    const removeNative=deletedIndex=>{
+        const before=api.snapshotNativeSwipeVersions(m);
+        m.swipes.splice(deletedIndex,1);
+        m.swipe_id=0;
+        return api.captureNativeSwipeDeletion(target(),before,deletedIndex);
+    };
+    assert.deepEqual(await versions(),[[2,original]]);
+    await assert.rejects(()=>api.deleteSwipeVersion(target(),1,original),/至少保留一个有正文/);
+    assert.equal(Boolean(removeNative(0)),false);
+    assert.deepEqual(await versions(),[[2,original]]);
+    const record=removeNative(0);
+    assert.equal(record.text,original);
+    assert.equal(record.number,2);
+    assert.deepEqual(await versions(),[],'native mes still contains the removed text until its event returns');
+    assert.deepEqual(await texts(t),[original]);
+    m.mes=m.swipes[0];
+    await save(t);
+    await t.saveNative();
+    const reload=await setup({messages:clone(t.disk().slice(1)),metadata:clone(t.disk()[0].chat_metadata),files:state.files});
+    assert.deepEqual(await texts(reload),[original]);
+    await reload.api.restoreSwipeVersion(reload.target(),record.id);
+    assert.equal(reload.state.messages[0].mes,original,'restore selects the real reply when native has only a blank');
+    assert.deepEqual(Array.from((await reload.api.listSwipeVersions(reload.target())).versions,row=>row.number),[2]);
+});
+
+test('each completed reroll is stored automatically while partial and blank swipes are skipped',async()=>{
+    const t=await setup({messages:[{name:'角色',mes:'起始版本',swipe_id:0,swipes:['起始版本']}]});
+    const {api,state}=t;
+    const m=state.messages[0];
+    for(const text of ['重 R 的第一篇完整正文。','重 R 的第二篇完整正文。']){
+        api.observeSwipeVersions();
+        state.generating=true;
+        m.swipe_id=m.swipes.length;
+        m.swipes.push('');
+        m.mes='临时流式输出';
+        api.observeSwipeVersions();
+        m.swipes[m.swipe_id]=m.mes=text;
+        api.observeSwipeVersions({completeMessage:m});
+        state.generating=false;
+        await save(t);
+    }
+    const stored=[...state.files.values()][0].items;
+    assert.deepEqual(stored.map(row=>[row.number,row.text]),[
+        [1,'起始版本'],[2,'重 R 的第一篇完整正文。'],[3,'重 R 的第二篇完整正文。'],
+    ]);
+    const currentOnly={...m,swipes:[m.mes],swipe_id:0};
+    const reload=await setup({messages:[currentOnly],files:state.files});
+    assert.deepEqual(await texts(reload),['起始版本','重 R 的第一篇完整正文。'].sort());
+    assert.equal(reload.state.reads,0);
+});
+
+test('one startup backup reconciliation imports all matched floors and skips already indexed backup contents',async()=>{
+    const t=await setup({messages:[firstReply(),{name:'角色',mes:'另一楼当前版本'}]});
+    const {api,state,target}=t;
+    const rows=state.messages.map((row,index)=>({...row,swipe_id:0,swipes:[row.mes,'备份正文 '+index,'']}));
+    state.backups.set(backupA,jsonl([{chat_metadata:{integrity:'per-chat'}},...rows]));
+    const result=await api.importSwipeBackups();
+    assert.equal(result.added,2);
+    assert.deepEqual(await texts(t),['备份正文 0']);
+    assert.deepEqual(await texts(t,1),['备份正文 1']);
+    const reads=state.reads;
+    await api.listSwipeVersions(target());
+    await api.listSwipeVersions(target(1));
+    assert.equal(state.reads,reads);
+    assert.equal((await api.importSwipeBackups()).added,0);
+    assert.equal(state.reads,reads,'an unchanged backup is indexed for the whole chat');
+});

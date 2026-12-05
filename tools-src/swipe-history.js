@@ -1,5 +1,5 @@
 import * as native from '/script.js';
-import { appendRecord, newStore, readStore, recordKey, writeStore } from './swipe-store.js';
+import { appendRecord, branchNumbers, hasReplyText, newStore, readStore, recordKey, writeStore } from './swipe-store.js';
 import { reconcileSwipeBackups } from './swipe-backups.js';
 
 // Native 1.19.1 emits MESSAGE_SWIPE_DELETED after splicing but before replacing mes.
@@ -11,7 +11,7 @@ const messages=()=>ctx().chat??native.chat??[];
 const metadata=()=>ctx().chatMetadata??native.chat_metadata;
 const uuid=()=>globalThis.crypto?.randomUUID?.()??Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
 const contexts=new Map();
-let busy=false,scanning=false,snapshots=new WeakMap(),regeneration=null;
+let busy=false,scanning=false,snapshots=new WeakMap(),nativeTransitions=new WeakMap(),regeneration=null;
 const signature=m=>JSON.stringify([m.mes,m.swipe_id,m.swipes,m.swipe_info,m.extra,m.send_date,m.gen_started,m.gen_finished]);
 function owner(){
  const c=ctx(),group=c.groupId||'',id=c.characterId??native.this_chid,character=c.characters?.[id]??native.characters?.[id];
@@ -44,12 +44,16 @@ export function captureSwipeTarget(id){const m=messages()[Number(id)];if(!eligib
 function resolve(target){assertOwner(target.owner);const id=messages().indexOf(target.message);if(id<0)throw Error('原楼层已删除，请重新打开重 R 列表');return {id,message:target.message};}
 export function assertSwipeTarget(target){return resolve(target);}
 function normalized(m,raw=false){
- const texts=Array.isArray(m.swipes)&&m.swipes.length?m.swipes.map(String):[String(m.mes||'')];
+ const texts=Array.isArray(m.swipes)&&m.swipes.length?Array.from(m.swipes,text=>typeof text==='string'?text:''):[typeof m.mes==='string'?m.mes:''];
  const validIndex=Number.isInteger(m.swipe_id)&&m.swipe_id>=0&&m.swipe_id<texts.length;
  const index=validIndex?m.swipe_id:0,uncommitted=Number.isInteger(m.swipe_id)&&!validIndex;
- if(!raw&&!uncommitted)texts[index]=String(m.mes??texts[index]);
+ const nativeTransition=nativeTransitions.get(m);
+ const waitingForNative=!!nativeTransition&&m.mes===nativeTransition.removedText&&texts[index]!==m.mes;
+ if(nativeTransition&&!waitingForNative)nativeTransitions.delete(m);
+ const useDisplayed=!raw&&!uncommitted&&!waitingForNative&&hasReplyText(m.mes);
+ if(useDisplayed)texts[index]=m.mes;
  const info=texts.map((_,i)=>copy(m.swipe_info?.[i]||{}));
- if(!raw&&!uncommitted)info[index]={...info[index],extra:copy(m.extra||{}),send_date:m.send_date,gen_started:m.gen_started,gen_finished:m.gen_finished};
+ if(useDisplayed)info[index]={...info[index],extra:copy(m.extra||{}),send_date:m.send_date,gen_started:m.gen_started,gen_finished:m.gen_finished};
  return {texts,info,index};
 }
 function stateFor(expected){
@@ -79,14 +83,19 @@ function historyWithPending(entry){
  for(const record of entry.pending.values())appendRecord(data,record);
  return data.items;
 }
-function queueRemoved(entry,message,before,present,floor){
- const stillPresent=new Set(present.texts);
+function queueVersions(entry,message,data,floor){
+ const sameFloor=item=>item.messageId===message._awmSwipeId;
+ const known=[...(entry.store?.items??[]).filter(sameFloor),...[...entry.pending.values()].filter(sameFloor)];
+ const existing=new Set(known.map(item=>item.text));
+ const numberFor=branchNumbers(known);
  let count=0;
- before.texts.forEach((text,index)=>{
+ data.texts.forEach((text,index)=>{
+  if(!hasReplyText(text)||existing.has(text))return;
   const key=recordKey(message._awmSwipeId,text);
-  if(stillPresent.has(text)||entry.store?.removed.includes(key)||entry.pending.has(key)||
-     entry.store?.items.some(item=>item.messageId===message._awmSwipeId&&item.text===text))return;
-  entry.pending.set(key,{id:uuid(),deletedAt:Date.now(),messageId:message._awmSwipeId,sourceFloor:floor,sourceVersion:index,text,info:copy(before.info[index]||{}),sources:[]});
+  if(entry.store?.removed.includes(key)||entry.pending.has(key))return;
+  entry.pending.set(key,{id:uuid(),deletedAt:Date.now(),messageId:message._awmSwipeId,sourceFloor:floor,sourceVersion:index,
+   number:numberFor(text,index+1),text,info:copy(data.info[index]||{}),sources:[]});
+  existing.add(text);
   count++;
  });
  if(count){
@@ -106,7 +115,7 @@ export function observeSwipeVersions({rawMessage=null,completeMessage=null,messa
   if(expected.key!==r.owner.key)regeneration=null;
   else if(!rows.includes(r.message)&&rows.length===r.floor+1&&r.prefix.every((message,index)=>rows[index]===message)&&eligible(replacement)&&replacement!==r.message){
    replacement._awmSwipeId=r.id;entry.idsDirty=true;
-   changed=queueRemoved(entry,replacement,r.snapshot,normalized(replacement),r.floor)||changed;
+   changed=queueVersions(entry,replacement,r.snapshot,r.floor)||changed;
    regeneration=null;
   }
  }
@@ -116,16 +125,17 @@ export function observeSwipeVersions({rawMessage=null,completeMessage=null,messa
  candidates.forEach((message,candidateIndex)=>{
   if(!eligible(message))return;
   const before=snapshots.get(message),fingerprint=signature(message)+'|'+message._awmSwipeId;
-  if(before?.fingerprint===fingerprint)return;
+  if(before?.fingerprint===fingerprint&&message!==completeMessage)return;
   const id=specific?rows.indexOf(message):candidateIndex,data=normalized(message,message===rawMessage);
   // Ignore streaming partials. GENERATION_STARTED already captured the old reply.
   if(generating()&&message!==rawMessage&&message!==completeMessage)return;
-  if(before)changed=queueRemoved(entry,message,before,data,id)||changed;
+  if(before)changed=queueVersions(entry,message,before,id)||changed;
+  if(message===completeMessage||data.texts.length>1||before)changed=queueVersions(entry,message,data,id)||changed;
   snapshots.set(message,{...data,fingerprint});
  });
  return changed||entry.needsMigration===true;
 }
-export function resetSwipeObservation(){snapshots=new WeakMap();regeneration=null;}
+export function resetSwipeObservation(){snapshots=new WeakMap();nativeTransitions=new WeakMap();regeneration=null;}
 export function beginSwipeRegeneration(type,_options,dryRun){
  regeneration=null;if(type!=='regenerate'||dryRun)return;
  const rows=messages(),message=rows.at(-1);if(!eligible(message))return;
@@ -149,6 +159,9 @@ async function saveVerified(expected,target){
  return disk;
 }
 async function exclusive(task){if(busy)throw Error('正在处理回复版本，请稍候');busy=true;try{return await task();}finally{busy=false;}}
+async function waitForArchiveWrite(){
+ for(let attempt=0;attempt<100&&busy;attempt++)await new Promise(resolve=>setTimeout(resolve,30));
+}
 async function writableStore(entry){
  await loaded(entry);
  const latest=await readStore(entry.owner), state=latest?copy(latest):newStore(entry.owner,entry.legacy);
@@ -238,22 +251,20 @@ async function mutate(target,action){return exclusive(async()=>{
  await refresh(target);return result;
 });}
 
-async function syncBackups(target){
+async function syncBackups(target,{recoverAll=false}={}){
  if(scanning)throw Error('正在读取分支备份，请稍候');
  const expected=target?.owner??owner(),entry=stateFor(expected);
  const validate=()=>target?resolve(target):assertOwner(expected);
  scanning=true;
  try{
   validate();await loaded(entry);validate();
-  if(!target&&!entry.store.items.length&&!entry.pending.size)return {matched:0,added:0,pruned:0,failed:0};
-  if(target&&ensureMessageIds())entry.idsDirty=true;
-  if(target&&entry.idsDirty){
-   await saveVerified(expected,target);entry.idsDirty=false;
-  }
+  if(!target&&!recoverAll&&!entry.store.items.length&&!entry.pending.size)return {matched:0,added:0,pruned:0,failed:0};
+  if((target||recoverAll)&&ensureMessageIds())entry.idsDirty=true;
   const baseline=await readStore(expected)??newStore(expected,entry.legacy);
   const state=copy(baseline);
   const live=messages().map(copy),selectedId=target?.message._awmSwipeId??null;
-  const result=await reconcileSwipeBackups({owner:expected,state,live,headers,selectedId,validate,uuid});
+  const result=await reconcileSwipeBackups({owner:expected,state,live,headers,selectedId,recoverAll,validate,uuid});
+  await waitForArchiveWrite();
   await exclusive(async()=>{
    validate();
    const work=await writableStore(entry);
@@ -279,14 +290,17 @@ async function syncBackups(target){
  finally{scanning=false;}
 }
 export async function pruneSwipeHistory(){return syncBackups(null);}
-export async function importSwipeBackups(target){return syncBackups(target);}
+export async function importSwipeBackups(target=null){return syncBackups(target,{recoverAll:!target});}
 export async function listSwipeVersions(target){
  const entry=stateFor(target.owner);resolve(target);await loaded(entry);
  const {id,message}=resolve(target),data=normalized(message);
- const current=new Set(data.texts);
- const history=uniqueMessageId(message)?historyWithPending(entry).filter(item=>item.messageId===message._awmSwipeId&&!current.has(item.text)).sort((a,b)=>b.deletedAt-a.deletedAt).map(copy):[];
- console.debug('[鱼板面] 分支列表已读取',{floor:id,current:data.texts.length,archived:history.length});
- return {messageId:id,versions:data.texts.map((text,index)=>({index,text,current:index===data.index})),history};
+ const saved=uniqueMessageId(message)?historyWithPending(entry).filter(item=>item.messageId===message._awmSwipeId&&hasReplyText(item.text)):[];
+ const numberFor=branchNumbers(saved);
+ const versions=data.texts.flatMap((text,index)=>hasReplyText(text)?[{index,text,current:index===data.index,number:numberFor(text,index+1)}]:[]);
+ const current=new Set(versions.map(item=>item.text));
+ const history=saved.filter(item=>!current.has(item.text)).map(item=>({...copy(item),number:numberFor(item.text)}));
+ console.debug('[鱼板面] 分支列表已读取',{floor:id,current:versions.length,archived:history.length});
+ return {messageId:id,versions,history};
 }
 export function floorsWithArchivedSwipes(){
  let entry;try{entry=stateFor(owner());}catch{return new Set();}
@@ -308,10 +322,13 @@ function suppress(state,message,text){
  state.items=state.items.filter(item=>item.messageId!==message._awmSwipeId||item.text!==text);
 }
 export async function deleteSwipeVersion(target,index,expectedText){return mutate(target,(message,state)=>{
- const data=normalized(message);checkIndex(data,index,expectedText);if(data.texts.length<2)throw Error('至少保留一个回复版本');
+ const data=normalized(message);checkIndex(data,index,expectedText);
+ if(!hasReplyText(data.texts[index])||data.texts.filter(hasReplyText).length<2)throw Error('至少保留一个有正文的回复版本');
  const text=data.texts[index],texts=data.texts.filter((_,i)=>i!==index),info=data.info.filter((_,i)=>i!==index);
  suppress(state,message,text);
- applyVersion(message,texts,info,index===data.index?Math.min(index,texts.length-1):data.index-(index<data.index?1:0));
+ let next=index===data.index?Math.min(index,texts.length-1):data.index-(index<data.index?1:0);
+ if(!hasReplyText(texts[next]))next=texts.findIndex(hasReplyText);
+ applyVersion(message,texts,info,next);
 });}
 function findRecord(message,id,state){const record=state.items.find(item=>item.id===id&&item.messageId===message._awmSwipeId);if(!record||!uniqueMessageId(message))throw Error('找不到这一楼的唯一历史记录');return record;}
 export async function deleteHistoricalSwipe(target,id){return mutate(target,(message,state)=>{
@@ -322,7 +339,7 @@ export async function deleteHistoricalSwipe(target,id){return mutate(target,(mes
 export async function restoreSwipeVersion(target,id,{select=false}={}){return mutate(target,(message,state)=>{
  const record=findRecord(message,id,state),data=normalized(message),existing=data.texts.indexOf(record.text),index=existing>=0?existing:data.texts.length;
  if(existing<0){data.texts.push(record.text);data.info.push(copy(record.info||{}));}
- applyVersion(message,data.texts,data.info,select?index:data.index);
+ applyVersion(message,data.texts,data.info,select||!hasReplyText(data.texts[data.index])?index:data.index);
  return {index,alreadyPresent:existing>=0};
 });}
 export async function keepOnlySwipeVersion(target,{index,recordId,text}={}){return mutate(target,(message,state)=>{
@@ -335,7 +352,7 @@ export async function keepOnlySwipeVersion(target,{index,recordId,text}={}){retu
 });}
 export async function persistCapturedSwipeHistory(target){
  // Do not hold up native event emission (native may still be swapping mes).
- for(let attempt=0;attempt<100&&busy;attempt++)await new Promise(resolve=>setTimeout(resolve,30));
+ await waitForArchiveWrite();
  return exclusive(async()=>{
   resolve(target);const entry=stateFor(target.owner);await loaded(entry);
   if(entry.pending.size||entry.needsMigration)await finishWrite(entry,await writableStore(entry));
@@ -347,11 +364,18 @@ export async function persistCapturedSwipeHistory(target){
 }
 // Compatibility helpers retained for tests and callers; the manager uses observeSwipeVersions.
 export function snapshotSwipeVersions(message){return normalized(message);}
+export function snapshotNativeSwipeVersions(message){return normalized(message,true);}
 export function captureNativeSwipeDeletion(target,snapshot,deletedIndex){
  const {id,message}=resolve(target),data=normalized(message,true);
- if(!snapshot||snapshot.texts.length!==data.texts.length+1||typeof snapshot.texts[deletedIndex]!=='string'||snapshot.texts.filter((_,i)=>i!==deletedIndex).some((text,i)=>text!==data.texts[i]))return false;
+ const before=[snapshot,snapshots.get(message)].find(candidate=>candidate?.texts.length===data.texts.length+1
+  && Number.isInteger(deletedIndex)&&deletedIndex>=0&&deletedIndex<candidate.texts.length
+  && candidate.texts.filter((_,index)=>index!==deletedIndex).every((text,index)=>text===data.texts[index]));
+ if(!before)return false;
  const entry=stateFor(target.owner);if(ensureMessageIds())entry.idsDirty=true;
- queueRemoved(entry,message,snapshot,data,id);snapshots.set(message,copy(data));
- return historyWithPending(entry).find(item=>item.messageId===message._awmSwipeId&&item.text===snapshot.texts[deletedIndex]);
+ const removedText=before.texts[deletedIndex];
+ nativeTransitions.set(message,{removedText});
+ queueVersions(entry,message,before,id);
+ snapshots.set(message,{...data,fingerprint:signature(message)+'|'+message._awmSwipeId});
+ return historyWithPending(entry).find(item=>item.messageId===message._awmSwipeId&&item.text===removedText);
 }
 export async function archiveNativeSwipeDeletion(target,snapshot,deletedIndex){const record=captureNativeSwipeDeletion(target,snapshot,deletedIndex);if(!record)return false;await persistCapturedSwipeHistory(target);return true;}

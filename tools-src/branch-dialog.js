@@ -1,7 +1,7 @@
 import {callGenericPopup, POPUP_TYPE} from '/scripts/popup.js';
-import {assertSwipeTarget, captureSwipeTarget, deleteHistoricalSwipe, deleteSwipeVersion, importSwipeBackups, listSwipeVersions, readSwipeOwnerChat} from './swipe-history.js';
+import {assertSwipeTarget, captureSwipeTarget, deleteHistoricalSwipe, deleteSwipeVersion, listSwipeVersions, readSwipeOwnerChat, restoreSwipeVersion} from './swipe-history.js';
 import {appendReply, copyReply, currentMessages, getBranchChat, getCharacterGreetings} from './branch-message.js';
-import {groupBranchDisplay} from './branch-display.js';
+import {groupBranchDisplay, hasBranchText} from './branch-display.js';
 
 let active = null;
 const log = (operation, result, details) => console[result === 'failed' ? 'warn' : 'debug'](
@@ -37,13 +37,20 @@ function titleFor(item) {
     return item.archived ? '已删除或已覆盖' : item.current ? '当前版本' : '现存分支';
 }
 
+function branchTitle(item) {
+    const position = item.archived ? item.sourceVersion : item.index;
+    const number = Number.isSafeInteger(item.number) && item.number > 0
+        ? item.number : Number.isSafeInteger(position) && position >= 0 ? position + 1 : null;
+    return number === null ? '分支' : '分支 #'+number;
+}
+
 function makeCard(dialog, {item, related = []}, title, tab) {
     const branch = tab === 'branch';
     const card = node('section', 'awm-swipe-card');
     const titleRow = node('div', 'awm-swipe-card-head');
     titleRow.append(node('strong', '', title));
     if (branch) titleRow.append(node('span', 'awm-swipe-label', titleFor(item)));
-    if (related.length) titleRow.append(node('span', 'awm-swipe-label', '相近版本 '+(related.length+1)+' 条'));
+    if (related.length) titleRow.append(node('span', 'awm-swipe-label', '相同正文 '+(related.length+1)+' 条'));
     const details = node('details', 'awm-swipe-preview');
     const summary = node('summary', '', '预览');
     const content = node('pre', '', item.text);
@@ -71,6 +78,12 @@ function makeCard(dialog, {item, related = []}, title, tab) {
         return '已将完整原文插入当前聊天';
     })));
     if (branch) {
+        if (item.archived) {
+            actions.append(button('恢复为本楼分支', () => run(dialog, 'restore', async () => {
+                await restoreSwipeVersion(dialog.target, item.id);
+                return '已恢复为本楼的独立分支';
+            }, {refresh:true})));
+        }
         const remove=button('删除', () => run(dialog, 'delete', async () => {
             const content=node('p','',item.archived
                 ? '删除这条插件历史？酒馆原始备份会保留。'
@@ -86,14 +99,14 @@ function makeCard(dialog, {item, related = []}, title, tab) {
         actions.append(remove);
     }
     const excerpt = item.text.replace(/\s+/g,' ').trim();
-    card.append(titleRow, node('p','awm-swipe-excerpt',excerpt.length>150?excerpt.slice(0,150)+'…':excerpt||'空正文'), details, actions);
+    card.append(titleRow, node('p','awm-swipe-excerpt',excerpt.length>150?excerpt.slice(0,150)+'…':excerpt), details, actions);
     return card;
 }
 
 async function run(dialog, action, task, {refresh = false} = {}) {
     if (dialog !== active || dialog.busy) return;
     dialog.busy = true;
-    dialog.status.textContent = action === 'backup' ? '正在查找这个楼层的备份版本…' : '';
+    dialog.status.textContent = '';
     dialog.element.setAttribute('aria-busy', 'true');
     const controls = [...dialog.element.querySelectorAll('button,input')];
     const states = controls.map(control => control.disabled);
@@ -122,13 +135,11 @@ function draw(dialog) {
     const matches = (text, title) => !query || `${text}\n${title}`.toLocaleLowerCase().includes(query);
     const fragment = document.createDocumentFragment();
     for (const entry of entries) {
-        const title = tab === 'branch'
-            ? '分支 #'+((entry.item.archived ? entry.item.sourceVersion : entry.item.index)+1)
-            : '开场白 #'+(entry.item.index+1);
+        const title = tab === 'branch' ? branchTitle(entry.item) : '开场白 #'+(entry.item.index+1);
         if (!matches(entry.item.text,title)) {
-            const related = entry.related?.find(item => matches(item.text,title));
+            const related = entry.related?.find(item => matches(item.text,branchTitle(item)));
             if (!related) continue;
-            fragment.append(makeCard(dialog, {...entry, item:related, related:[entry.item,...entry.related.filter(item=>item!==related)]}, title,tab));
+            fragment.append(makeCard(dialog, {...entry, item:related, related:[entry.item,...entry.related.filter(item=>item!==related)]}, branchTitle(related),tab));
         } else {
             fragment.append(makeCard(dialog,entry,title,tab));
         }
@@ -152,10 +163,11 @@ export async function refreshReplyDialog() {
             const data = await listSwipeVersions(dialog.target);
             if (dialog !== active || ticket !== dialog.ticket) return;
             dialog.title.textContent = '第 '+data.messageId+' 楼';
-            dialog.versionCount = data.versions.length;
+            dialog.versionCount = data.versions.filter(hasBranchText).length;
             dialog.entries = groupBranchDisplay(data.versions, data.history);
-            log('read', 'ok', {tab, floor:data.messageId, existing:data.versions.length, history:data.history.length});
-            log('deduplicate', 'ok', {shown:dialog.entries.length, merged:data.versions.length+data.history.length-dialog.entries.length});
+            const historyCount = data.history.filter(hasBranchText).length;
+            log('read', 'ok', {tab, floor:data.messageId, existing:dialog.versionCount, history:historyCount});
+            log('deduplicate', 'ok', {shown:dialog.entries.length, merged:dialog.versionCount+historyCount-dialog.entries.length});
         } else {
             dialog.entries = [];
         }
@@ -179,7 +191,6 @@ function pickTab(dialog, tab) {
     dialog.search.placeholder = isBranch ? '搜索分支' : '搜索开场白';
     dialog.search.setAttribute('aria-label', dialog.search.placeholder);
     dialog.search.value = dialog.queries[tab];
-    dialog.backups.hidden = !isBranch || !dialog.target;
     dialog.list.replaceChildren();
     dialog.status.textContent = '';
     return refreshReplyDialog();
@@ -229,12 +240,7 @@ export function openReplyDialog(messageId) {
         void pickTab(dialog,goBranch?'branch':'greetings');
     });
     search.oninput = () => {dialog.queries[dialog.tab]=search.value;draw(dialog);};
-    dialog.backups=button('查找备份',()=>run(dialog,'backup',async()=>{
-        const result=await importSwipeBackups(target);
-        if (result.failed) return '已找回 '+result.added+' 条版本，'+result.failed+' 份备份未能读取';
-        return result.added ? '已从备份找回 '+result.added+' 条版本' : '备份中没有可补充的版本';
-    },{refresh:true}));
-    tools.append(search,dialog.backups);
+    tools.append(search);
     content.append(tools,status,list);
     shell.append(header,tabs,content);
     element.append(shell);

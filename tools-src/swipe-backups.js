@@ -1,5 +1,5 @@
 import { parseBackupChat } from './backup-restore.js';
-import { appendRecord, recordKey } from './swipe-store.js';
+import { appendRecord, hasReplyText, recordKey } from './swipe-store.js';
 
 const prefix = '[鱼板面] 分支备份';
 const eligible = message => message && !message.is_user && !message.is_system && typeof message.mes === 'string';
@@ -52,18 +52,18 @@ function findFloor(message, backup, live) {
 function versionRows(message) {
     const texts = Array.isArray(message.swipes) && message.swipes.length ? [...message.swipes] : [message.mes];
     const current = Number.isInteger(message.swipe_id) && message.swipe_id >= 0 && message.swipe_id < texts.length ? message.swipe_id : 0;
-    texts[current] = message.mes;
+    if (hasReplyText(message.mes)) texts[current] = message.mes;
     return texts.map((text, index) => ({
         text, index, info: index === current ? {
             ...(message.swipe_info?.[index] || {}), extra: message.extra ?? message.swipe_info?.[index]?.extra,
             send_date: message.send_date, gen_started: message.gen_started, gen_finished: message.gen_finished,
         } : message.swipe_info?.[index] || {},
-    })).filter(row => typeof row.text === 'string');
+    })).filter(row => hasReplyText(row.text));
 }
 
 // Inventory is read outside the panel open path. Only previously unseen files
 // (or an explicit scan) need content reads. No failed read can prove absence.
-export async function reconcileSwipeBackups({ owner, state, live, headers, selectedId = null, validate, uuid }) {
+export async function reconcileSwipeBackups({ owner, state, live, headers, selectedId = null, recoverAll = false, validate, uuid }) {
     const catalog = await (await post('/api/backups/chat/get', headers)).json();
     if (!Array.isArray(catalog) || catalog.some(row => typeof row?.file_name !== 'string')) throw Error('酒馆备份列表格式不正确，未清理分支');
     validate();
@@ -80,7 +80,7 @@ export async function reconcileSwipeBackups({ owner, state, live, headers, selec
         const stamp = JSON.stringify([row.file_size, row.date, row.mtime, row.timestamp]);
         try {
             const indexed = state.indexed[name];
-            if (!selectedId && indexed?.stamp === stamp && Array.isArray(indexed.versions)) {
+            if (!selectedId && indexed?.stamp === stamp && Array.isArray(indexed.versions) && (!recoverAll || indexed.recoveredAll)) {
                 for (const key of indexed.versions) {
                     if (!links.has(key)) links.set(key, []);
                     links.get(key).push(name);
@@ -94,7 +94,7 @@ export async function reconcileSwipeBackups({ owner, state, live, headers, selec
             const sameChat = Boolean(owner.integrity && backupIntegrity === owner.integrity);
             const differentChat = Boolean(owner.integrity && backupIntegrity && !sameChat);
             if (differentChat) {
-                state.indexed[name] = { stamp, versions: [] };
+                state.indexed[name] = { stamp, versions: [], recoveredAll:recoverAll };
                 continue;
             }
             const versionKeys = new Set();
@@ -110,7 +110,7 @@ export async function reconcileSwipeBackups({ owner, state, live, headers, selec
                     versionKeys.add(key);
                     if (!links.has(key)) links.set(key, []);
                     links.get(key).push(name);
-                    if (selectedId !== message._awmSwipeId || active.has(key) || byRecord.has(key)) continue;
+                    if ((!recoverAll && selectedId !== message._awmSwipeId) || active.has(key) || byRecord.has(key)) continue;
                     const record = {
                         id: uuid(), messageId: message._awmSwipeId, text: version.text,
                         deletedAt: backupDate(name), sourceFloor: live.indexOf(message), sourceVersion: version.index,
@@ -123,7 +123,7 @@ export async function reconcileSwipeBackups({ owner, state, live, headers, selec
                 }
             }
             if (sameChat || matchedFloor) result.matched++;
-            state.indexed[name] = { stamp, versions: [...versionKeys] };
+            state.indexed[name] = { stamp, versions: [...versionKeys], recoveredAll: recoverAll || (indexed?.stamp === stamp && indexed.recoveredAll) || false };
         } catch (error) {
             validate();
             result.failed++;
