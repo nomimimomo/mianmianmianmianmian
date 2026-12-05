@@ -1,16 +1,17 @@
 const fs=require('fs'),path=require('path'),assert=require('assert/strict');
 const {chromium}=require(process.env.AWM_PLAYWRIGHT||'playwright');
 const repo=path.resolve(__dirname,'../..'),jquery=process.env.AWM_JQUERY||require.resolve('jquery/dist/jquery.min.js');
+const vuePath=process.env.AWM_TEST_VUE||null;
 const mobileEntry=`<div class="world_entry" uid="1"><form class="world_entry_form wi-card-entry"><div class="inline-drawer">
  <div class="inline-drawer-header"><span class="drag-handle">☰</span><div class="world_entry_thin_controls">
- <button type="button" class="inline-drawer-toggle">展开条目</button><button type="button" class="killSwitch">启用</button>
+ <button type="button" class="inline-drawer-toggle"><span class="inline-drawer-icon down"></span>展开条目</button><button type="button" class="killSwitch">启用</button>
  <div class="flex-container alignitemscenter wide100p"><div class="WIEntryTitleAndStatus"><div class="flex-container"><textarea name="comment">条目一</textarea></div><select name="entryStateSelector"><option>常驻</option></select></div>
  <div class="WIEnteryHeaderControls"><div name="PositionBlock"><label>位置</label><select name="position"><option>角色之前</option></select></div>
  <div class="world_entry_form_control"><label>深度</label><input name="depth" type="number" value="4"></div>
  <div class="world_entry_form_control"><label>顺序</label><input name="order" type="number" value="100"></div>
  <div class="probabilityContainer"><label>概率</label><input name="probability" type="number" value="80"></div></div></div></div>
  <button type="button" class="move_entry_button menu_button">移动</button><button type="button" class="duplicate_entry_button menu_button">复制</button><button type="button" class="delete_entry_button menu_button">删除</button></div>
- <div class="inline-drawer-content inline-drawer-outlet" hidden></div></div></form></div>`;
+ <div class="inline-drawer-content inline-drawer-outlet" style="display:none"></div></div></form></div>`;
 const mobileEdit=`<div class="world_entry_edit"><div class="flex-container wide100p alignitemscenter">
  <div name="keywordsAndLogicBlock"><div class="keyprimary world_entry_form_control"><textarea name="key">主关键词</textarea></div>
  <div class="world_entry_form_control"><select name="entryLogicType"><option>AND ANY</option></select></div><div class="keysecondary world_entry_form_control"><textarea name="keysecondary">次关键词</textarea></div></div>
@@ -26,16 +27,18 @@ const mobileEdit=`<div class="world_entry_edit"><div class="flex-container wide1
  page.on('pageerror',error=>errors.push(error.message));
  await page.route('http://native.test/**',async route=>{
   const name=new URL(route.request().url()).pathname;let body,type='text/javascript';
-  if(name==='/script.js')body=`export const eventSource={on:(key,handler)=>{(window.events[key]??=[]).push(handler)}};export const event_types=Object.fromEntries(['CHARACTER_EDITED','WORLDINFO_SETTINGS_UPDATED','PERSONA_UPDATED'].map(key=>[key,key]));export const getRequestHeaders=()=>({'Content-Type':'application/json'});export function saveSettingsDebounced(){window.saves++;}`;
-  else if(name==='/scripts/world-info.js')body=`export const world_names=['甲世界书','乙世界书','[user]朋友','共用书','普通书'];export const world_info=window.wi;export const openWorldInfoEditor=name=>{window.opened.push(name);document.getElementById('world_editor_select').value=String(world_names.indexOf(name));};export async function loadWorldInfo(){return {entries:{0:{uid:0,content:'test'}}};}export async function saveWorldInfo(){};export function setWIOriginalDataValue(){}`;
+  if(name==='/script.js')body=`export const characters=[],chat_metadata={},this_chid=0;export const eventSource={on:(key,handler)=>{(window.events[key]??=[]).push(handler)}};export const event_types=Object.fromEntries(['CHARACTER_EDITED','WORLDINFO_SETTINGS_UPDATED','PERSONA_UPDATED'].map(key=>[key,key]));export const getRequestHeaders=()=>({'Content-Type':'application/json'});export function saveSettingsDebounced(){window.saves++;}`;
+  else if(name==='/scripts/world-info.js')body=`export const world_names=['甲世界书','乙世界书','[user]朋友','共用书','普通书'];export const world_info=window.wi;export const selected_world_info=['[user]朋友'];export const METADATA_KEY='world_info';export const worldInfoCache=new Map();export const showWorldEditor=async()=>{};export const openWorldInfoEditor=name=>{window.opened.push(name);document.getElementById('world_editor_select').value=String(world_names.indexOf(name));};export async function loadWorldInfo(){return {entries:{0:{uid:0,content:'test'}}};}export async function saveWorldInfo(){};export function setWIOriginalDataValue(){}`;
   else if(name==='/scripts/power-user.js')body='export const power_user=window.power;';
   else if(name==='/scripts/extensions.js')body='export const extension_settings=window.ext;';
   else if(name==='/scripts/popup.js')body='export async function callGenericPopup(){return true;}export const POPUP_RESULT={AFFIRMATIVE:1};export const POPUP_TYPE={CONFIRM:1};';
-  else if(name==='/scripts/utils.js')body='export async function resetScrollHeight(){}';
+  else if(name==='/scripts/utils.js')body='export async function resetScrollHeight(){} export const getCharaFilename=()=>"";';
+  else if(name==='/scripts/RossAscends-mods.js')body='export const isMobile=()=>innerWidth<=600;';
   else if(name==='/jquery.js')body=fs.readFileSync(jquery);
+  else if(name==='/vue-browser.js'&&vuePath)body=fs.readFileSync(vuePath);
   else if(name.startsWith('/tools-src/')){body=fs.readFileSync(repo+name,'utf8').replace(/(['"])@sillytavern\/([^'"]+)\1/g,(_,q,p)=>q+'/'+p+'.js'+q);}
   else if(name==='/api/characters/get'){reads++;body=JSON.stringify({avatar:'b.png',name:'乙角色',data:{extensions:{world:reads>1?'共用书':'乙世界书'}}});type='application/json';}
-  else{body=`<script src="/jquery.js"></script><div id="WIMultiSelector"><select id="world_info" multiple><option value="0">甲世界书</option><option value="1">乙世界书</option><option value="2" selected>[user]朋友</option><option value="3">共用书</option><option value="4">普通书</option></select><span class="select2-container"><span class="select2-selection__choice" title="[user]朋友"><button class="select2-selection__choice__remove">×</button><span class="select2-selection__choice__display">[user]朋友</span></span></span></div><div id="WorldInfo"><select id="world_editor_select"><option value="0">甲世界书</option><option value="1">乙世界书</option><option value="2">[user]朋友</option><option value="3">共用书</option><option value="4">普通书</option></select><div id="world_popup_entries_list"></div></div><div id="extensionsMenu"></div><div id="chat">不要观察聊天正文</div>`;type='text/html; charset=utf-8';}
+  else{body=`<script type="importmap">{"imports":{"vue":"/vue-browser.js"}}</script><script src="/jquery.js"></script><div id="WIMultiSelector"><select id="world_info" multiple><option value="0">甲世界书</option><option value="1">乙世界书</option><option value="2" selected>[user]朋友</option><option value="3">共用书</option><option value="4">普通书</option></select><span class="select2-container"><span class="select2-selection__choice" title="[user]朋友"><button class="select2-selection__choice__remove">×</button><span class="select2-selection__choice__display">[user]朋友</span></span></span></div><div id="WorldInfo"><select id="world_editor_select"><option value="0">甲世界书</option><option value="1">乙世界书</option><option value="2">[user]朋友</option><option value="3">共用书</option><option value="4">普通书</option></select><div id="world_popup_entries_list"></div></div><div id="extensionsMenu"></div><div id="chat">不要观察聊天正文</div>`;type='text/html; charset=utf-8';}
   await route.fulfill({body,contentType:type});
  });
  await page.goto('http://native.test/');
@@ -46,7 +49,11 @@ const mobileEdit=`<div class="world_entry_edit"><div class="flex-container wide1
   const entry=list.firstElementChild,header=entry.querySelector('.inline-drawer-header'),drawer=entry.querySelector('.inline-drawer-content');
   window.worldFixture={headerHTML:header.innerHTML,entry,depth:entry.querySelector('[name=depth]'),mobileEntry,mobileEdit,updates:0};
   worldFixture.depth.addEventListener('input',()=>worldFixture.updates++);
-  header.querySelector('.inline-drawer-toggle').addEventListener('click',()=>{if(!drawer.firstChild){drawer.innerHTML=mobileEdit;worldFixture.editHTML=drawer.firstElementChild.innerHTML;}drawer.hidden=!drawer.hidden;});
+  entry.querySelector('.inline-drawer').addEventListener('inline-drawer-toggle',()=>{if(!drawer.firstChild&&drawer.style.display!=='none'){drawer.innerHTML=mobileEdit;worldFixture.editHTML=drawer.firstElementChild.innerHTML;}});
+  header.querySelector('.inline-drawer-toggle').addEventListener('click',()=>{
+   drawer.style.display=drawer.style.display==='none'?'block':'none';
+   entry.querySelector('.inline-drawer').dispatchEvent(new Event('inline-drawer-toggle'));
+  });
  },{mobileEntry,mobileEdit});
  await page.evaluate(async()=>{
   window.ext={awmCompatToolkit:{worldbookOrganizerEnabled:true,worldInfoListOptimizationEnabled:true,worldInfoSearchReplaceEnabled:true}};window.events={};window.opened=[];window.saves=0;window.changes=0;window.drops=0;
@@ -56,7 +63,9 @@ const mobileEdit=`<div class="world_entry_edit"><div class="flex-container wide1
   document.querySelector('.select2-selection__choice__remove').addEventListener('click',()=>{document.querySelector('#world_info option[value="2"]').selected=false;document.getElementById('world_info').dispatchEvent(new Event('change'));});
   document.querySelector('.select2-container').addEventListener('pointerdown',()=>drops++);
   document.addEventListener('pointerdown',event=>{if(event.target.closest('.bai-bai-wi-global-selector-display')&&!event.target.closest('.bai-bai-wi-global-selector-chip-remove'))drops++;},true);
+  if(!jQuery.fn.pagination)jQuery.fn.pagination=function(options){return options.callback.call(this,options.dataSource);};
   const state=await import('/tools-src/upstream/features/state.js');state.loadExtensionSettings();const worldState=await import('/tools-src/upstream/worldinfo/state.js');worldState.configureWorldInfoPageOptimization({settings:state.settings,extensionState:state.extensionState});
+  window.cfg=state.settings;
   window.api=await import('/tools-src/worldbook-native.js');api.startNativeWorldbookTools();api.startNativeWorldbookTools();
  });
  await page.waitForFunction(()=>document.querySelector('#world_editor_select option[value="1"]').label.includes('乙角色'));
@@ -65,10 +74,10 @@ const mobileEdit=`<div class="world_entry_edit"><div class="flex-container wide1
  assert.equal(await page.locator('#world_editor_select option[value="2"]').textContent(),'[user]朋友','option text and value remain original');
  assert.match(await page.locator('.select2-selection__choice').textContent(),/\[user\]朋友 · User：江君在/);
  assert.equal(await page.locator('#world_editor_select option[value="4"]').getAttribute('label'),null);
- const label=page.locator('.select2-selection__choice__display');if(mobile)await label.tap();else await label.click();
+ const label=page.locator(mobile?'.awm-compat-wi-global-selector-chip-label':'.select2-selection__choice__display');if(mobile)await label.tap();else await label.click();
  assert.deepEqual(await page.evaluate(()=>opened),['[user]朋友']);assert.equal(await page.evaluate(()=>changes),0);assert.equal(await page.evaluate(()=>drops),0);
  assert.equal(await page.locator('#world_info option[value="2"]').evaluate(option=>option.selected),true);
- const remove=page.locator('.select2-selection__choice__remove');if(mobile)await remove.tap();else await remove.click();
+ const remove=page.locator(mobile?'.awm-compat-wi-global-selector-chip-remove':'.select2-selection__choice__remove');if(mobile)await remove.tap();else await remove.click();
  assert.equal(await page.evaluate(()=>changes),1);assert.deepEqual(await page.evaluate(()=>opened),['[user]朋友']);
  assert.equal(await page.locator('.awm-compat-wi-search-replace-panel').count(),1,'search/replace mounts directly beside native entries');
  const entry=page.locator('#world_popup_entries_list > [uid="1"]');
@@ -89,7 +98,7 @@ const mobileEdit=`<div class="world_entry_edit"><div class="flex-container wide1
  assert.equal(await entry.locator('.awm-compat-wi-mobile-expanded-extra-content [name=excludeRecursion]').isVisible(),true);
  await entry.locator('[name=depth]').fill('6');
  assert.equal(await page.evaluate(()=>worldFixture.updates),1,'original depth listener still works');
- await openEntry.click();assert.equal(await extra.isVisible(),false,'native entry collapse still hides editor');
+ await openEntry.click();await extra.waitFor({state:'hidden'});
  await openEntry.click();
  await page.setViewportSize({width:1300,height:850});
  await grid.waitFor({state:'detached'});
@@ -100,8 +109,9 @@ const mobileEdit=`<div class="world_entry_edit"><div class="flex-container wide1
   restoredHeader:worldFixture.entry.querySelector('.inline-drawer-header').innerHTML,
   restoredEdit:worldFixture.entry.querySelector('.world_entry_edit').innerHTML,
  }));
- assert.equal(originalMarkup.restoredHeader,originalMarkup.header,'desktop header restores in its original order');
- assert.equal(originalMarkup.restoredEdit,originalMarkup.edit,'desktop editor restores in its original order');
+ const structure=html=>html.replace(/inline-drawer-icon[^"]*/g,'inline-drawer-icon').replace(/ class=""/g,'').replace(/>\s+</g,'><').trim();
+ assert.equal(structure(originalMarkup.restoredHeader),structure(originalMarkup.header),'desktop header restores in its original order');
+ assert.equal(structure(originalMarkup.restoredEdit),structure(originalMarkup.edit),'desktop editor restores in its original order');
  assert.equal(await page.evaluate(()=>worldFixture.depth===worldFixture.entry.querySelector('[name=depth]')&&worldFixture.depth.value==='6'),true,'current native node and edit survive rotation');
  if(mobile){
   await page.setViewportSize({width:390,height:850});await grid.waitFor();
@@ -112,6 +122,20 @@ const mobileEdit=`<div class="world_entry_edit"><div class="flex-container wide1
   await page.evaluate(()=>worldFixture.entry.insertAdjacentHTML('afterend',worldFixture.mobileEntry.replace('uid="1"','uid="2"')));
   await page.locator('#world_popup_entries_list > [uid="2"] .awm-compat-wi-mobile-header-grid').waitFor();
   assert.equal(await entry.locator('.awm-compat-wi-mobile-header-grid').count(),1,'entry change does not duplicate layout');
+  await page.evaluate(()=>{cfg.worldInfoMobileLayoutEnabled=false;api.refreshNativeWorldbookTools();});
+  await grid.waitFor({state:'detached'});
+  assert.equal(await page.locator('.awm-compat-wi-global-selector-display').count(),0);
+  assert.equal(await page.locator('.awm-compat-wi-search-replace-panel').count(),1);
+  await page.evaluate(()=>{cfg.worldInfoMobileLayoutEnabled=true;api.refreshNativeWorldbookTools();});
+  await grid.waitFor();
+  if(vuePath){
+   await page.evaluate(()=>jQuery('#world_info_pagination').pagination({dataSource:[3],callback(page){
+    const list=jQuery('#world_popup_entries_list');
+    list.empty().append(jQuery(worldFixture.mobileEntry.replace('uid="1"','uid="'+page[0]+'"')));
+   }}));
+   await page.locator('#world_popup_entries_list [uid="3"] .awm-compat-wi-mobile-header-grid').waitFor();
+   assert.equal(await page.locator('#world_popup_entries_list [uid="1"]').count(),0);
+  }
  }
  await page.evaluate(()=>{for(let i=0;i<5;i++)api.refreshNativeWorldbookTools();});await page.waitForTimeout(50);assert.equal(reads,1,'rendering/reopening does not reread cards');
  await page.evaluate(()=>events.CHARACTER_EDITED.forEach(fn=>fn({detail:{id:1,character:ctx.characters[1]}})));
@@ -123,7 +147,7 @@ const mobileEdit=`<div class="world_entry_edit"><div class="flex-container wide1
  const beforeDrops=await page.evaluate(()=>drops);
  if(mobile)await page.locator('.bai-bai-wi-global-selector-chip-label').tap();else await page.locator('.bai-bai-wi-global-selector-chip-label').click();assert.equal(await page.evaluate(()=>opened.at(-1)),'甲世界书');assert.equal(await page.evaluate(()=>drops),beforeDrops,'window capture avoids earlier-registered external document handler');
  if(mobile)await page.locator('.bai-bai-wi-global-selector-chip-remove').tap();else await page.locator('.bai-bai-wi-global-selector-chip-remove').click();assert.equal(await page.evaluate(()=>changes),2);
- assert.equal(await page.locator('.awm-compat-wi-search-replace-panel').count(),0,'external search/replace is left to BaiBai');
+ assert.equal(await page.locator('.awm-compat-wi-search-replace-panel').count(),1,'Fish search/replace remains independently available with BaiBai installed');
  assert.equal(await page.locator('.awm-compat-wi-mobile-header-grid,.awm-compat-wi-popup-header').count(),0,'mobile layout yields and restores original nodes when the external extension owns it');
  assert.equal(await page.locator('#wbo-manager-overlay,#wbo-wand-entry,.awm-compat-wi-global-selector-dropdown').count(),0);
  assert.deepEqual(await page.evaluate(()=>[ext.awmCompatToolkit.worldbookOrganizerEnabled,ext.awmCompatToolkit.worldInfoListOptimizationEnabled]),[undefined,undefined]);assert.deepEqual(errors,[]);

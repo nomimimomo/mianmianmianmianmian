@@ -4,12 +4,11 @@ import { installWorldInfoEditorSelectGrouping, installWorldInfoEditorSelectSearc
 import { installWorldInfoGlobalSelectorOptimization, removeWorldInfoGlobalSelectorOptimization } from './globalSelector.js';
 import { applyWorldInfoMobileExpandedLayouts, applyWorldInfoMobileHeaderLayout, applyWorldInfoMobileHeaderLayouts, applyWorldInfoPopupLayout, installWorldInfoMobileHeaderLayoutWatcher, installWorldInfoMobileLayoutMutationObserver, removeWorldInfoMobileHeaderLayoutWatcher, removeWorldInfoMobileLayoutMutationObserver, restoreWorldInfoMobileExpandedLayouts, restoreWorldInfoMobileHeaderLayouts, restoreWorldInfoPopupLayout, shouldUseWorldInfoMobileHeaderLayout } from './mobileLayout.js';
 import { installWorldInfoMobileHeaderLayoutStyle, removeWorldInfoMobileHeaderLayoutStyle } from './mobileLayoutStyle.js';
-import { installWorldInfoSearchReplacePanel, removeWorldInfoSearchReplacePanel } from './searchReplace.js';
-import { LOG_PREFIX, extensionState, settings } from './state.js';
+import { LOG_PREFIX, extensionState, isWorldInfoMobileLayoutActive } from './state.js';
 
 function applyWorldInfoListOptimization() {
     const state = getWorldInfoVueListOptimizationState();
-    state.enabled = Boolean(settings.worldInfoListOptimizationEnabled);
+    state.enabled = Boolean(isWorldInfoMobileLayoutActive());
 
     if (state.enabled) {
         installWorldInfoVueListPaginationPatch(state);
@@ -17,11 +16,6 @@ function applyWorldInfoListOptimization() {
         installWorldInfoEditorSelectSearch(state);
         installWorldInfoGlobalSelectorOptimization(state);
         installWorldInfoMobileHeaderLayoutStyle();
-        if (settings.worldInfoSearchReplaceEnabled !== false) {
-            installWorldInfoSearchReplacePanel(state);
-        } else {
-            removeWorldInfoSearchReplacePanel(state);
-        }
         installWorldInfoMobileHeaderLayoutWatcher(state);
         installWorldInfoMobileLayoutMutationObserver(state);
     } else {
@@ -30,7 +24,6 @@ function applyWorldInfoListOptimization() {
         removeWorldInfoEditorSelectGrouping(state);
         removeWorldInfoEditorSelectSearch(state);
         removeWorldInfoGlobalSelectorOptimization(state);
-        removeWorldInfoSearchReplacePanel(state);
         removeWorldInfoMobileLayoutMutationObserver(state);
         removeWorldInfoMobileHeaderLayoutWatcher(state);
         restoreWorldInfoPopupLayout();
@@ -105,13 +98,13 @@ function installWorldInfoVueListPaginationPatch(state = getWorldInfoVueListOptim
     }
 
     function patchedPagination(...args) {
-        if (settings.worldInfoListOptimizationEnabled && shouldWrapWorldInfoPaginationCall(this, args)) {
+        if (isWorldInfoMobileLayoutActive() && shouldWrapWorldInfoPaginationCall(this, args)) {
             const options = { ...args[0] };
             const nativeCallback = options.callback;
 
             if (!nativeCallback?.__awmCompatToolkitWorldInfoVueListWrapped) {
                 options.callback = function worldInfoVueListPaginationCallback(page, ...callbackArgs) {
-                    if (!settings.worldInfoListOptimizationEnabled) {
+                    if (!isWorldInfoMobileLayoutActive()) {
                         return nativeCallback.call(this, page, ...callbackArgs);
                     }
 
@@ -176,7 +169,7 @@ function installWorldInfoVueListAppendCapturePatch(state = getWorldInfoVueListOp
     function patchedAppend(...args) {
         const capture = state.activeAppendCapture;
 
-        if (settings.worldInfoListOptimizationEnabled
+        if (isWorldInfoMobileLayoutActive()
             && capture?.list
             && this?.length === 1
             && this[0] === capture.list) {
@@ -229,7 +222,7 @@ async function renderWorldInfoVueListFromNativeCallback(nativeCallback, callback
 async function renderWorldInfoVueListFromNativeCallbackLocked(state, nativeCallback, callbackThis, page, callbackArgs) {
     const list = document.getElementById('world_popup_entries_list');
 
-    if (!settings.worldInfoListOptimizationEnabled || !(list instanceof HTMLElement) || typeof nativeCallback !== 'function') {
+    if (!isWorldInfoMobileLayoutActive() || !(list instanceof HTMLElement) || typeof nativeCallback !== 'function') {
         return nativeCallback.call(callbackThis, page, ...callbackArgs);
     }
 
@@ -247,7 +240,7 @@ async function renderWorldInfoVueListFromNativeCallbackLocked(state, nativeCallb
     try {
         const result = await nativeCallback.call(callbackThis, page, ...callbackArgs);
 
-        if (!settings.worldInfoListOptimizationEnabled) {
+        if (!isWorldInfoMobileLayoutActive()) {
             restoreWorldInfoVueListAppendCapturePatch(state);
             appendCapturedWorldInfoListCalls(state, list, capture.appendCalls, append);
             return result;
@@ -283,6 +276,10 @@ async function renderWorldInfoVueListFromNativeCallbackLocked(state, nativeCallb
 
 async function mountWorldInfoVueListApp(state, list, appendCalls, append) {
     const vue = await loadWorldInfoVueListModule(state);
+    if (!isWorldInfoMobileLayoutActive() || document.getElementById('world_popup_entries_list') !== list) {
+        if (list.isConnected) appendCapturedWorldInfoListCalls(state, list, appendCalls, append);
+        return;
+    }
     const renderToken = ++state.renderToken;
 
     unmountWorldInfoVueListApp(state);
@@ -303,7 +300,7 @@ function createWorldInfoVueListRootComponent(vue, context) {
         name: 'BaiBaiWorldInfoVueList',
         setup() {
             vue.onMounted(() => {
-                if (context.state.renderToken !== context.renderToken || !settings.worldInfoListOptimizationEnabled) {
+                if (context.state.renderToken !== context.renderToken || !isWorldInfoMobileLayoutActive()) {
                     return;
                 }
 
@@ -385,11 +382,6 @@ function normalizeWorldInfoAppendArguments(args) {
 }
 
 function refreshWorldInfoVueListAfterAppend(list) {
-    if (settings.worldInfoSearchReplaceEnabled !== false) {
-        installWorldInfoSearchReplacePanel();
-    } else {
-        removeWorldInfoSearchReplacePanel();
-    }
     applyWorldInfoPopupLayout();
     applyWorldInfoMobileHeaderLayouts(list);
     applyWorldInfoMobileExpandedLayouts(list);

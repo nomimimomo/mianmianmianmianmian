@@ -3,6 +3,15 @@ let settings = {};
 let extensionState = {};
 let LOG_PREFIX = '[AwmCompatToolkit]';
 let saveWorldInfoPageOptimizationSettings = null;
+let mobileLayoutActive = false;
+
+function isWorldInfoMobileLayoutActive() {
+    return mobileLayoutActive;
+}
+
+function setWorldInfoMobileLayoutActive(value) {
+    mobileLayoutActive = value === true;
+}
 
 function configureWorldInfoPageOptimization(context = {}) {
     settings = context.settings ?? settings;
@@ -33,6 +42,8 @@ export {
     configureWorldInfoPageOptimization,
     extensionState,
     getWorldInfoPageOptimizationState,
+    isWorldInfoMobileLayoutActive,
+    setWorldInfoMobileLayoutActive,
     saveWorldInfoPageOptimizationSettings,
     settings,
     toKebabCase,

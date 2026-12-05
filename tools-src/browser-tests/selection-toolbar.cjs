@@ -5,6 +5,7 @@ const repo=process.env.AWM_REPO||path.resolve(__dirname,'../..');
  const browser=await chromium.launch({executablePath:process.env.AWM_CHROME||undefined,headless:true});
  try{
   const page=await browser.newPage({viewport:{width:1000,height:800},hasTouch:true}),errors=[];
+  page.setDefaultTimeout(8000);
   page.on('pageerror',error=>errors.push(error.message));
   await page.route('http://selection.test/**',async route=>{
    const pathname=new URL(route.request().url()).pathname;
@@ -12,13 +13,13 @@ const repo=process.env.AWM_REPO||path.resolve(__dirname,'../..');
    await route.fulfill({contentType:'text/html; charset=utf-8',body:`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>
     *{box-sizing:border-box}body{margin:0;font:16px sans-serif;background:#eee;color:#333}#chat{padding:130px 14px 0;width:100%}.mes_text{line-height:1.8}button{font:inherit}.source{position:fixed;display:none;padding:12px;background:#fff;box-shadow:0 3px 12px #888}.source.show{display:flex}.source[hidden]{display:none}#awmInlineSelection{display:block}#pk-layer{position:fixed;inset:0;pointer-events:none}#pk-layer>*{pointer-events:auto}#outside{position:fixed;bottom:0;left:0}
    </style><div id="chat"><div class="mes" mesid="0"><div class="mes_text"><p>江君在看着选中的正文，原段落保持不变。</p><p>第二段正文 <em>保留原美化</em>。</p></div></div></div>
-   <i id="fish-before"></i><div id="awmInlineSelection" class="source" hidden><button type="button" data-fish>编辑选中文字</button></div><i id="fish-after"></i>
+   <i id="fish-before"></i><div id="awmInlineSelection" class="source" data-selection-toolbar="dock" data-selection-enabled="true" hidden><button type="button" data-fish data-selection-action="edit">编辑选中文字</button></div><i id="fish-after"></i>
    <i id="be-before"></i><div id="be-float-bar" class="source"><button type="button" data-be="copy" data-act="excerpt">书摘</button><button type="button" data-be="quote" data-act="thought">想法</button></div><i id="be-after"></i>
    <div id="pk-layer"><i id="repo-before"></i><div id="pk-repo-selection" class="source"><button type="button" data-repo="copy" data-repo-action="collect">收藏</button><button type="button" data-repo="translate" data-repo-action="beautify">美化</button><button type="button" data-repo="disabled" disabled>禁用操作</button><button type="button" data-repo="hidden" hidden>隐藏操作</button></div><i id="repo-after"></i><i id="snip-before"></i><div id="pk-snip-action-menu" class="source"><button type="button" data-snip="save" data-snip-action="collect">收录片段</button><button type="button" data-snip="cancel">取消收录</button></div><i id="snip-after"></i></div><button id="outside">外部控件</button><div data-awm-extra-tools-slot></div>`});
   });
   await page.goto('http://selection.test/');
   await page.evaluate(async()=>{
-   const handlers=new Map();window.ctx={characterId:0,chatId:'test-a',chat:[{mes:document.querySelector('.mes_text').textContent,swipe_id:0}],eventTypes:{CHAT_CHANGED:'changed'},eventSource:{on:(type,fn)=>{if(!handlers.has(type))handlers.set(type,new Set());handlers.get(type).add(fn);},removeListener:(type,fn)=>handlers.get(type)?.delete(fn)}};
+   const handlers=new Map();window.ctx={characterId:0,chatId:'test-a',chat:[{mes:document.querySelector('.mes_text').textContent,swipe_id:0}],eventTypes:{CHAT_CHANGED:'changed',EXTENSION_SETTINGS_LOADED:'extensions'},extensionSettings:{disabledExtensions:[]},eventSource:{on:(type,fn)=>{if(!handlers.has(type))handlers.set(type,new Set());handlers.get(type).add(fn);},removeListener:(type,fn)=>handlers.get(type)?.delete(fn)}};
    window.SillyTavern={getContext:()=>ctx};window.emit=type=>{for(const fn of handlers.get(type)||[])fn();};
    window.originalNodes=Object.fromEntries(['awmInlineSelection','pk-repo-selection','be-float-bar','pk-snip-action-menu'].map(id=>[id,document.getElementById(id)]));
    window.bodyBefore=document.querySelector('#chat').innerHTML;window.calls=[];window.fishEnabled=true;window.repoOutside=0;
@@ -56,27 +57,31 @@ const repo=process.env.AWM_REPO||path.resolve(__dirname,'../..');
    });
    window.selectText=()=>{document.querySelector('.mes_text').dispatchEvent(new Event('selectstart',{bubbles:true}));const node=document.querySelector('.mes_text p').firstChild,range=document.createRange(),offset=node.textContent.indexOf('选中的正文');range.setStart(node,offset);range.setEnd(node,offset+'选中的正文'.length);const s=getSelection();s.removeAllRanges();s.addRange(range);document.dispatchEvent(new Event('selectionchange'));};
    window.module=await import('/tools-src/selection-toolbar.js');const {createSelectionPaint}=await import('/tools-src/selection-paint.js');
-   const {bindSelectionSettings}=await import('/tools-src/selection-actions.js');window.settings={};window.bindSelectionSettings=bindSelectionSettings;window.saveSelection=()=>window.savedActions=structuredClone(settings.selectionToolbarActions);
+   const {bindSelectionSettings}=await import('/tools-src/selection-actions.js');window.settings={selectionToolbarActions:{thought:false}};window.bindSelectionSettings=bindSelectionSettings;window.saveSelection=()=>window.savedActions=structuredClone(settings.selectionToolbarActions);
    bindSelectionSettings(settings,saveSelection);window.paint=createSelectionPaint();window.dispose=module.startSelectionToolbar({document,window,paint,settings});
   });
   const select=async()=>{await page.evaluate(()=>selectText());await page.waitForFunction(()=>!document.getElementById('awmSelectionToolbar').hidden);};
   await select();
   assert.equal(await page.locator('#awmSelectionToolbar').count(),1);
-  assert.deepEqual(await page.locator('#awmSelectionToolbar button:visible').allTextContents(),['编辑选中文字','书摘','美化']);
-  for(const option of ['edit','excerpt','beautify'])await page.locator(`[data-awm-selection-action="${option}"]`).uncheck();
+  assert.deepEqual(await page.locator('#awmSelectionToolbar button:visible').allTextContents(),['编辑选中文字','书摘','收藏','美化','禁用操作','收录片段','取消收录']);
+  const control=name=>page.getByRole('checkbox',{name,exact:true});
+  assert.equal(await control('其他插件自定义操作').count(),0);
+  assert.equal(await control('隐藏操作').count(),0,'action hidden by its provider is not offered');
+  assert.equal(await control('想法').isChecked(),false,'persisted legacy command value is migrated from its actual button');
+  for(const option of ['编辑选中文字','书摘','收藏','美化','禁用操作','收录片段','取消收录'])await control(option).uncheck();
   await page.evaluate(()=>selectText());
   await page.waitForFunction(()=>document.getElementById('awmSelectionToolbar').hidden);
-  await page.locator('[data-awm-selection-action="collect"]').check();
+  await control('收藏').check();
   await select();
-  assert.deepEqual(await page.locator('#awmSelectionToolbar button:visible').allTextContents(),['收藏','收录片段']);
+  assert.deepEqual(await page.locator('#awmSelectionToolbar button:visible').allTextContents(),['收藏'],'same command from different origins is individually configurable');
   await page.evaluate(()=>{
    const slot=document.querySelector('[data-awm-extra-tools-slot]');slot.replaceChildren();
    bindSelectionSettings({selectionToolbarActions:savedActions},saveSelection);
   });
-  assert.equal(await page.locator('[data-awm-selection-action="collect"]').isChecked(),true);
-  assert.equal(await page.locator('[data-awm-selection-action="edit"]').isChecked(),false);
+  assert.equal(await control('收藏').isChecked(),true);
+  assert.equal(await control('编辑选中文字').isChecked(),false);
   await page.evaluate(()=>{document.querySelector('[data-awm-extra-tools-slot]').replaceChildren();bindSelectionSettings(settings,saveSelection);});
-  for(const option of ['edit','excerpt','beautify','thought','other'])await page.locator(`[data-awm-selection-action="${option}"]`).check();
+  for(const option of ['编辑选中文字','书摘','美化','想法','禁用操作','收录片段','取消收录'])await control(option).check();
   await select();
   assert.ok(await page.evaluate(()=>Object.entries(originalNodes).every(([id,node])=>document.getElementById(id)===node&&node.parentElement.classList.contains('awm-selection-slot')&&node.closest('#awmSelectionToolbar'))),'move the actual plugin roots without copying or wrapping their buttons');
   await page.locator('[data-repo="copy"]').click();await page.locator('[data-repo="copy"]').click();
@@ -85,11 +90,39 @@ const repo=process.env.AWM_REPO||path.resolve(__dirname,'../..');
   assert.ok(await page.locator('[data-repo="disabled"]').isDisabled());assert.ok(await page.locator('[data-repo="hidden"]').isHidden());
   await page.evaluate(()=>{const root=document.getElementById('pk-repo-selection');root.querySelector('[data-repo="translate"]').textContent='自定义翻译';root.querySelector('[data-repo="translate"]').title='用户自定义提示';const button=document.createElement('button');button.dataset.repo='custom';button.textContent='自定义操作';root.append(button);});
   await page.getByRole('button',{name:'自定义操作',exact:true}).click();assert.equal(await page.evaluate(()=>calls.filter(c=>c.action==='custom').length),1);assert.equal(await page.evaluate(()=>document.activeElement.id),'original-custom-popup','original action keeps its own explicit popup focus');assert.equal(await page.getByRole('button',{name:'自定义翻译',exact:true}).getAttribute('title'),'用户自定义提示');
+  assert.equal(await control('自定义操作').isChecked(),true);
+  assert.equal(await control('美化').count(),0);
+  assert.equal(await control('自定义翻译').isChecked(),true);
+  // A newly installed provider has no identifier the fish source knows. It
+  // appears after the native selection and delegates from its outer parent.
+  await select();
+  await page.evaluate(()=>{
+   document.getElementById('original-custom-popup').remove();
+   const host=document.createElement('section');host.dataset.extensionId='third-party/new-fixture';
+   host.innerHTML='<section role="toolbar" aria-label="新插件" id="new-provider" style="position:fixed;top:238px;left:28px;background:white;z-index:12"><span role="button" tabindex="0" data-command="bookmark" aria-label="制作锚点">⚓</span><button type="button" data-command="sound">读出文字</button></section>';
+   host.addEventListener('click',e=>{if(e.target.closest('[data-command]'))calls.push({source:'other',action:e.target.closest('[data-command]').dataset.command,trusted:e.isTrusted});});
+   document.body.append(host);window.otherHost=host;
+  });
+  await control('制作锚点').waitFor();
+  assert.equal(await control('读出文字').isChecked(),true);
+  await page.getByRole('button',{name:'制作锚点',exact:true}).click();
+  assert.equal(await page.evaluate(()=>calls.filter(c=>c.source==='other'&&c.action==='bookmark'&&c.trusted).length),1);
+  assert.equal(await page.evaluate(()=>document.getElementById('new-provider').parentElement===otherHost),true,'unknown providers are never moved away from their ancestor delegates');
+  await control('制作锚点').uncheck();
+  await page.getByRole('button',{name:'制作锚点',exact:true}).waitFor({state:'hidden'});
+  assert.equal(await page.getByRole('button',{name:'读出文字',exact:true}).isVisible(),true);
+  await page.evaluate(()=>{ctx.extensionSettings.disabledExtensions=['third-party/new-fixture'];emit('extensions');});
+  await control('读出文字').waitFor({state:'detached'});
+  await page.evaluate(()=>{ctx.extensionSettings.disabledExtensions=[];emit('extensions');});
+  await control('制作锚点').waitFor();
+  assert.equal(await control('制作锚点').isChecked(),false,'returning providers retain saved preferences');
+  await page.evaluate(()=>otherHost.remove());
+  await control('制作锚点').waitFor({state:'detached'});
   await select();await page.locator('[data-be="copy"]').click();assert.equal(await page.evaluate(()=>calls.filter(c=>c.source==='be'&&c.action==='copy').length),1);assert.equal(await page.evaluate(()=>calls.find(c=>c.source==='be').text),'选中的正文');
   await select();await page.locator('[data-be="quote"]').tap();assert.equal(await page.evaluate(()=>calls.filter(c=>c.source==='be'&&c.action==='quote').length),1,'original touchend with its compatibility click guard executes once');
   await select();await page.locator('[data-snip="save"]').click();assert.equal(await page.evaluate(()=>calls.filter(c=>c.source==='snip'&&c.action==='save').length),1);
   await select();await page.locator('[data-fish]').click();assert.equal(await page.evaluate(()=>calls.filter(c=>c.source==='fish').length),1);
-  await select();await page.evaluate(()=>{fishEnabled=false;originalNodes.awmInlineSelection.hidden=true;});await page.waitForTimeout(40);assert.ok(await page.locator('[data-fish]').isHidden());assert.ok(await page.locator('[data-be="copy"]').isVisible(),'disabling the fish editing action does not hide external functionality');assert.equal(await page.locator('#awmSelectionToolbar').getAttribute('hidden'),null);
+  await select();await page.evaluate(()=>{fishEnabled=false;originalNodes.awmInlineSelection.dataset.selectionEnabled='false';originalNodes.awmInlineSelection.hidden=true;});await control('编辑选中文字').waitFor({state:'detached'});assert.ok(await page.locator('[data-fish]').isHidden());assert.ok(await page.locator('[data-be="copy"]').isVisible(),'disabling the fish editing action does not hide external functionality');assert.equal(await page.locator('#awmSelectionToolbar').getAttribute('hidden'),null);
   await page.setViewportSize({width:320,height:640});await page.waitForTimeout(60);
   assert.ok(await page.evaluate(()=>{const r=document.getElementById('awmSelectionToolbar').getBoundingClientRect();return r.left>=0&&r.top>=0&&r.right<=innerWidth+.5&&r.bottom<=innerHeight+.5&&document.documentElement.scrollWidth<=innerWidth;}),'one toolbar remains inside a narrow viewport');
   // The original book-excerpt reader is an independent non-chat surface. Its

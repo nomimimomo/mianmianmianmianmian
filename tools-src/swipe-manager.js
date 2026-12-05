@@ -1,79 +1,51 @@
 import * as native from '/script.js';
-import {callGenericPopup,POPUP_TYPE} from '/scripts/popup.js';
-import {captureSwipeTarget,listSwipeVersions,floorsWithArchivedSwipes,selectSwipeVersion,deleteSwipeVersion,deleteHistoricalSwipe,keepOnlySwipeVersion,restoreSwipeVersion,pruneSwipeHistory,observeSwipeVersions,resetSwipeObservation,beginSwipeRegeneration,endSwipeRegeneration,persistCapturedSwipeHistory} from './swipe-history.js';
+import {captureSwipeTarget,pruneSwipeHistory,observeSwipeVersions,resetSwipeObservation,beginSwipeRegeneration,endSwipeRegeneration,persistCapturedSwipeHistory} from './swipe-history.js';
+import {closeReplyDialog,isReplyDialogBusy,isReplyDialogOpen,openReplyDialog,refreshReplyDialog} from './branch-dialog.js';
 
-let cleanup=null,panel=null,target=null,view='all',renderGeneration=0,acting=false;
-const context=()=>globalThis.SillyTavern?.getContext?.()||{};
-const rows=()=>context().chat??native.chat??[];
-const notify=error=>globalThis.toastr?.error?.(error?.message||String(error));
-function closePanel(){renderGeneration++;panel?.remove();panel=null;target=null;}
-function button(text,action){const node=document.createElement('button');node.type='button';node.textContent=text;node.onclick=action;return node;}
-async function perform(action){if(acting||!panel)return;acting=true;panel.querySelectorAll('button').forEach(el=>el.disabled=true);try{await action();}catch(error){notify(error);}finally{acting=false;if(panel){panel.querySelectorAll('button').forEach(el=>el.disabled=false);await renderPanel();}}}
-async function renderPanel(){
- const current=panel,selected=target,render=++renderGeneration;if(!current||!selected)return;
- try{
-  const data=await listSwipeVersions(selected);if(current!==panel||render!==renderGeneration)return;
-  current.querySelector('h3').textContent='重 R · 第 '+data.messageId+' 楼';
-  const tabs=current.querySelector('.awm-swipe-tabs');tabs.replaceChildren();
-  const all=button('全部版本（'+(data.versions.length+data.history.length)+'）',()=>{view='all';renderPanel();});all.setAttribute('aria-pressed',String(view==='all'));
-  const versions=button('回复版本（'+data.versions.length+'）',()=>{view='versions';renderPanel();});versions.setAttribute('aria-pressed',String(view==='versions'));
-  const history=button('历史 · 3 天（'+data.history.length+'）',()=>{view='history';renderPanel();});history.setAttribute('aria-pressed',String(view==='history'));tabs.append(all,versions,history);
-  const list=current.querySelector('.awm-swipe-list');list.replaceChildren();
-  const items=[
-   ...(view!=='history'?data.versions.map(item=>({item,archived:false})):[]),
-   ...(view!=='versions'?data.history.map(item=>({item,archived:true})):[]),
-  ];
-  if(!items.length){const empty=document.createElement('p');empty.className='awm-swipe-empty';empty.textContent=view==='history'?'这层没有三天内的历史版本':'暂无回复版本';list.append(empty);}
-  for(const {item,archived} of items){
-   const card=document.createElement('section');card.className='awm-swipe-card';
-   const head=document.createElement('div');head.className='awm-swipe-card-head';const title=document.createElement('strong');title.textContent=archived?'版本 '+(item.sourceVersion+1)+' · 历史 · '+new Date(item.deletedAt).toLocaleString():'版本 '+(item.index+1)+(item.current?' · 当前':'');head.append(title);
-   const details=document.createElement('details'),summary=document.createElement('summary'),preview=document.createElement('pre');summary.textContent=item.text.replace(/\s+/g,' ').slice(0,150)||'空回复';preview.textContent=item.text;details.append(summary,preview);
-   const actions=document.createElement('div');actions.className='awm-swipe-actions';
-   const confirm=async(text,action)=>{const content=document.createElement('div');content.textContent=text;const yes=await callGenericPopup(content,POPUP_TYPE.CONFIRM,null,{okButton:'确认',cancelButton:'取消'});if(yes)await action();};
-   if(!archived){
-    const choose=button(item.current?'当前版本':'切换到此版本',()=>perform(()=>selectSwipeVersion(selected,item.index,item.text)));choose.disabled=item.current;
-    const remove=button('删除',()=>perform(()=>confirm('彻底删除这个版本及鱼板面保存的对应历史？确认后不能从三天历史恢复。',()=>deleteSwipeVersion(selected,item.index,item.text))));remove.disabled=data.versions.length<2;
-    const keep=button('只保留此版本',()=>perform(()=>confirm('只保留这一版本？本楼其余当前版本及鱼板面历史将一起彻底删除。',()=>keepOnlySwipeVersion(selected,{index:item.index,text:item.text}))));
-    actions.append(choose,remove,keep);
-   }else{
-    actions.append(button('使用此版本',()=>perform(()=>restoreSwipeVersion(selected,item.id,{select:true}))),button('重新插入',()=>perform(async()=>{const result=await restoreSwipeVersion(selected,item.id);globalThis.toastr?.success?.(result.alreadyPresent?'内容已在回复版本中':'已重新插入原楼层');})),button('删除历史',()=>perform(()=>confirm('彻底删除这一历史版本？确认后无法恢复。',()=>deleteHistoricalSwipe(selected,item.id)))),button('只保留此版本',()=>perform(()=>confirm('恢复并只保留这一版本？本楼其余当前版本及鱼板面历史将一起彻底删除。',()=>keepOnlySwipeVersion(selected,{recordId:item.id})))));
-   }
-   card.append(head,details,actions);list.append(card);
-  }
- }catch(error){if(current===panel){closePanel();notify(error);}}
+let cleanup = null;
+const context = () => globalThis.SillyTavern?.getContext?.() || {};
+const rows = () => context().chat ?? native.chat ?? [];
+const notify = error => {
+ console.warn('[鱼板面] 分支与开场白操作失败', error);
+ globalThis.toastr?.error?.(error?.message || String(error));
+};
+export async function openSwipeManager(messageId) {
+ return openReplyDialog(messageId);
 }
-export async function openSwipeManager(messageId){
- const selected=captureSwipeTarget(messageId);closePanel();target=selected;view='all';
- console.info('[鱼板面] 打开重 R 版本列表', {floor:messageId});
- const overlay=document.createElement('div');overlay.id='awm-swipe-manager';overlay.setAttribute('role','dialog');overlay.setAttribute('aria-modal','true');overlay.setAttribute('aria-label','重 R 版本管理');
- const dialog=document.createElement('div');dialog.className='awm-swipe-dialog';const header=document.createElement('header'),title=document.createElement('h3');title.textContent='重 R';header.append(title,button('×',closePanel));
- const tabs=document.createElement('div');tabs.className='awm-swipe-tabs';const list=document.createElement('div');list.className='awm-swipe-list';dialog.append(header,tabs,list);overlay.append(dialog);document.documentElement.append(overlay);panel=overlay;
- await pruneSwipeHistory().catch(error=>{globalThis.toastr?.warning?.(error.message);});if(panel===overlay)await renderPanel();
-}
+
 const style=`
 #chat .swipes-counter{pointer-events:auto;cursor:pointer}
 #chat .swipes-counter:focus-visible{outline:1px solid currentColor;outline-offset:3px}
 #chat .awm-swipe-history-entry{display:block;margin:4px 0 4px auto;min-height:32px;padding:3px 8px;font:inherit;font-size:.85em;color:inherit;border:1px solid var(--SmartThemeBorderColor,#aaa);border-radius:6px;background:transparent;cursor:pointer}
 #chat .awm-swipe-history-entry[hidden]{display:none}
-#awm-swipe-manager{position:fixed;z-index:100110;inset:0;display:grid;place-items:center;padding:18px;background:#0004;color:var(--SmartThemeBodyColor,#444)}
+#awm-swipe-manager{width:min(760px,calc(100% - 24px));max-height:90dvh;padding:0;background:var(--SmartThemeBlurTintColor,#f4f3f1);color:var(--SmartThemeBodyColor,#444);border:1px solid var(--SmartThemeBorderColor,#bbb);border-radius:12px;overflow:hidden}
+#awm-swipe-manager::backdrop{background:#0005}
 #awm-swipe-manager *{box-sizing:border-box}
-#awm-swipe-manager .awm-swipe-dialog{width:min(820px,100%);max-height:88dvh;min-height:180px;display:flex;flex-direction:column;gap:14px;padding:20px;background:var(--SmartThemeBlurTintColor,#f4f3f1);border:1px solid var(--SmartThemeBorderColor,#bbb);border-radius:14px;box-shadow:0 8px 35px #0003;backdrop-filter:blur(12px)}
+#awm-swipe-manager .awm-swipe-dialog{max-height:89dvh;min-height:180px;display:flex;flex-direction:column;gap:10px;padding:16px;backdrop-filter:blur(12px)}
 #awm-swipe-manager header{display:flex;align-items:center;justify-content:space-between;gap:12px}
 #awm-swipe-manager h3{margin:0;font-size:1.15em;color:inherit}
 #awm-swipe-manager button{font:inherit;color:inherit;border:1px solid var(--SmartThemeBorderColor,#bbb);background:transparent;border-radius:8px;min-height:34px;padding:6px 12px;cursor:pointer;margin:0;box-shadow:none}
 #awm-swipe-manager button:disabled{opacity:.45;cursor:default}
-#awm-swipe-manager .awm-swipe-tabs{display:flex;gap:10px;flex-wrap:wrap}
+#awm-swipe-manager [hidden]{display:none!important}
+#awm-swipe-manager .awm-swipe-tabs{display:flex;gap:8px}
 #awm-swipe-manager .awm-swipe-tabs>button{flex:1}
-#awm-swipe-manager .awm-swipe-tabs>button[aria-pressed=true]{background:var(--SmartThemeQuoteColor,#937da4);color:var(--SmartThemeBodyColor,inherit)}
-#awm-swipe-manager .awm-swipe-list{display:flex;flex-direction:column;gap:12px;overflow:auto;min-height:0;overscroll-behavior:contain;padding:1px}
+#awm-swipe-manager .awm-swipe-tabs>button[aria-selected=true]{background:var(--black30a,#a899b22b);border-color:currentColor;font-weight:600}
+#awm-swipe-manager .awm-swipe-content{display:flex;flex-direction:column;min-height:0;gap:8px}
+#awm-swipe-manager .awm-swipe-tools{display:flex;flex-wrap:wrap;gap:8px}
+#awm-swipe-manager .awm-swipe-tools input{font:inherit;flex:1;min-width:9em;color:inherit}
+#awm-swipe-manager .awm-swipe-status{margin:0;overflow-wrap:anywhere}
+#awm-swipe-manager .awm-swipe-status:empty{display:none}
+#awm-swipe-manager .awm-swipe-list{display:flex;flex-direction:column;gap:8px;overflow:auto;min-height:0;overscroll-behavior:contain;padding:1px}
 #awm-swipe-manager .awm-swipe-card{display:flex;flex-direction:column;gap:8px;border:1px solid var(--SmartThemeBorderColor,#bbb);border-radius:10px;padding:14px;min-width:0}
-#awm-swipe-manager .awm-swipe-card-head{font-size:.95em}
+#awm-swipe-manager .awm-swipe-card-head{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:.95em}
+#awm-swipe-manager .awm-swipe-label{font-size:.88em;opacity:.8}
+#awm-swipe-manager .awm-swipe-excerpt{margin:0;overflow-wrap:anywhere}
 #awm-swipe-manager details{min-width:0}
 #awm-swipe-manager summary{overflow-wrap:anywhere;cursor:pointer;white-space:pre-wrap;font-size:.95em;line-height:1.5}
 #awm-swipe-manager pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:.95em;line-height:1.6;margin:12px 0 0;max-height:45vh;overflow:auto}
 #awm-swipe-manager .awm-swipe-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
 #awm-swipe-manager .awm-swipe-empty{margin:18px 0;text-align:center;opacity:.7}
-@media(max-width:600px){#awm-swipe-manager{padding:8px}#awm-swipe-manager .awm-swipe-dialog{max-height:94dvh;padding:14px;gap:10px}#awm-swipe-manager .awm-swipe-card{padding:11px}}
+@media(max-width:600px){#awm-swipe-manager{width:calc(100% - 16px)}#awm-swipe-manager .awm-swipe-dialog{padding:10px}#awm-swipe-manager .awm-swipe-card{padding:10px}}
 `;
 export function applySwipeManager(enabled){
  cleanup?.();cleanup=null;if(!enabled)return;
@@ -97,12 +69,17 @@ export function applySwipeManager(enabled){
   pending=false;if(stopped)return;
   for(const element of originalAttributes.keys())if(!element.isConnected)originalAttributes.delete(element);
   const currentChat=document.getElementById('chat');if(currentChat!==observedChat){observer.disconnect();observedChat=currentChat;if(currentChat)observer.observe(currentChat,{childList:true,subtree:true});}
-  for(const counter of document.querySelectorAll('#chat .mes .swipes-counter')){if(!originalAttributes.has(counter))originalAttributes.set(counter,{role:counter.getAttribute('role'),tabindex:counter.getAttribute('tabindex'),label:counter.getAttribute('aria-label')});counter.setAttribute('role','button');counter.setAttribute('tabindex','0');counter.setAttribute('aria-label','查看这一楼的重 R 版本');}
+  for(const counter of document.querySelectorAll('#chat .mes .swipes-counter')){
+   const message=rows()[Number(counter.closest('.mes')?.getAttribute('mesid'))];
+   if(!message||message.is_user||message.is_system)continue;
+   if(!originalAttributes.has(counter))originalAttributes.set(counter,{role:counter.getAttribute('role'),tabindex:counter.getAttribute('tabindex'),label:counter.getAttribute('aria-label')});
+   counter.setAttribute('role','button');counter.setAttribute('tabindex','0');counter.setAttribute('aria-label','查看本楼分支');
+  }
   for(const [row,fallback] of fallbacks){if(!row.isConnected||!row.contains(fallback)){fallback.remove();fallbacks.delete(row);}}
-  const chat=rows(),archived=floorsWithArchivedSwipes();
+  const chat=rows();
   for(const row of currentChat?.querySelectorAll('.mes[mesid]')??[]){
    const id=Number(row.getAttribute('mesid')),message=chat[id],counter=row.querySelector('.swipes-counter');
-   const eligible=message&&!message.is_user&&!message.is_system&&(message.swipes?.length>1||archived.has(message));
+   const eligible=message&&!message.is_user&&!message.is_system;
    const counterStyle=counter&&getComputedStyle(counter);
    const visible=counterStyle?.pointerEvents!=='none'&&(
     counter?.checkVisibility?.({checkOpacity:true,checkVisibilityCSS:true})??
@@ -111,8 +88,8 @@ export function applySwipeManager(enabled){
    let fallback=fallbacks.get(row);
    if(eligible&&!visible){
     if(!fallback){
-     fallback=button('重 R',null);fallback.className='awm-swipe-history-entry';
-     fallback.setAttribute('aria-label','查看这一楼的重 R 版本');
+     fallback=document.createElement('button');fallback.type='button';fallback.textContent='分支';fallback.className='awm-swipe-history-entry';
+     fallback.setAttribute('aria-label','查看本楼分支');
      (row.querySelector('.mes_block')??row).append(fallback);fallbacks.set(row,fallback);
     }
     fallback.hidden=false;
@@ -127,15 +104,26 @@ export function applySwipeManager(enabled){
  const observer=new MutationObserver(records=>{if(records.some(record=>[...record.addedNodes].some(node=>node.nodeType===1&&(node.matches?.('.mes,.swipes-counter')||node.querySelector?.('.swipes-counter')))))schedule();});
  const source=context().eventSource??native.eventSource,types=context().eventTypes??native.event_types??{},handlers=[];
  const on=(name,handler)=>{const type=types[name];if(type){source?.on?.(type,handler);handlers.push([type,handler]);}};
- on('CHAT_CHANGED',()=>{closePanel();resetSwipeObservation();capturePending=false;if(saveTimer)clearTimeout(saveTimer);saveTimer=null;capture();schedule();});
+ const refresh = () => { if (isReplyDialogOpen()&&!isReplyDialogBusy()) void refreshReplyDialog(); };
+ let pruning=false;
+ const checkBackups=async()=>{
+  if(stopped||pruning||document.visibilityState==='hidden')return;
+  pruning=true;
+  try{await pruneSwipeHistory();refresh();}
+  catch(error){console.warn('[鱼板面] 分支备份清理未完成',error.message);}
+  finally{pruning=false;}
+ };
+ const backupTimer=setInterval(checkBackups,5*60*1000);
+ on('CHAT_CHANGED',()=>{closeReplyDialog();resetSwipeObservation();capturePending=false;if(saveTimer)clearTimeout(saveTimer);saveTimer=null;capture();schedule();void checkBackups();});
  // Keep observing while the management window is closed. Capture complete replies,
  // previous snapshots before regeneration/editing, and native removal before mes swaps.
- for(const event of ['USER_MESSAGE_RENDERED','MESSAGE_EDITED','MESSAGE_UPDATED','MESSAGE_SWIPED','GENERATION_AFTER_COMMANDS','GENERATION_ENDED','GENERATION_STOPPED','MORE_MESSAGES_LOADED','MESSAGE_DELETED','CHAT_CREATED','GROUP_CHAT_CREATED'])on(event,id=>{const specific=['MESSAGE_EDITED','MESSAGE_UPDATED','MESSAGE_SWIPED','USER_MESSAGE_RENDERED'].includes(event)&&Number.isInteger(Number(id))?Number(id):null;capture(null,null,specific);schedule();if(panel&&!acting)renderPanel();});
- for(const event of ['MESSAGE_RECEIVED','CHARACTER_MESSAGE_RENDERED'])on(event,id=>{capture(null,rows()[id]);schedule();if(panel&&!acting)renderPanel();});
+ for(const event of ['USER_MESSAGE_RENDERED','MESSAGE_EDITED','MESSAGE_UPDATED','MESSAGE_SWIPED','GENERATION_AFTER_COMMANDS','GENERATION_ENDED','GENERATION_STOPPED','MORE_MESSAGES_LOADED','MESSAGE_DELETED','CHAT_CREATED','GROUP_CHAT_CREATED'])on(event,id=>{const specific=['MESSAGE_EDITED','MESSAGE_UPDATED','MESSAGE_SWIPED','USER_MESSAGE_RENDERED'].includes(event)&&Number.isInteger(Number(id))?Number(id):null;capture(null,null,specific);schedule();refresh();});
+ for(const event of ['MESSAGE_RECEIVED','CHARACTER_MESSAGE_RENDERED'])on(event,id=>{capture(null,rows()[id]);schedule();refresh();});
  on('GENERATION_STARTED',(type,options,dryRun)=>{capture();try{beginSwipeRegeneration(type,options,dryRun);}catch(error){console.warn(error);}});
  on('GENERATION_ENDED',()=>{capture();endSwipeRegeneration();});
- on('MESSAGE_SWIPE_DELETED',({messageId}={})=>{capture(rows()[messageId]);schedule();if(panel&&!acting)setTimeout(()=>renderPanel(),0);});
- const escape=event=>{if(event.key==='Escape'&&panel){event.preventDefault();closePanel();}};document.addEventListener('keydown',escape);
- resetSwipeObservation();capture();decorate();
- cleanup=()=>{stopped=true;if(saveTimer)clearTimeout(saveTimer);observer.disconnect();window.removeEventListener('resize',schedule);document.removeEventListener('click',openCounter,true);document.removeEventListener('keydown',key,true);document.removeEventListener('keydown',escape);for(const [type,handler]of handlers)source?.removeListener?.(type,handler);for(const [element,values]of originalAttributes)for(const [key,value]of Object.entries({role:values.role,tabindex:values.tabindex,'aria-label':values.label})){if(value===null)element.removeAttribute(key);else element.setAttribute(key,value);}for(const fallback of fallbacks.values())fallback.remove();css.remove();closePanel();};
+ on('MESSAGE_SWIPE_DELETED',({messageId}={})=>{capture(rows()[messageId]);schedule();if(isReplyDialogOpen())setTimeout(refresh,0);});
+ document.addEventListener('visibilitychange',checkBackups);
+ window.addEventListener('awm-chat-backups-changed',checkBackups);
+ resetSwipeObservation();capture();decorate();void checkBackups();
+ cleanup=()=>{stopped=true;if(saveTimer)clearTimeout(saveTimer);clearInterval(backupTimer);observer.disconnect();window.removeEventListener('resize',schedule);window.removeEventListener('awm-chat-backups-changed',checkBackups);document.removeEventListener('visibilitychange',checkBackups);document.removeEventListener('click',openCounter,true);document.removeEventListener('keydown',key,true);for(const [type,handler]of handlers)source?.removeListener?.(type,handler);for(const [element,values]of originalAttributes)for(const [key,value]of Object.entries({role:values.role,tabindex:values.tabindex,'aria-label':values.label})){if(value===null)element.removeAttribute(key);else element.setAttribute(key,value);}for(const fallback of fallbacks.values())fallback.remove();css.remove();closeReplyDialog();};
 }

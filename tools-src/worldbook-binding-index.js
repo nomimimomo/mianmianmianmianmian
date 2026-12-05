@@ -15,3 +15,28 @@ export function buildWorldbookOwners({characters=[],charLore=[],personas={},desc
 }
 export function ownerNote(owners){return [owners?.characters?.length?'角色：'+owners.characters.join('、'):'',owners?.users?.length?'User：'+owners.users.join('、'):''].filter(Boolean).join(' · ');}
 export function characterBinding(card){return {primary:String(card?.data?.extensions?.world??card?.extensions?.world??card?.world??'').trim()};}
+
+export function getLoadedWorldbooks({context, powerUser, chatWorldKey, globalBooks, charLore, cache, worldNames}) {
+    const {characters = [], groups = [], characterId, groupId, chatMetadata} = context;
+    const group = groupId == null ? null : groups.find(item => String(item.id) === String(groupId));
+    const cards = groupId == null
+        ? [characterId == null ? null : characters[characterId]]
+        : (group?.members || []).map(avatar => characters.find(card => card?.avatar === avatar));
+    const available = new Set(worldNames);
+    const valid = names => [...new Set(names.filter(name => available.has(name)))];
+    const characterBooks = cards.flatMap(card => {
+        if (!card?.avatar) return [];
+        const file = card.avatar.replace(/\.[^/.]+$/, '');
+        const extra = charLore?.find(binding => binding.name === file)
+            ?? charLore?.find(binding => binding.name === card.avatar);
+        return [characterBinding(card).primary || (card.shallow ? cache[card.avatar]?.primary : undefined),
+            ...(extra?.extraBooks || [])];
+    });
+
+    return [
+        ['角色世界书', valid(characterBooks)],
+        ['人设世界书', valid([powerUser?.persona_description_lorebook])],
+        ['全局世界书', valid(globalBooks || [])],
+        ['聊天世界书', valid([chatMetadata?.[chatWorldKey]])],
+    ];
+}

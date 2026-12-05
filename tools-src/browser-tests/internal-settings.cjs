@@ -21,7 +21,7 @@ const repo=require('path').resolve(__dirname,'../..');
  assert.equal(await page.locator('#awmMaskEnabled').evaluate(el=>el.closest('section').nextElementSibling.getAttribute('aria-label')),'悬浮按钮');
  assert.equal(await page.locator('#awmMain [data-awm-extra-setting="worldbookOrganizerEnabled"],#awmMain [data-awm-extra-setting="worldInfoListOptimizationEnabled"]').count(),0);
  assert.equal(await page.locator('#awmMain [data-awm-extra-setting="maskHelperEnabled"]').count(),0);
- assert.equal(await page.locator('#awmMain [data-awm-extra-setting]').count(),12);
+ assert.equal(await page.locator('#awmMain [data-awm-extra-setting]').count(),13);
  const mask=page.locator('#awmMaskEnabled');await mask.check();assert.equal(await page.evaluate(()=>settings.maskHelperEnabled),true);await page.evaluate(()=>renderSettings());assert.equal(await mask.isChecked(),true);
  assert.ok(!source.includes('data-page="worldbook"'),'worldbook page removed');
  assert.ok(!source.includes('data-page="mask"'),'mask page removed');
@@ -37,6 +37,6 @@ const repo=require('path').resolve(__dirname,'../..');
  }
  await page.locator('[data-awm-extra-setting="showModelInChat"]').uncheck();assert.equal(await page.evaluate(()=>settings.showModelInChat),false);
  await page.evaluate(()=>renderSettings());await page.waitForFunction(()=>document.querySelector('#awmMain [data-awm-extra-setting="showModelInChat"]').checked===false);
- assert.equal(await page.locator('#awmMain [data-awm-extra-setting]').count(),12);assert.deepEqual(errors,[]);
+ assert.equal(await page.locator('#awmMain [data-awm-extra-setting]').count(),13);assert.deepEqual(errors,[]);
  console.log('PASS: mask switch follows body editor before launcher; no worldbook page/management/layout controls; home and greeting switches persist; responsive settings retain no overflow');
 }finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

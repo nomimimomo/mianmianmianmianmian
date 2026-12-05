@@ -1,56 +1,130 @@
-const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-const {chromium}=require(process.env.AWM_PLAYWRIGHT||'playwright');
-const repo=process.env.AWM_REPO||path.resolve(__dirname,'../..');
-(async()=>{const browser=await chromium.launch({executablePath:process.env.AWM_CHROME||undefined,headless:true});try{
- const page=await browser.newPage({viewport:{width:1000,height:850}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.route('http://swipe.test/**',async route=>{
-  const file=new URL(route.request().url()).pathname;let body,type='text/javascript';
-  if(file==='/script.js')body=`export const chat=window.messages;export const chat_metadata=window.metadata;export const event_types=window.types;export const eventSource=window.events;export const getCurrentChatId=()=>window.chatId;export const saveChatConditional=async()=>{window.disk=[{chat_metadata:structuredClone(window.metadata)},...structuredClone(window.messages)];window.saves++;};export const updateMessageBlock=(id,m)=>{document.querySelector('#chat .mes[mesid="'+id+'"] .mes_text').textContent=m.mes;document.querySelector('#chat .mes[mesid="'+id+'"] .swipes-counter').textContent=(m.swipe_id+1)+'/'+m.swipes.length;};export const updateMessageElement=(m,{messageId})=>{updateMessageBlock(messageId,m);window.fullRenders++;const el=document.querySelector('#chat .mes[mesid="'+messageId+'"]');for(const [selector,text]of [['.timestamp',m.send_date],['.tokenCounterDisplay',m.extra?.token_count],['.mes_timer',(m.gen_started||'')+'/'+(m.gen_finished||'')]]){if(el.querySelector(selector))el.querySelector(selector).textContent=text??'';}};export const refreshSwipeButtons=()=>{};export const updateSwipeCounter=()=>{};`;
-  else if(file==='/scripts/popup.js')body='export const POPUP_TYPE={CONFIRM:1};export const callGenericPopup=async()=>window.confirmed;';
-  else if(file==='/api/chats/get'){await page.evaluate(()=>window.reads=(window.reads||0)+1);await page.waitForFunction(()=>!window.slowRead);body=JSON.stringify(await page.evaluate(()=>disk));type='application/json';}
-  else if(file.startsWith('/tools-src/'))body=fs.readFileSync(repo+file,'utf8');
-  else{type='text/html; charset=utf-8';body='<style>body{font:16px sans-serif;color:#554a5c;background:#f4f3f1;--SmartThemeBlurTintColor:#f4f3f1;--SmartThemeQuoteColor:#aa91b4;--SmartThemeBorderColor:#c3b5c9}.swipes-counter{display:inline-block}</style><div id="chat"><div class="mes" mesid="0"><div class="mes_block"><div class="mes_text">third</div><span class="timestamp"></span><span class="tokenCounterDisplay"></span><span class="mes_timer"></span><span class="swipe_left">‹</span><span class="swipes-counter"><span>3/3</span></span><button class="swipe_right">›</button></div></div></div>';}
-  await route.fulfill({body,contentType:type});
- });
- await page.goto('http://swipe.test/');
- await page.evaluate(async()=>{
-  window.fullRenders=0;window.jQuery=selector=>({length:document.querySelector(selector)?1:0});window.messages=[{name:'Char',is_user:false,send_date:'d3',mes:'third',extra:{model:'3'},swipe_id:2,swipes:['first <b>plain</b>','second','third'],swipe_info:[{send_date:'d1',gen_started:'g1',gen_finished:'f1',extra:{model:'1',token_count:10}},{send_date:'d2',extra:{model:'2'}},{send_date:'d3',extra:{model:'3'}}]}];window.metadata={integrity:'a'};window.chatId='a';window.confirmed=true;window.saves=0;window.notices=[];window.arrowClicks=0;window.types=Object.fromEntries(['CHAT_CHANGED','MESSAGE_RECEIVED','MESSAGE_EDITED','MESSAGE_UPDATED','MESSAGE_SWIPED','GENERATION_ENDED','MORE_MESSAGES_LOADED','MESSAGE_SWIPE_DELETED','GENERATION_STARTED','GENERATION_AFTER_COMMANDS','GENERATION_STOPPED'].map(v=>[v,v]));const handlers={};window.events={on:(k,fn)=>(handlers[k]??=new Set()).add(fn),removeListener:(k,fn)=>handlers[k]?.delete(fn),emit:async(k,...args)=>{for(const fn of handlers[k]||[])await fn(...args);}};window.ctx={chat:messages,chatMetadata:metadata,characterId:0,characters:[{avatar:'c.png',name:'Char',chat:'a'}],getCurrentChatId:()=>chatId,getRequestHeaders:()=>({'Content-Type':'application/json'}),eventSource:events,eventTypes:types};window.SillyTavern={getContext:()=>ctx};window.toastr={error:m=>notices.push(m),warning:m=>notices.push(m),success:m=>notices.push(m)};window.disk=[{chat_metadata:metadata},...messages];document.querySelector('.swipe_right').onclick=()=>arrowClicks++;window.api=await import('/tools-src/swipe-manager.js');api.applySwipeManager(true);
- });
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const {chromium} = require(process.env.AWM_PLAYWRIGHT || 'playwright');
 
- await page.waitForFunction(()=>saves>0);
- // Without opening the window, capture an overwritten complete reply.
- await page.evaluate(async()=>{messages[0].mes='third edited';messages[0].swipes[2]='third edited';await events.emit(types.MESSAGE_UPDATED,0);});
- await page.waitForFunction(()=>disk[0].chat_metadata.awmSwipeHistoryV1.items.some(i=>i.text==='third edited'));
- await page.locator('.swipes-counter span').click();await page.waitForSelector('#awm-swipe-manager .awm-swipe-card');assert.equal(await page.locator('.awm-swipe-card').count(),4);assert.equal(await page.locator('.awm-swipe-card').first().locator('b').count(),0);
- await page.getByRole('button',{name:/历史 · 3 天/}).click();assert.equal(await page.locator('.awm-swipe-card').count(),1);assert.ok((await page.locator('.awm-swipe-card').textContent()).includes('third'));
- await page.getByRole('button',{name:'使用此版本',exact:true}).click();await page.waitForFunction(()=>messages[0].mes==='third');assert.equal(await page.evaluate(()=>messages[0].swipes.filter(t=>t==='third').length),1);
- await page.getByRole('button',{name:/回复版本/}).click();await page.waitForFunction(()=>document.querySelectorAll('.awm-swipe-card').length===4);
- await page.locator('.awm-swipe-card').first().getByRole('button',{name:'切换到此版本'}).click();await page.waitForFunction(()=>document.querySelector('#chat .mes_text').textContent==='first <b>plain</b>');assert.equal(await page.locator('#chat .timestamp').textContent(),'d1');assert.equal(await page.locator('#chat .tokenCounterDisplay').textContent(),'10');assert.equal(await page.locator('#chat .mes_timer').textContent(),'g1/f1');
- await page.evaluate(()=>confirmed=false);await page.locator('.awm-swipe-card').nth(1).getByRole('button',{name:'删除',exact:true}).click();assert.equal(await page.evaluate(()=>messages[0].swipes.length),4);
- await page.evaluate(()=>confirmed=true);await page.locator('.awm-swipe-card').nth(1).getByRole('button',{name:'删除',exact:true}).click();await page.waitForFunction(()=>messages[0].swipes.length===3);await page.waitForFunction(()=>document.querySelectorAll('.awm-swipe-card').length===3);assert.ok(!await page.evaluate(()=>metadata.awmSwipeHistoryV1.items.some(i=>i.text==='second')));
- await page.getByRole('button',{name:'×',exact:true}).click();await page.locator('.swipe_right').click();assert.equal(await page.evaluate(()=>arrowClicks),1);
- await page.evaluate(async()=>{window.readBase=window.reads;window.slowRead=true;messages[0].mes='delay-start';messages[0].swipes[messages[0].swipe_id]='delay-start';await events.emit(types.MESSAGE_UPDATED,0);});await page.waitForFunction(()=>window.reads>window.readBase);
- await page.evaluate(async()=>{const m=messages[0];m.mes='delay-A';m.swipes[m.swipe_id]='delay-A';await events.emit(types.MESSAGE_UPDATED,0);m.mes='delay-B';m.swipes[m.swipe_id]='delay-B';await events.emit(types.MESSAGE_UPDATED,0);m.swipes.splice(1,1);m.swipe_info.splice(1,1);await events.emit(types.MESSAGE_SWIPE_DELETED,{messageId:0,swipeId:1});window.slowRead=false;});
- await page.waitForFunction(()=>disk[0].chat_metadata.awmSwipeHistoryV1.items.some(i=>i.text==='delay-A')&&disk[0].chat_metadata.awmSwipeHistoryV1.items.some(i=>i.text==='delay-B'));
- await page.evaluate(async()=>{const m=messages[0];m.swipes=['A','B','C','D'];m.swipe_info=m.swipes.map((_,i)=>({send_date:'rapid'+i,extra:{}}));m.swipe_id=0;m.mes='A';await events.emit(types.MESSAGE_UPDATED,0);m.swipes.splice(2,1);m.swipe_info.splice(2,1);await events.emit(types.MESSAGE_SWIPE_DELETED,{messageId:0,swipeId:2});m.swipes.splice(1,1);m.swipe_info.splice(1,1);await events.emit(types.MESSAGE_SWIPE_DELETED,{messageId:0,swipeId:1});});
- await page.waitForFunction(()=>{const items=disk[0].chat_metadata.awmSwipeHistoryV1.items;return items.some(x=>x.text==='B')&&items.some(x=>x.text==='C');});
- await page.locator('.swipes-counter').click();await page.getByRole('button',{name:/历史 · 3 天/}).click();await page.waitForSelector('.awm-swipe-card');const b=page.locator('.awm-swipe-card').filter({has:page.locator('summary',{hasText:/^B$/})});await b.getByRole('button',{name:'重新插入',exact:true}).click();await page.waitForFunction(()=>messages[0].swipes.includes('B'));assert.equal(await page.evaluate(()=>messages[0].mes),'A');
- const c=page.locator('.awm-swipe-card').filter({has:page.locator('summary',{hasText:/^C$/})});await c.getByRole('button',{name:'只保留此版本',exact:true}).click();await page.waitForFunction(()=>messages[0].swipes.length===1&&messages[0].mes==='C');assert.ok(await page.evaluate(()=>metadata.awmSwipeHistoryV1.items.every(i=>i.text==='C')));
- await page.getByRole('button',{name:/回复版本/}).click();await page.waitForFunction(()=>document.querySelectorAll('.awm-swipe-card').length===1);await page.setViewportSize({width:390,height:850});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
- await page.getByRole('button',{name:'×',exact:true}).click();await page.evaluate(()=>{document.querySelector('#chat .swipes-counter').outerHTML='<span class="swipes-counter"><span>1/1</span></span>';});await page.waitForFunction(()=>document.querySelector('.swipes-counter').getAttribute('role')==='button');await page.locator('.swipes-counter').press('Enter');await page.waitForSelector('#awm-swipe-manager');
- await page.evaluate(()=>events.emit(types.CHAT_CHANGED));assert.equal(await page.locator('#awm-swipe-manager').count(),0);await page.waitForTimeout(150);
- await page.evaluate(async()=>{
-  const message=messages[0];message.mes='当前正文';message.swipes=['当前正文'];
-  metadata.awmSwipeHistoryV1.items.push({id:'old-version',messageId:message._awmSwipeId,sourceVersion:1,deletedAt:Date.now(),text:'本楼已覆盖的正文'});
-  messages.push({mes:'其他楼层正文',is_user:false,swipes:['其他楼层正文']});
-  ctx.characters[0].chat='小剧场·其他聊天文件';
-  document.querySelector('.swipes-counter').style.display='none';
-  await events.emit(types.MESSAGE_UPDATED,0);
- });
- await page.locator('.awm-swipe-history-entry').click();await page.waitForSelector('#awm-swipe-manager .awm-swipe-card');
- const all=await page.locator('.awm-swipe-list').textContent();
- assert.match(all,/当前正文/);assert.match(all,/本楼已覆盖的正文/);assert.doesNotMatch(all,/其他楼层|小剧场/);
- await page.evaluate(()=>api.applySwipeManager(false));assert.equal(await page.locator('.swipes-counter').getAttribute('role'),null);assert.equal(await page.locator('.awm-swipe-history-entry').count(),0);
- await page.evaluate(()=>{document.querySelector('.swipes-counter').style.display='';});await page.locator('.swipes-counter').click();assert.equal(await page.locator('#awm-swipe-manager').count(),0);assert.deepEqual(errors,[]);assert.deepEqual(await page.evaluate(()=>notices.filter(t=>t.includes('失败')||t.includes('未完成')||t.includes('停止'))),[]);
- console.log('PASS: closed-panel overwrite/native rapid capture; native counter opens safe vertical cards; restore/select metadata; cancel/delete current+history; keep historical only; arrows preserved; keyboard/mobile/cleanup. Browser fixture only.');
-}finally{await browser.close();}})().catch(error=>{console.error(error);process.exitCode=1;});
+const repo = process.env.AWM_REPO || path.resolve(__dirname, '../..');
+const model = `
+    export const captureSwipeTarget = id => ({message:messages[id], id, owner:{file:chatId}});
+    export const listSwipeVersions = async target => {
+        if (target.owner.file !== chatId || messages[target.id] !== target.message) throw Error('聊天已切换');
+        const m = target.message;
+        return {messageId:target.id, versions:m.swipes.map((text,index)=>({text,index,current:index===m.swipe_id})),
+            history: structuredClone(archives[target.id]).filter(a=>!m.swipes.includes(a.text))};
+    };
+    export const assertSwipeTarget = target => ({message:target.message, id:target.id});
+    export const deleteSwipeVersion = async (target,index,text) => {
+        if(target.message.swipes[index]!==text)throw Error('所选分支已变化');
+        target.message.swipes.splice(index,1);
+        archives[target.id]=archives[target.id].filter(a=>a.text!==text);
+    };
+    export const deleteHistoricalSwipe = async (target,id) => {
+        archives[target.id]=archives[target.id].filter(a=>a.id!==id);
+    };
+    export const importSwipeBackups = async target => {
+        backupReads++;archives[target.id].push({id:'backup',sourceVersion:11,text:'经备份找回的不同正文'});return {added:1,failed:0};
+    };
+    export const readSwipeOwnerChat = async () => {
+        if(noReadBack)throw Error('模拟回读失败');
+        return {messages:disk};
+    };
+    export const pruneSwipeHistory = async () => { inventoryReads++; };
+    export const observeSwipeVersions = () => false, resetSwipeObservation=()=>{},beginSwipeRegeneration=()=>{},endSwipeRegeneration=()=>{};
+    export const persistCapturedSwipeHistory = async()=>{};
+`;
+const script = `
+    export const chat=messages, event_types=types, eventSource=events, getCurrentChatId=()=>chatId;
+    export const addOneMessage=()=>renders++;
+    export const saveChatConditional=async()=>{disk=structuredClone(messages);};
+`;
+
+(async () => {
+    const browser = await chromium.launch({executablePath:process.env.AWM_CHROME||undefined, headless:true});
+    try {
+        const page = await browser.newPage({viewport:{width:1170,height:820},hasTouch:true});
+        const errors = [];
+        page.on('pageerror',error=>errors.push(error.message));
+        await page.route('http://swipe.test/**',route=>{
+            const file = new URL(route.request().url()).pathname;
+            let body, contentType='text/javascript';
+            if (file==='/script.js') body=script;
+            else if (file==='/tools-src/swipe-history.js') body=model;
+            else if (file==='/scripts/popup.js') body='export const POPUP_TYPE={CONFIRM:1};export const callGenericPopup=async()=>confirmed;';
+            else if (file.startsWith('/tools-src/')) body=fs.readFileSync(repo+file,'utf8');
+            else {
+                contentType='text/html; charset=utf-8';
+                body='<style>.swipes-counter{display:none}body{font:16px sans-serif}</style><div id="chat"><div class="mes" mesid="0"><div class="mes_block"><button class="swipe_right">原生箭头</button><span class="swipes-counter">1/3</span></div></div><div class="mes" mesid="1"><div class="mes_block"></div></div></div>';
+            }
+            return route.fulfill({body,contentType});
+        });
+        await page.goto('http://swipe.test/');
+        await page.evaluate(async()=>{
+            window.original='她缓缓地说：“明晚见”。\n'+('她随后向南走。'.repeat(60));
+            window.messages=[
+                {name:'角色',mes:original,swipe_id:0,swipes:[original,original.replace('缓缓地','缓缓'),original.replace('明晚','明早')]},
+                {name:'角色',mes:'第二楼的内容',swipe_id:0,swipes:['第二楼的内容']},
+            ];
+            window.archives=[[{id:'old',sourceVersion:5,text:'第一楼已删除的完整版本。\n'+('很久以前的故事。'.repeat(50))}],[]];
+            window.renders=0;window.inventoryReads=0;window.backupReads=0;window.noReadBack=false;window.confirmed=true;window.chatId='a';window.disk=[];
+            window.types={CHAT_CHANGED:'changed',MESSAGE_RECEIVED:'received',CHARACTER_MESSAGE_RENDERED:'rendered'};
+            const listeners=new Map();
+            window.events={on:(k,fn)=>{if(!listeners.has(k))listeners.set(k,new Set());listeners.get(k).add(fn);},removeListener:(k,fn)=>listeners.get(k)?.delete(fn),emit:async(k,...args)=>{for(const fn of listeners.get(k)||[])await fn(...args);}};
+            window.ctx={chat:messages,characterId:0,characters:[{avatar:'char.png',chat:'a',name:'角色',first_mes:'卡内开场白'}],getCurrentChatId:()=>chatId,eventSource:events,eventTypes:types};
+            window.SillyTavern={getContext:()=>ctx};window.logs=[];window.toastr={error:message=>logs.push(message)};
+            Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>window.clipboardText=text}});
+            window.arrows=0;document.querySelector('.swipe_right').onclick=()=>arrows++;
+            window.api=await import('/tools-src/swipe-manager.js');api.applySwipeManager(true);
+        });
+        await page.locator('.swipe_right').click();
+        assert.equal(await page.evaluate(()=>arrows),1,'native arrow behavior remains');
+        const floor0=page.locator('.mes[mesid="0"] .awm-swipe-history-entry');
+        await floor0.click();
+        const search=page.getByRole('searchbox',{name:'搜索分支'});
+        const cards=page.locator('.awm-swipe-card');
+        await cards.first().waitFor();
+        assert.equal(await cards.count(),3,'similar cosmetic changes combine, substantive timing change stays');
+        assert.match(await cards.first().textContent(),/相近版本 2 条/);
+        assert.equal(await page.evaluate(()=>backupReads),0,'opening panel never triggers backup download');
+        await search.fill('完整版本');
+        assert.equal(await cards.count(),1);
+        await cards.first().locator('summary').click();
+        const text=await page.evaluate(()=>archives[0][0].text);
+        assert.equal(await cards.first().locator('pre').textContent(),text);
+        await cards.first().getByRole('button',{name:'复制',exact:true}).click();
+        assert.equal(await page.evaluate(()=>clipboardText),text);
+        await page.evaluate(()=>noReadBack=true);
+        await cards.first().getByRole('button',{name:'插入当前聊天',exact:true}).click();
+        await page.getByRole('status').getByText('模拟回读失败').waitFor();
+        await page.evaluate(()=>noReadBack=false);
+        await cards.first().getByRole('button',{name:'插入当前聊天',exact:true}).click();
+        await page.getByRole('status').getByText('已将完整原文插入当前聊天').waitFor();
+        assert.equal(await page.evaluate(()=>renders),1,'retry readback must not append another message');
+        assert.equal(await page.evaluate(()=>disk[2].mes),text);
+        assert.equal(await page.evaluate(()=>disk[0].mes===original),true);
+        await cards.first().getByRole('button',{name:'删除',exact:true}).click();
+        await page.getByRole('status').getByText('已删除指定分支').waitFor();
+        await page.getByText('没有匹配结果').waitFor();
+        await search.fill('');
+        await cards.first().waitFor();
+        await page.getByRole('button',{name:'查找备份'}).click();
+        await page.getByText(/经备份找回的不同正文/).first().waitFor();
+        assert.equal(await page.evaluate(()=>backupReads),1);
+        await page.getByRole('tab',{name:'开场白'}).click();
+        assert.equal(await page.getByText(/备份找回/).count(),0);
+        assert.equal(await page.getByRole('button',{name:'查找备份'}).count(),0);
+        await page.setViewportSize({width:390,height:800});
+        assert.equal(await page.locator('#awm-swipe-manager').evaluate(el=>el.getBoundingClientRect().width <= innerWidth),true);
+        await page.getByRole('button',{name:'关闭',exact:true}).click();
+        await page.locator('.mes[mesid="1"] .awm-swipe-history-entry').click();
+        await page.getByText('第二楼的内容',{exact:true}).first().waitFor();
+        assert.equal(await page.getByText(/明晚见|备份找回/).count(),0,'the other floor never shares branches');
+        await page.evaluate(()=>{chatId='b';return events.emit('changed');});
+        assert.equal(await page.locator('#awm-swipe-manager').count(),0);
+        await page.evaluate(()=>api.applySwipeManager(false));
+        assert.equal(await page.locator('.awm-swipe-history-entry').count(),0);
+        assert.deepEqual(errors,[]);
+        console.log('PASS: floor targeting, default Tab, display-only dedupe, full preview/copy/append and idempotent retry, UI deletion, explicit backup search, touch sizing and cleanup');
+    } finally {
+        await browser.close();
+    }
+})().catch(error=>{console.error(error);process.exitCode=1;});

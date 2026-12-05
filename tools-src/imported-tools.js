@@ -1,14 +1,14 @@
 import {settings,saveExtensionSettings} from './upstream/features/state.js';
 import {createScriptScope} from './script-scope.js';
 import {boundMaskTargets,mountCuMaskBinding} from './mask-bindings.js';
+import {openReplyDialog} from './branch-dialog.js';
 let greeting=null,mask=null,maskHost=null,maskStarting=null,maskGeneration=0;
 const icons=[new URL('../vendor/mask-idle.png',import.meta.url).href,new URL('../vendor/mask-active.png',import.meta.url).href];globalThis.__awmMaskIcons=icons;
 const sourceUrl=name=>new URL('../vendor/'+name,import.meta.url).href;
-let greetingStarting=null,greetingGeneration=0;
-globalThis.__awmOpenGreetingPicker=()=>{if(!greeting)throw Error('开场白跳转尚未启用');return greeting.api.openPicker();};
-function mountGreetingEntry(api){
+globalThis.__awmOpenGreetingPicker=()=>{if(!greeting)throw Error('分支与开场白尚未启用');return openReplyDialog();};
+function mountGreetingEntry(){
  const entry=document.createElement('div');entry.id='awm-greeting-entry';
- const button=document.createElement('button');button.type='button';button.id='awm-greeting-add';button.textContent='＋';button.title='开场白';button.setAttribute('aria-label','开场白');
+ const button=document.createElement('button');button.type='button';button.id='awm-greeting-add';button.textContent='＋';button.title='分支与开场白';button.setAttribute('aria-label','分支与开场白');
  entry.append(button);
  const style=document.createElement('style');style.id='awm-greeting-entry-style';style.textContent=`
  #awm-greeting-entry{display:flex;flex:0 0 auto;justify-content:center;align-items:center;width:100%;padding:10px 0 14px;clear:both}
@@ -18,7 +18,7 @@ function mountGreetingEntry(api){
  document.head.append(style);
  let stopped=false,scheduled=false,opening=false,watchedChat=null,watchedParent=null,watchedSlot=null;
  const context=()=>globalThis.SillyTavern?.getContext?.()||{};
- const selectedCharacter=()=>{const ctx=context(),id=ctx.characterId??ctx.character_id;return !ctx.groupId&&id!==null&&id!==undefined&&id!==''?ctx.characters?.[id]:null;};
+ const hasChat=()=>{const ctx=context(),id=ctx.characterId??ctx.character_id;return ctx.groupId||ctx.characters?.[id];};
  const observer=new MutationObserver(()=>schedule());
  function refresh(){
   if(stopped)return;
@@ -31,11 +31,11 @@ function mountGreetingEntry(api){
    if(slot&&slot!==chat)observer.observe(slot,{childList:true});
    watchedChat=chat;watchedParent=parent;watchedSlot=slot;
   }
-  if(!chat||!selectedCharacter()){entry.remove();return;}
+  if(!chat||!hasChat()){entry.remove();return;}
   if(slot.lastElementChild!==entry)slot.append(entry);
  }
  function schedule(){if(stopped||scheduled)return;scheduled=true;queueMicrotask(()=>{scheduled=false;refresh();});}
- button.onclick=async()=>{if(stopped||opening)return;opening=true;button.disabled=true;try{await api.openPicker();}catch(error){globalThis.toastr?.error?.(error.message||'开场白列表打开失败');}finally{opening=false;button.disabled=false;}};
+ button.onclick=async()=>{if(stopped||opening)return;opening=true;try{await openReplyDialog();}catch(error){console.warn('[鱼板面] 分支与开场白打开失败',error.message);globalThis.toastr?.error?.(error.message||'分支与开场白打开失败');}finally{opening=false;}};
  const source=context().eventSource,types=context().eventTypes||{};
  const events=[types.CHAT_CHANGED,types.CHARACTER_DELETED,types.CHARACTER_EDITED,types.APP_READY].filter(Boolean);
  for(const event of events)source?.on?.(event,schedule);
@@ -44,21 +44,12 @@ function mountGreetingEntry(api){
 }
 export async function applyGreetingManager(enabled){
  if(!enabled){
-  greetingGeneration++;const owned=greeting;greeting=null;
-  if(owned){owned.detach();try{await owned.api.dispose();}finally{owned.scope.dispose();}}
+  greeting?.();
+  greeting=null;
   return;
  }
  if(greeting)return;
- if(greetingStarting)return greetingStarting;
- const generation=greetingGeneration;
- greetingStarting=(async()=>{
-  if(document.getElementById('greeting-jumper-css-V9-0'))throw Error('独立开场白脚本已运行，请先关闭原脚本再启用内置版');
-  const module=await import(sourceUrl('greeting-manager.js'));if(generation!==greetingGeneration)return;
-  const scope=createScriptScope();let api,detach;
-  try{api=module.createGreetingManager({...scope.env});detach=mountGreetingEntry(api);greeting={api,scope,detach};}
-  catch(error){detach?.();try{await api?.dispose();}finally{scope.dispose();}throw error;}
- })();
- try{await greetingStarting;}finally{greetingStarting=null;}
+ greeting=mountGreetingEntry();
 }
 function updateIcon(){const active=mask?.api.active()===true;const launcher=document.querySelector('[data-awm-launcher]')||document.getElementById('awm-launcher-v54');const image=launcher?.querySelector('img');if(image)image.src=icons[active?1:0];if(launcher){launcher.dataset.maskActive=String(active);launcher.setAttribute('aria-pressed',String(active));}}
 export async function applyMaskHelper(enabled){

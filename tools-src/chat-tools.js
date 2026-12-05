@@ -44,7 +44,7 @@ export function startChatTools(settings,save,applySetting=async()=>{}) {
  };
  syncVisibility();
  const isWhiteOwned=()=>Boolean(globalThis.__baiBaiToolkitExtensionInstalled);
- const localKeys=new Set(['showModelInChat','historyManagerEnabled','greetingManagerEnabled','homeChatGroupingEnabled','maskHelperEnabled']);
+ const localKeys=new Set(['showModelInChat','historyManagerEnabled','greetingManagerEnabled','homeChatGroupingEnabled','maskHelperEnabled','worldInfoSearchReplaceEnabled','worldInfoMobileLayoutEnabled']);
  const bound=new WeakSet();
  const bind=()=>{
   syncVisibility();update();

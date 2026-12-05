@@ -55,7 +55,7 @@ async function applySetting(key){
  }
  if(key==='homeChatGroupingEnabled'){applyHomeGroups(settings.homeChatGroupingEnabled===true);return;}
  if(key==='maskHelperEnabled'){await applyMaskHelper(settings.maskHelperEnabled===true);return;}
- if(key==='worldInfoSearchReplaceEnabled'){refreshNativeWorldbookTools();return;}
+ if(key==='worldInfoSearchReplaceEnabled'||key==='worldInfoMobileLayoutEnabled'){refreshNativeWorldbookTools();return;}
  if(isWhiteOwned())return;
  const preset=key==='presetGroupingEnabled'||key==='presetTokenCountEnabled';
  if(preset){

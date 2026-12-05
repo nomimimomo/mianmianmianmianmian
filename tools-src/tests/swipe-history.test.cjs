@@ -1,41 +1,182 @@
-const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
-const source=process.argv[2]||path.resolve(__dirname,'../swipe-history.js');
-async function setup(){
- const state={file:'chat-a',generating:false,fail:false,saves:[],renders:0,metadata:{integrity:'native'},messages:[{name:'Char',is_user:false,mes:'third',swipe_id:2,swipes:['first','second','third'],swipe_info:[{send_date:'d1',gen_started:'g1',gen_finished:'f1',extra:{model:'one',token_count:10}},{send_date:'d2',extra:{model:'two'}},{send_date:'d3',extra:{model:'three'}}],send_date:'d3',extra:{model:'three'}}]};
- let disk=[{chat_metadata:structuredClone(state.metadata)},...structuredClone(state.messages)],nextId=0;
- const context=vm.createContext({console,setTimeout,Date,Math,JSON,crypto:{randomUUID:()=> 'uuid-'+(++nextId)},SillyTavern:{getContext:()=>({chat:state.messages,chatMetadata:state.metadata,characterId:0,characters:[{avatar:'c.png',name:'Char',chat:state.file}],getCurrentChatId:()=>state.file,getRequestHeaders:()=>({'Content-Type':'application/json'}),isGenerating:()=>state.generating})},fetch:async()=>({ok:true,status:200,json:async()=>{if(state.readGate)await state.readGate;return structuredClone(disk);}})});
- const core={getCurrentChatId:()=>state.file,isGenerating:()=>state.generating,saveChatConditional:async()=>{const data=[{chat_metadata:structuredClone(state.metadata)},...structuredClone(state.messages)];state.saves.push(data);if(!state.fail)disk=data;},updateMessageBlock:()=>state.renders++};
- const module=new vm.SourceTextModule(fs.readFileSync(source,'utf8'),{context});await module.link(()=>new vm.SyntheticModule(Object.keys(core),function(){for(const [key,value]of Object.entries(core))this.setExport(key,value);},{context}));await module.evaluate();const api=module.namespace;api.observeSwipeVersions();await api.persistCapturedSwipeHistory(api.captureSwipeTarget(0));return {api,state,target:()=>api.captureSwipeTarget(0),disk:()=>disk};
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+const {createHash}=require('node:crypto');
+const {test}=require('node:test');
+const root=path.resolve(__dirname,'..');
+
+const clone=structuredClone;
+const firstReply=()=>({name:'角色',mes:'third',swipes:['first','second','third'],swipe_id:2,send_date:'d3',
+    swipe_info:[{send_date:'d1',extra:{token_count:10}},{send_date:'d2'},{send_date:'d3'}]});
+const response=(body,status=200)=>({ok:status<400,status,json:async()=>clone(body),text:async()=>body});
+const jsonl=rows=>rows.map(row=>JSON.stringify(row)).join('\n');
+const backupA='chat_c_20261201-100101.jsonl',backupB='chat_c_20261202-100101.jsonl';
+
+async function setup(existing={}) {
+    const state={file:'A',generating:false,fail:false,failStore:false,reads:0,metadata:{integrity:'per-chat'},
+        messages:[firstReply()],files:new Map(),backups:new Map(),...existing};
+    let disk=existing.disk||[{chat_metadata:clone(state.metadata)},...clone(state.messages)], nextId=0;
+    const getContext=()=>({chat:state.messages,chatMetadata:state.metadata,characterId:0,
+        characters:[{avatar:'c.png',name:'角色',chat:state.file}],getCurrentChatId:()=>state.file,
+        getRequestHeaders:()=>({'Content-Type':'application/json'}),isGenerating:()=>state.generating});
+    const native={
+        getCurrentChatId:()=>state.file,isGenerating:()=>state.generating,
+        saveChatConditional:async()=>{if(!state.fail)disk=[{chat_metadata:clone(state.metadata)},...clone(state.messages)];},
+        updateMessageBlock:()=>{},
+    };
+    const context=vm.createContext({console,setTimeout,TextEncoder,TextDecoder,btoa,Event,crypto:{randomUUID:()=>state.file+'-uuid-'+(++nextId)},
+        SillyTavern:{getContext},fetch:async(url,options)=>{
+            const record=options?.body?JSON.parse(options.body):null;
+            if(url==='/api/chats/get')return response(disk);
+            if(url.startsWith('/user/files/')){
+                const name=url.split('/').at(-1);
+                return state.files.has(name)?response(state.files.get(name)):response(null,404);
+            }
+            if(url==='/api/files/upload'){
+                if(state.failStore)return response(null,500);
+                state.files.set(record.name,JSON.parse(Buffer.from(record.data,'base64').toString('utf8')));
+                return response({path:'/user/files/'+record.name});
+            }
+            if(url==='/api/backups/chat/get')return response([...state.backups].map(([name,text])=>({file_name:name,file_size:text.length})));
+            if(url==='/api/backups/chat/download'){
+                state.reads++;
+                if(state.failedBackup===record.name)return response(null,500);
+                const raw=state.backups.get(record.name);
+                return response(raw,raw===undefined?404:200);
+            }
+            throw Error('Unexpected request '+url);
+        }});
+    const cache=new Map();
+    const synthetic=(identifier,value)=>new vm.SyntheticModule(Object.keys(value),function(){
+        for(const [key,data] of Object.entries(value))this.setExport(key,data);
+    },{context,identifier});
+    function load(identifier){
+        if(cache.has(identifier))return cache.get(identifier);
+        let module;
+        if(identifier==='/script.js')module=synthetic(identifier,native);
+        else if(identifier==='/scripts/utils.js')module=synthetic(identifier,{getStringHash:(text,seed)=>parseInt(createHash('sha256').update(seed+':'+text).digest('hex').slice(0,11),16)});
+        else if(identifier.endsWith('/backup-restore.js'))module=synthetic(identifier,{parseBackupChat(text){const [header,...messages]=text.split('\n').map(x=>JSON.parse(x));return {header,messages};}});
+        else module=new vm.SourceTextModule(fs.readFileSync(identifier,'utf8'),{context,identifier});
+        cache.set(identifier,module);
+        return module;
+    }
+    const module=load(path.join(root,'swipe-history.js'));
+    await module.link((specifier,parent)=>load(specifier.startsWith('.')?path.resolve(path.dirname(parent.identifier),specifier):specifier));
+    await module.evaluate();
+    const api=module.namespace,target=(id=0)=>api.captureSwipeTarget(id);
+    api.observeSwipeVersions();
+    await api.persistCapturedSwipeHistory(target());
+    return {state,api,target,disk:()=>disk,saveNative:native.saveChatConditional};
 }
-function replace(s,text){const m=s.messages[0];m.mes=text;m.swipes[m.swipe_id]=text;}
-(async()=>{
- const normal=await setup(),a=normal.api,t=normal.target(),m=normal.state.messages[0];
- assert.equal((await a.listSwipeVersions(t)).history.length,0,'current snapshots are not duplicated as history');
- await a.deleteSwipeVersion(t,1,'second');assert.deepEqual(Array.from(m.swipes),['first','third']);assert.equal(m.mes,'third');assert.equal(m.extra.model,'three');assert.ok(!normal.state.metadata.awmSwipeHistoryV1.items.some(i=>i.text==='second'),'plugin delete clears server history too');
- a.observeSwipeVersions();assert.ok(!normal.state.metadata.awmSwipeHistoryV1.items.some(i=>i.text==='second'),'rescan cannot resurrect explicitly deleted text');
- // Overwrites/new versions are captured with the management window absent.
- replace(normal.state,'edited third');a.observeSwipeVersions();let history=(await a.listSwipeVersions(t)).history;assert.ok(history.some(i=>i.text==='third'));
- const record=history.find(i=>i.text==='third');await a.restoreSwipeVersion(t,record.id);assert.deepEqual(Array.from(m.swipes),['first','edited third','third']);assert.equal(m.mes,'edited third');assert.equal(m.swipe_info[2].extra.model,'three');await a.restoreSwipeVersion(t,record.id);assert.equal(m.swipes.filter(x=>x==='third').length,1,'same restore is idempotent');
- // Native removal is emitted with stale mes. Both rapid removals survive.
- const native=await setup(),nt=native.target(),nm=nt.message;nm.swipes.splice(2,1);nm.swipe_info.splice(2,1);nm.swipe_id=1;native.api.observeSwipeVersions({rawMessage:nm});nm.swipes.splice(0,1);nm.swipe_info.splice(0,1);nm.swipe_id=0;native.api.observeSwipeVersions({rawMessage:nm});nm.mes='second';nm.extra={model:'two'};native.api.observeSwipeVersions();await native.api.persistCapturedSwipeHistory(nt);
- assert.deepEqual(Array.from((await native.api.listSwipeVersions(nt)).history,i=>i.text).sort(),['first','third']);assert.ok(native.disk()[0].chat_metadata.awmSwipeHistoryV1.items.some(i=>i.text==='third'));
- // Selecting a historical version inserts it and synchronizes all version metadata.
- const first=(await native.api.listSwipeVersions(nt)).history.find(i=>i.text==='first');await native.api.restoreSwipeVersion(nt,first.id,{select:true});assert.equal(nm.mes,'first');assert.equal(nm.send_date,'d1');assert.equal(nm.extra.token_count,10);assert.equal(nm.gen_started,'g1');assert.equal(nm.gen_finished,'f1');
- // Keep only a historical version: safe restore plus deletion of every other record.
- const third=(await native.api.listSwipeVersions(nt)).history.find(i=>i.text==='third');await native.api.keepOnlySwipeVersion(nt,{recordId:third.id});assert.deepEqual(Array.from(nm.swipes),['third']);native.api.observeSwipeVersions();assert.ok(native.state.metadata.awmSwipeHistoryV1.items.every(i=>i.text==='third'));assert.equal((await native.api.listSwipeVersions(nt)).history.length,0);
- const keep=await setup();await keep.api.keepOnlySwipeVersion(keep.target(),{index:0,text:'first'});keep.api.observeSwipeVersions();assert.deepEqual(Array.from(keep.state.messages[0].swipes),['first']);assert.ok(keep.state.metadata.awmSwipeHistoryV1.items.every(i=>i.text==='first'));
- const remove=await setup();replace(remove.state,'new');remove.api.observeSwipeVersions();const removed=(await remove.api.listSwipeVersions(remove.target())).history[0];await remove.api.deleteHistoricalSwipe(remove.target(),removed.id);remove.api.observeSwipeVersions();assert.ok(!(await remove.api.listSwipeVersions(remove.target())).history.some(i=>i.text===removed.text));
- // Failure rolls back both current version and its history, without success reporting.
- const failed=await setup(),before=JSON.stringify(failed.state.messages),oldHistory=JSON.stringify(failed.state.metadata.awmSwipeHistoryV1);failed.state.fail=true;await assert.rejects(()=>failed.api.deleteSwipeVersion(failed.target(),1),/未保存完整|回读不一致/);assert.equal(JSON.stringify(failed.state.messages),before);assert.equal(JSON.stringify(failed.state.metadata.awmSwipeHistoryV1),oldHistory);
- const slow=await setup();let release;slow.state.readGate=new Promise(done=>release=done);const saving=slow.api.persistCapturedSwipeHistory(slow.target());await new Promise(done=>setTimeout(done,0));replace(slow.state,'while saving A');slow.api.observeSwipeVersions();replace(slow.state,'while saving B');slow.api.observeSwipeVersions();assert.ok(slow.state.metadata.awmSwipeHistoryV1.items.some(i=>i.text==='while saving A'));release();await saving;slow.state.readGate=null;await slow.api.persistCapturedSwipeHistory(slow.target());assert.ok(slow.disk()[0].chat_metadata.awmSwipeHistoryV1.items.some(i=>i.text==='while saving A'),'overwrites during delayed readback are captured and saved by next queued flush');
- const expiration=await setup();expiration.state.metadata.awmSwipeHistoryV1.items.push({id:'expired',deletedAt:Date.now()-72*36e5-1,messageId:expiration.target().message._awmSwipeId,text:'expired'});await expiration.api.pruneSwipeHistory();assert.ok(!expiration.disk()[0].chat_metadata.awmSwipeHistoryV1.items.some(i=>i.id==='expired'));await assert.rejects(()=>expiration.api.restoreSwipeVersion(expiration.target(),'expired'),/找不到/);
- const shift=await setup(),st=shift.target();replace(shift.state,'new');shift.api.observeSwipeVersions();const old=(await shift.api.listSwipeVersions(st)).history[0];shift.state.messages.unshift({is_user:true,mes:'earlier'});await shift.api.restoreSwipeVersion(st,old.id);assert.ok(shift.state.messages[1].swipes.includes(old.text));assert.equal(shift.state.messages[0].swipes,undefined);shift.state.file='other';await assert.rejects(()=>shift.api.keepOnlySwipeVersion(st,{index:0}),/聊天已切换/);
- const reload=await setup();replace(reload.state,'updated');reload.api.observeSwipeVersions();const ri=(await reload.api.listSwipeVersions(reload.target())).history[0];reload.state.messages[0]=structuredClone(reload.state.messages[0]);reload.api.resetSwipeObservation();await reload.api.restoreSwipeVersion(reload.target(),ri.id);assert.ok(reload.state.messages[0].swipes.includes(ri.text));
- const copied=await setup();replace(copied.state,'copied');copied.api.observeSwipeVersions();const ci=(await copied.api.listSwipeVersions(copied.target())).history[0];copied.state.messages.unshift(structuredClone(copied.state.messages[0]));copied.api.observeSwipeVersions();await assert.rejects(()=>copied.api.restoreSwipeVersion(copied.api.captureSwipeTarget(0),ci.id),/唯一历史/);await copied.api.restoreSwipeVersion(copied.api.captureSwipeTarget(1),ci.id);assert.ok(copied.state.messages[1].swipes.includes(ci.text),'observed original retains its own history when a copy is inserted before it');
- const active=await setup();active.state.generating=true;replace(active.state,'partial streaming');active.api.observeSwipeVersions();assert.ok(!active.state.metadata.awmSwipeHistoryV1.items.some(i=>i.text==='partial streaming'));await assert.rejects(()=>active.api.deleteSwipeVersion(active.target(),0),/生成结束/);active.state.generating=false;replace(active.state,'complete');active.api.observeSwipeVersions();assert.ok(active.state.metadata.awmSwipeHistoryV1.items.some(i=>i.text==='complete'));
- // Native regenerate removes/replaces the message object. Only its proven generation
- // transaction may transfer the stable id; ordinary floor reuse must not inherit it.
- const regen=await setup(),id=regen.target().message._awmSwipeId;regen.api.beginSwipeRegeneration('regenerate',{},false);regen.state.messages.pop();regen.api.observeSwipeVersions();regen.state.messages.push({is_user:false,name:'Char',mes:'regenerated',extra:{}});regen.api.observeSwipeVersions();regen.api.endSwipeRegeneration();assert.equal(regen.target().message._awmSwipeId,id);assert.equal((await regen.api.listSwipeVersions(regen.target())).history.length,3);
- const ordinary=await setup(),oi=ordinary.target().message._awmSwipeId;ordinary.state.messages[0]={is_user:false,name:'Char',mes:'ordinary replacement',extra:{}};ordinary.api.observeSwipeVersions();assert.notEqual(ordinary.target().message._awmSwipeId,oi);assert.equal((await ordinary.api.listSwipeVersions(ordinary.target())).history.length,0);
- console.log('PASS: server-only72h complete version capture; overwrite/native rapid deletion; regeneration object replacement; explicit deletion/keep-only no resurrection; restore/select metadata; expiry; failed-save rollback; chat/floor/reload/copy guards; streaming/generation guard');
-})().catch(error=>{console.error(error);process.exitCode=1;});
+
+const texts = async ({api,target},id=0) => Array.from((await api.listSwipeVersions(target(id))).history,row=>row.text).sort();
+const save = ({api,target}) => api.persistCapturedSwipeHistory(target());
+function edit({state,api},text){
+    const m=state.messages[0];m.mes=text;m.swipes[m.swipe_id]=text;api.observeSwipeVersions({messageId:0});
+}
+function backup(test,variants,integrity='per-chat'){
+    return jsonl([{chat_metadata:{integrity}},{...test.state.messages[0],mes:variants[0],swipes:variants,swipe_id:0}]);
+}
+
+test('native delete/overwrite survives reload; explicit native and history deletions never come back from backups',async()=>{
+    const t=await setup(),{api,state,target}=t;
+    const m=state.messages[0],identity=target();
+    m.swipes.splice(2,1);m.swipe_info.pop();m.swipe_id=1;
+    api.observeSwipeVersions({rawMessage:m});
+    m.swipes.splice(0,1);m.swipe_info.shift();m.swipe_id=0;
+    api.observeSwipeVersions({rawMessage:m});
+    m.mes='second';api.observeSwipeVersions({messageId:0});
+    edit(t,'new second');
+    await save(t);
+    await t.saveNative();
+    assert.deepEqual(await texts(t),['first','second','third']);
+    assert.equal(t.disk()[0].chat_metadata.awmSwipeHistoryV1,undefined,'history is in server plugin file, not a chat backup');
+    const reloaded=await setup({messages:clone(t.disk().slice(1)),metadata:clone(t.disk()[0].chat_metadata),files:state.files});
+    assert.deepEqual(await texts(reloaded),['first','second','third']);
+    const record=(await api.listSwipeVersions(identity)).history.find(item=>item.text==='third');
+    await api.deleteHistoricalSwipe(identity,record.id);
+    m.swipes.push('live variant');m.swipe_info.push({});
+    api.observeSwipeVersions({messageId:0});
+    await api.deleteSwipeVersion(identity,1,'live variant');
+    state.backups.set(backupA,backup(t,['third','live variant','found later']));
+    assert.equal((await api.importSwipeBackups(identity)).added,1);
+    assert.deepEqual(await texts(t),['first','found later','second']);
+    assert.equal(state.backups.size,1);
+    assert.deepEqual(Array.from(m.swipes),['new second']);
+});
+
+test('backup matching never crosses chat identity, removal needs all sources, and list never scans',async()=>{
+    const t=await setup(),{api,state,target}=t;
+    const other='chat_c_20261203-100101.jsonl';
+    state.backups.set(backupA,backup(t,['first','recoverable']));
+    state.backups.set(backupB,backup(t,['first','recoverable']));
+    state.backups.set(other,backup(t,['first','foreign file'],'other-chat'));
+    await texts(t);
+    assert.equal(state.reads,0);
+    assert.equal((await api.importSwipeBackups(target())).added,1);
+    assert.deepEqual(await texts(t),['recoverable']);
+    const reads=state.reads;
+    await texts(t);
+    assert.equal(state.reads,reads);
+    state.backups.delete(backupA);
+    await api.pruneSwipeHistory();
+    assert.deepEqual(await texts(t),['recoverable']);
+    state.backups.delete(backupB);
+    state.failedBackup=other;
+    state.backups.set(other,backup(t,['first','foreign but unreadable'],'other-chat'));
+    await api.pruneSwipeHistory();
+    assert.deepEqual(await texts(t),['recoverable'],'failed inspection cannot prove a branch no longer has a source');
+    state.failedBackup=null;
+    state.backups.delete(other);
+    await api.pruneSwipeHistory();
+    assert.deepEqual(await texts(t),[]);
+    assert.deepEqual(state.messages[0].swipes,['first','second','third']);
+});
+
+test('regenerate and edits preserve the original floor; save and identity failures do not touch another branch',async()=>{
+    const t=await setup(),{api,state,target}=t;
+    const old=target();
+    const id=old.message._awmSwipeId;
+    api.beginSwipeRegeneration('regenerate',{},false);
+    state.messages.pop();api.observeSwipeVersions();
+    state.messages.push({name:'角色',mes:'regenerated'});
+    api.observeSwipeVersions();
+    api.endSwipeRegeneration();
+    assert.equal(target().message._awmSwipeId,id);
+    assert.deepEqual(await texts(t),['first','second','third']);
+    const current=target();
+    state.messages.unshift({is_user:true,mes:'earlier'});
+    assert.equal(api.assertSwipeTarget(current).id,1);
+    assert.throws(()=>api.assertSwipeTarget(old),/楼层已删除/);
+    state.file='B';
+    await assert.rejects(()=>api.listSwipeVersions(current),/聊天已切换/);
+    const broken=await setup();
+    const before=clone(broken.state.messages[0].swipes);
+    broken.state.fail=true;
+    await assert.rejects(()=>broken.api.deleteSwipeVersion(broken.target(),1,'second'),/回读不一致/);
+    assert.deepEqual(Array.from(broken.state.messages[0].swipes),before);
+    broken.state.fail=false;
+    broken.state.failStore=true;
+    await assert.rejects(()=>broken.api.deleteSwipeVersion(broken.target(),1,'second'),/未能保存/);
+    assert.deepEqual(Array.from(broken.state.messages[0].swipes),before);
+});
+
+test('legacy snapshots migrate with no separate expiry',async()=>{
+    const row=firstReply();row._awmSwipeId='old-id';
+    const metadata={integrity:'per-chat',awmSwipeHistoryV1:{version:1,items:[
+        {id:'past',messageId:'old-id',sourceVersion:0,text:'older than 72h',deletedAt:Date.now()-100*3600000},
+    ]}};
+    const t=await setup({metadata,messages:[row]});
+    assert.deepEqual(await texts(t),['older than 72h']);
+    assert.equal(t.state.files.size,1);
+});
+
+test('legacy backups without an integrity field require an exact floor ID',async()=>{
+    const t=await setup({metadata:{}});
+    const row=t.state.messages[0];
+    t.state.backups.set(backupA,backup(t,['first','exact stable floor'],''));
+    t.state.backups.set(backupB,jsonl([{chat_metadata:{}},{...row,_awmSwipeId:undefined,mes:'first',swipes:['first','unproven']}]));
+    await t.api.importSwipeBackups(t.target());
+    assert.deepEqual(await texts(t),['exact stable floor']);
+});

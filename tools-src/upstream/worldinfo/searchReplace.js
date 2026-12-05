@@ -1,11 +1,12 @@
 import { callGenericPopup, POPUP_RESULT, POPUP_TYPE } from '@sillytavern/scripts/popup';
-import { resetScrollHeight } from '@sillytavern/scripts/utils';
-import { loadWorldInfo, saveWorldInfo, setWIOriginalDataValue, world_names } from '@sillytavern/scripts/world-info';
+import { getRequestHeaders } from '@sillytavern/script';
+import { loadWorldInfo, saveWorldInfo, setWIOriginalDataValue, showWorldEditor, worldInfoCache, world_names } from '@sillytavern/scripts/world-info';
 import { WORLD_INFO_SEARCH_REPLACE_PANEL_CLASS } from './constants.js';
 import { LOG_PREFIX, settings } from './state.js';
 // Independent of the retired list/grouping manager.
 const nativeSearchReplaceState={worldInfoSearchReplacePanel:null,worldInfoSearchReplaceHandlers:[],worldInfoSearchReplaceStats:null};
 const getWorldInfoVueListOptimizationState=()=>nativeSearchReplaceState;
+const savingBooks = new Set();
 
 function installWorldInfoSearchReplacePanel(state = getWorldInfoVueListOptimizationState()) {
     if (settings.worldInfoSearchReplaceEnabled !== true) {
@@ -14,29 +15,26 @@ function installWorldInfoSearchReplacePanel(state = getWorldInfoVueListOptimizat
     }
 
     const list = document.getElementById('world_popup_entries_list');
+    const editorSelect = document.getElementById('world_editor_select');
 
-    if (!(list instanceof HTMLElement)) {
+    if (!(list instanceof HTMLElement) || !(editorSelect instanceof HTMLSelectElement)) {
         return;
     }
 
     if (state.worldInfoSearchReplacePanel instanceof HTMLElement
         && state.worldInfoSearchReplacePanel.isConnected
-        && state.worldInfoSearchReplacePanel.nextElementSibling === list) {
+        && state.worldInfoSearchReplacePanel.parentElement === list.parentElement
+        && state.worldInfoSearchReplaceEditor === editorSelect) {
         return;
     }
 
     removeWorldInfoSearchReplacePanel(state);
 
-    const panel = document.createElement('div');
-    panel.className = `${WORLD_INFO_SEARCH_REPLACE_PANEL_CLASS} inline-drawer`;
-    const collapsed = true;
-    panel.dataset.collapsed = collapsed ? 'true' : 'false';
+    const panel = document.createElement('details');
+    panel.className = WORLD_INFO_SEARCH_REPLACE_PANEL_CLASS;
 
-    const header = document.createElement('div');
-    header.className = 'inline-drawer-toggle inline-drawer-header standoutHeader awm-compat-wi-search-replace-header';
-    header.tabIndex = 0;
-    header.role = 'button';
-    header.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    const header = document.createElement('summary');
+    header.className = 'standoutHeader awm-compat-wi-search-replace-header';
 
     const title = document.createElement('span');
     title.className = 'awm-compat-wi-search-replace-title';
@@ -44,17 +42,12 @@ function installWorldInfoSearchReplacePanel(state = getWorldInfoVueListOptimizat
 
     const summary = document.createElement('span');
     summary.className = 'awm-compat-wi-search-replace-summary';
-    summary.textContent = '';
+    summary.setAttribute('role', 'status');
 
-    const toggleIcon = document.createElement('div');
-    toggleIcon.className = `inline-drawer-icon fa-solid ${collapsed ? 'fa-circle-chevron-down down' : 'fa-circle-chevron-up up'}`;
-    toggleIcon.setAttribute('aria-hidden', 'true');
-
-    header.append(title, summary, toggleIcon);
+    header.append(title, summary);
 
     const body = document.createElement('div');
-    body.className = 'inline-drawer-content awm-compat-wi-search-replace-body';
-    body.style.display = collapsed ? 'none' : 'block';
+    body.className = 'awm-compat-wi-search-replace-body';
 
     const form = document.createElement('div');
     form.className = 'awm-compat-wi-search-replace-form';
@@ -63,12 +56,14 @@ function installWorldInfoSearchReplacePanel(state = getWorldInfoVueListOptimizat
     findInput.type = 'text';
     findInput.className = 'text_pole awm-compat-wi-search-replace-find';
     findInput.placeholder = '查找正文内容';
+    findInput.setAttribute('aria-label',findInput.placeholder);
     findInput.autocomplete = 'off';
 
     const replaceInput = document.createElement('input');
     replaceInput.type = 'text';
     replaceInput.className = 'text_pole awm-compat-wi-search-replace-replace';
     replaceInput.placeholder = '替换为';
+    replaceInput.setAttribute('aria-label',replaceInput.placeholder);
     replaceInput.autocomplete = 'off';
 
     const caseLabel = document.createElement('label');
@@ -101,8 +96,21 @@ function installWorldInfoSearchReplacePanel(state = getWorldInfoVueListOptimizat
     body.append(form);
     panel.append(header, body);
     list.before(panel);
+    if (!document.getElementById('awm-worldinfo-search-replace-style')) {
+        const style = document.createElement('style');
+        style.id = 'awm-worldinfo-search-replace-style';
+        style.textContent = `
+            .${WORLD_INFO_SEARCH_REPLACE_PANEL_CLASS}{min-width:0;max-width:100%;box-sizing:border-box;margin-block:5px}
+            .awm-compat-wi-search-replace-header{display:list-item;padding:5px;cursor:pointer;white-space:normal}
+            .awm-compat-wi-search-replace-summary{margin-inline-start:8px;overflow-wrap:anywhere}
+            .awm-compat-wi-search-replace-form{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:5px;min-width:0}
+            .awm-compat-wi-search-replace-find,.awm-compat-wi-search-replace-replace{flex:1 1 130px;min-width:0;margin:0}
+            .awm-compat-wi-search-replace-form .menu_button{width:auto;max-width:100%;margin:0;white-space:normal}
+        `;
+        document.head.append(style);
+    }
 
-    const controls = { panel, header, summary, toggleIcon, findInput, replaceInput, caseInput, commentInput, countButton, replaceButton };
+    const controls = { panel, summary, findInput, replaceInput, caseInput, commentInput, countButton, replaceButton, busy:false, selectionRevision:0 };
     const handlers = [];
     const addHandler = (target, eventName, handler) => {
         target.addEventListener(eventName, handler);
@@ -111,11 +119,14 @@ function installWorldInfoSearchReplacePanel(state = getWorldInfoVueListOptimizat
 
     const refreshControls = () => refreshWorldInfoSearchReplacePanelControls(state, controls);
 
-    addHandler(panel, 'inline-drawer-toggle', () => {
-        const nextCollapsed = toggleIcon.classList.contains('down');
-        panel.dataset.collapsed = nextCollapsed ? 'true' : 'false';
-        header.setAttribute('aria-expanded', nextCollapsed ? 'false' : 'true');
-    });
+    const selectionChanged = () => {
+        controls.selectionRevision++;
+        state.worldInfoSearchReplaceStats = null;
+        refreshControls();
+    };
+    const editorEvents = globalThis.jQuery?.(editorSelect);
+    if (editorEvents) editorEvents.on('change.awmWorldInfoSearchReplace', selectionChanged);
+    else addHandler(editorSelect, 'change', selectionChanged);
 
     addHandler(findInput, 'input', () => {
         state.worldInfoSearchReplaceStats = null;
@@ -138,6 +149,9 @@ function installWorldInfoSearchReplacePanel(state = getWorldInfoVueListOptimizat
 
     state.worldInfoSearchReplacePanel = panel;
     state.worldInfoSearchReplaceHandlers = handlers;
+    state.worldInfoSearchReplaceEditor = editorSelect;
+    state.worldInfoSearchReplaceDetach = () => editorEvents?.off('change.awmWorldInfoSearchReplace', selectionChanged);
+    console.debug(`${LOG_PREFIX} 世界书查找替换：入口已显示`);
     refreshControls();
 }
 
@@ -146,7 +160,11 @@ function removeWorldInfoSearchReplacePanel(state = getWorldInfoVueListOptimizati
         entry.target?.removeEventListener?.(entry.eventName, entry.handler);
     }
 
+    if (state.worldInfoSearchReplacePanel) console.debug(`${LOG_PREFIX} 世界书查找替换：入口已隐藏`);
     state.worldInfoSearchReplaceHandlers = [];
+    state.worldInfoSearchReplaceDetach?.();
+    state.worldInfoSearchReplaceDetach = null;
+    state.worldInfoSearchReplaceEditor = null;
     state.worldInfoSearchReplacePanel?.remove?.();
     state.worldInfoSearchReplacePanel = null;
     state.worldInfoSearchReplaceStats = null;
@@ -157,8 +175,7 @@ function refreshWorldInfoSearchReplacePanelControls(state, controls) {
     const hasQuery = findValue.length > 0;
     const worldName = getCurrentWorldInfoEditorName();
 
-    controls.countButton.disabled = !hasQuery;
-    controls.replaceButton.disabled = !hasQuery;
+    controls.countButton.disabled = controls.replaceButton.disabled = controls.busy || !hasQuery || !worldName;
 
     const stats = state.worldInfoSearchReplaceStats;
     if (hasQuery
@@ -172,10 +189,11 @@ function refreshWorldInfoSearchReplacePanelControls(state, controls) {
         return;
     }
 
-    controls.summary.textContent = '';
+    controls.summary.textContent = worldName ? '' : '请先选择世界书';
 }
 
 async function handleWorldInfoSearchReplaceCount(state, controls) {
+    if (controls.busy) return;
     const query = getWorldInfoSearchReplaceQuery(controls);
 
     if (!query) {
@@ -188,21 +206,25 @@ async function handleWorldInfoSearchReplaceCount(state, controls) {
 
     try {
         const stats = await getWorldInfoSearchReplaceStats(query);
+        if (!isCurrentSearch(controls, query)) return;
         state.worldInfoSearchReplaceStats = stats;
         refreshWorldInfoSearchReplacePanelControls(state, controls);
+        console.debug(`${LOG_PREFIX} 世界书查找替换：统计完成`,{entries:stats.matchedEntries,count:stats.replacementCount});
 
         if (stats.replacementCount === 0) {
             showWorldInfoSearchReplaceToast('warning', '没有找到匹配的正文内容。');
         }
     } catch (error) {
-        console.error(`${LOG_PREFIX} Failed to count World Info search matches`, error);
+        console.error(`${LOG_PREFIX} 世界书查找替换：统计失败`, error);
         showWorldInfoSearchReplaceToast('error', `统计失败：${error?.message || String(error)}`);
     } finally {
         setWorldInfoSearchReplaceBusy(controls, false);
+        refreshWorldInfoSearchReplacePanelControls(state, controls);
     }
 }
 
 async function handleWorldInfoSearchReplaceApply(state, controls) {
+    if (controls.busy) return;
     const query = getWorldInfoSearchReplaceQuery(controls);
 
     if (!query) {
@@ -215,6 +237,7 @@ async function handleWorldInfoSearchReplaceApply(state, controls) {
 
     try {
         const stats = await getWorldInfoSearchReplaceStats(query);
+        if (!isCurrentSearch(controls, query)) return;
         state.worldInfoSearchReplaceStats = stats;
         refreshWorldInfoSearchReplacePanelControls(state, controls);
 
@@ -224,20 +247,34 @@ async function handleWorldInfoSearchReplaceApply(state, controls) {
         }
 
         const confirmed = await confirmWorldInfoSearchReplace(stats);
-        if (!confirmed) {
+        if (!confirmed || !isCurrentSearch(controls, query)) return;
+
+        const appliedStats = await applyWorldInfoSearchReplace(query, stats, () => isCurrentSearch(controls, query));
+        if (!appliedStats || !isCurrentSearch(controls, query)) return;
+        if (appliedStats.replacementCount === 0) {
+            showWorldInfoSearchReplaceToast('info', '没有需要保存的改动。');
             return;
         }
-
-        const appliedStats = await applyWorldInfoSearchReplace(query);
-        state.worldInfoSearchReplaceStats = await getWorldInfoSearchReplaceStats(query);
-        refreshWorldInfoSearchReplacePanelControls(state, controls);
-        syncRenderedWorldInfoSearchReplaceContent(appliedStats.updatedEntries);
-        showWorldInfoSearchReplaceToast('success', `已替换 ${appliedStats.matchedEntries} 条 / ${appliedStats.replacementCount} 处。`);
+        // Recreate the host entry handlers with the verified version of this book.
+        // Assigning textarea values alone leaves the old entry object in its handlers.
+        try {
+            await showWorldEditor(query.worldName);
+        } catch (error) {
+            console.error(`${LOG_PREFIX} 世界书查找替换：重新打开已保存世界书失败`, error);
+            showWorldInfoSearchReplaceToast('warning', '已写入并重新读取世界书，但当前编辑器刷新失败，请重新打开该书。');
+            return;
+        }
+        if (isCurrentSearch(controls, query)) {
+            state.worldInfoSearchReplaceStats = appliedStats.remaining;
+            refreshWorldInfoSearchReplacePanelControls(state, controls);
+            showWorldInfoSearchReplaceToast('success', `已替换 ${appliedStats.matchedEntries} 条 / ${appliedStats.replacementCount} 处。`);
+        }
     } catch (error) {
-        console.error(`${LOG_PREFIX} Failed to replace World Info content`, error);
+        console.error(`${LOG_PREFIX} 世界书查找替换：替换或保存失败`, error);
         showWorldInfoSearchReplaceToast('error', `替换失败：${error?.message || String(error)}`);
     } finally {
         setWorldInfoSearchReplaceBusy(controls, false);
+        refreshWorldInfoSearchReplacePanelControls(state, controls);
     }
 }
 
@@ -255,7 +292,14 @@ function getWorldInfoSearchReplaceQuery(controls) {
         replaceValue: controls.replaceInput.value,
         caseSensitive: controls.caseInput.checked,
         includeComment: controls.commentInput.checked,
+        selectionRevision: controls.selectionRevision,
     };
+}
+
+function isCurrentSearch(controls, query) {
+    return controls.panel.isConnected && settings.worldInfoSearchReplaceEnabled === true
+        && controls.selectionRevision === query.selectionRevision
+        && getCurrentWorldInfoEditorName() === query.worldName;
 }
 
 async function getWorldInfoSearchReplaceStats(query) {
@@ -268,30 +312,48 @@ async function getWorldInfoSearchReplaceStats(query) {
     return countWorldInfoSearchReplaceMatches(data, query);
 }
 
-async function applyWorldInfoSearchReplace(query) {
-    const data = await loadWorldInfo(query.worldName);
+async function applyWorldInfoSearchReplace(query, expected, canWrite = () => true) {
+    if (savingBooks.has(query.worldName)) throw new Error('该世界书正在保存，请稍后重试');
+    savingBooks.add(query.worldName);
+    try {
+        return await replaceAndVerify(query, expected, canWrite);
+    } finally {
+        savingBooks.delete(query.worldName);
+    }
+}
 
-    if (!data?.entries || typeof data.entries !== 'object') {
+async function replaceAndVerify(query, expected, canWrite) {
+    const source = await loadWorldInfo(query.worldName);
+
+    if (!source?.entries || typeof source.entries !== 'object') {
         throw new Error('无法读取当前世界书数据');
     }
+    if (!canWrite()) return null;
+    if (expected) {
+        const latest = countWorldInfoSearchReplaceMatches(source, query);
+        if (latest.matchedEntries !== expected.matchedEntries || latest.replacementCount !== expected.replacementCount) {
+            throw new Error('世界书内容已变化，请重新统计后再替换');
+        }
+    }
 
+    const data = structuredClone(source);
     const regex = createWorldInfoSearchReplaceRegex(query.findValue, query.caseSensitive);
     let matchedEntries = 0;
     let replacementCount = 0;
     const updatedEntries = [];
 
-    for (const entry of Object.values(data.entries)) {
+    for (const [key, entry] of Object.entries(data.entries)) {
         if (!entry) {
             continue;
         }
 
         let entryCount = 0;
-        const updatedEntry = { uid: entry.uid };
+        const updatedEntry = { key };
 
         if (typeof entry.content === 'string') {
             const { value, count } = replaceWorldInfoSearchReplaceValue(entry.content, regex, query.replaceValue);
 
-            if (count > 0) {
+            if (count > 0 && value !== entry.content) {
                 entryCount += count;
                 entry.content = value;
                 setWIOriginalDataValue(data, entry.uid, 'content', value);
@@ -302,7 +364,7 @@ async function applyWorldInfoSearchReplace(query) {
         if (query.includeComment && typeof entry.comment === 'string') {
             const { value, count } = replaceWorldInfoSearchReplaceValue(entry.comment, regex, query.replaceValue);
 
-            if (count > 0) {
+            if (count > 0 && value !== entry.comment) {
                 entryCount += count;
                 entry.comment = value;
                 setWIOriginalDataValue(data, entry.uid, 'comment', value);
@@ -317,11 +379,31 @@ async function applyWorldInfoSearchReplace(query) {
         }
     }
 
-    if (replacementCount > 0) {
-        await saveWorldInfo(query.worldName, data, true);
-    }
+    if (!replacementCount) return {matchedEntries,replacementCount,updatedEntries};
 
-    return { matchedEntries, replacementCount, updatedEntries };
+    let stored;
+    try {
+        await saveWorldInfo(query.worldName, data, true);
+        // Native 1.19.1 save does not check its HTTP response and optimistically
+        // updates its cache. Verify a fresh server read before showing success.
+        const response = await fetch('/api/worldinfo/get', {
+            method: 'POST', headers: {...getRequestHeaders(), 'Cache-Control':'no-cache'}, body: JSON.stringify({name:query.worldName}), cache: 'no-store',
+        });
+        if (!response.ok) throw new Error(`保存后读取失败（HTTP ${response.status}）`);
+        stored = await response.json();
+        if (!stored?.entries || updatedEntries.some(({key, ...fields}) =>
+            Object.entries(fields).some(([field,value]) => stored.entries[key]?.[field] !== value))) {
+            throw new Error('保存后读回的内容与替换结果不一致');
+        }
+    } catch (error) {
+        // Drop the optimistic cache on an unverified write, so a reopen reads the server.
+        if (stored?.entries) worldInfoCache.set(query.worldName, stored);
+        else worldInfoCache.delete(query.worldName);
+        throw error;
+    }
+    worldInfoCache.set(query.worldName, stored);
+    console.info(`${LOG_PREFIX} 世界书查找替换：已保存并读回`,{entries:matchedEntries,count:replacementCount});
+    return { matchedEntries, replacementCount, updatedEntries, remaining: countWorldInfoSearchReplaceMatches(stored, query) };
 }
 
 function replaceWorldInfoSearchReplaceValue(source, regex, replaceValue) {
@@ -333,42 +415,6 @@ function replaceWorldInfoSearchReplaceValue(source, regex, replaceValue) {
     });
 
     return { value, count };
-}
-
-function syncRenderedWorldInfoSearchReplaceContent(updatedEntries) {
-    if (!Array.isArray(updatedEntries) || updatedEntries.length === 0) {
-        return;
-    }
-
-    for (const { uid, content, comment } of updatedEntries) {
-        const entry = document.querySelector(`#world_popup_entries_list .world_entry[uid="${escapeWorldInfoSearchReplaceCssValue(uid)}"]`);
-        const contentTextarea = entry?.querySelector?.('textarea[name="content"]');
-        const commentTextarea = entry?.querySelector?.('textarea[name="comment"]');
-
-        if (typeof content === 'string' && contentTextarea instanceof HTMLTextAreaElement) {
-            contentTextarea.value = content;
-
-            if (!globalThis.CSS?.supports?.('field-sizing', 'content')) {
-                void resetScrollHeight(contentTextarea);
-            }
-        }
-
-        if (typeof comment === 'string' && commentTextarea instanceof HTMLTextAreaElement) {
-            commentTextarea.value = comment;
-
-            if (!globalThis.CSS?.supports?.('field-sizing', 'content')) {
-                void resetScrollHeight(commentTextarea);
-            }
-        }
-    }
-}
-
-function escapeWorldInfoSearchReplaceCssValue(value) {
-    if (globalThis.CSS?.escape) {
-        return globalThis.CSS.escape(String(value));
-    }
-
-    return String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
 
 function countWorldInfoSearchReplaceMatches(data, query) {
@@ -468,11 +514,12 @@ function getCurrentWorldInfoEditorName() {
 }
 
 function setWorldInfoSearchReplaceBusy(controls, busy) {
-    controls.countButton.disabled = busy || controls.findInput.value.length === 0;
-    controls.replaceButton.disabled = controls.countButton.disabled;
+    controls.busy = busy;
+    controls.countButton.disabled = controls.replaceButton.disabled = busy || controls.findInput.value.length === 0 || !getCurrentWorldInfoEditorName();
     controls.findInput.disabled = busy;
     controls.replaceInput.disabled = busy;
     controls.caseInput.disabled = busy;
+    controls.commentInput.disabled = busy;
     controls.countButton.classList.toggle('disabled', busy);
     controls.replaceButton.classList.toggle('disabled', busy);
 }
@@ -495,7 +542,6 @@ export {
     countWorldInfoSearchReplaceMatches,
     countWorldInfoSearchReplaceValue,
     createWorldInfoSearchReplaceRegex,
-    escapeWorldInfoSearchReplaceCssValue,
     escapeWorldInfoSearchReplaceHtml,
     escapeWorldInfoSearchReplaceRegExp,
     getCurrentWorldInfoEditorName,
@@ -509,5 +555,4 @@ export {
     replaceWorldInfoSearchReplaceValue,
     setWorldInfoSearchReplaceBusy,
     showWorldInfoSearchReplaceToast,
-    syncRenderedWorldInfoSearchReplaceContent,
 };

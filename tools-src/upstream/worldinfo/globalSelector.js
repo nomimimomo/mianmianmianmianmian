@@ -3,7 +3,7 @@ import { isMobile } from '@sillytavern/scripts/RossAscends-mods';
 import { selected_world_info } from '@sillytavern/scripts/world-info';
 import { WORLD_INFO_EDITOR_SELECT_SEARCH_MOBILE_RESTORE_MS, WORLD_INFO_EDITOR_SELECT_STYLE_KEY, WORLD_INFO_GLOBAL_SELECTOR_DATASET_KEY, WORLD_INFO_GLOBAL_SELECTOR_DROPDOWN_CLASS, WORLD_INFO_GLOBAL_SELECTOR_HOST_CLASS, WORLD_INFO_GLOBAL_SELECTOR_OPTION_ORDER_DATASET_KEY, WORLD_INFO_GLOBAL_SELECTOR_SEARCH_MOBILE_SUPPRESSED_DATASET_KEY, WORLD_INFO_GLOBAL_SELECTOR_STATE_KEY, WORLD_INFO_GLOBAL_SELECTOR_TOUCH_SELECT_THRESHOLD_PX } from './constants.js';
 import { blurWorldInfoEditorSelectSearchField, captureWorldInfoControlTheme, captureWorldInfoEditorSelectTheme, focusWorldInfoEditorSelectSearchFieldFromUserInteraction, getWorldInfoOptionName, normalizeWorldInfoNameList } from './editorSelect.js';
-import { LOG_PREFIX, settings } from './state.js';
+import { LOG_PREFIX, isWorldInfoMobileLayoutActive } from './state.js';
 import { getWorldInfoVueListOptimizationState } from './vueList.js';
 
 function installWorldInfoGlobalSelectorOptimization(state = getWorldInfoVueListOptimizationState()) {
@@ -126,7 +126,7 @@ function removeWorldInfoGlobalSelectorTriggerHandler(state = getWorldInfoVueList
 }
 
 function refreshWorldInfoGlobalSelectorOptimization(state = getWorldInfoVueListOptimizationState()) {
-    if (!settings.worldInfoListOptimizationEnabled) {
+    if (!isWorldInfoMobileLayoutActive()) {
         return;
     }
 

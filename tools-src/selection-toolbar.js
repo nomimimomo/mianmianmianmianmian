@@ -1,11 +1,19 @@
 // A single presentation surface for the existing selection actions. Original
 // roots stay intact: their delegated handlers and private selected-text state
 // must not be replaced by cloned buttons or synthetic click forwarding.
-import {selectionSettingsChanged,showSelectionAction} from './selection-actions.js';
+import {
+ offeredSelectionAction, readSelectionActions, selectionActionSelector, selectionProviderKey,
+ selectionSettingsChanged, setCapturedSelectionActions, showSelectionAction,
+} from './selection-actions.js';
 
 export function startSelectionToolbar({document:doc=document,window:win=window,paint=null,settings={}}={}){
  win.__awmSelectionToolbarCleanup?.();
- const ids=['awmInlineSelection','be-float-bar','pk-repo-selection','pk-snip-action-menu'];
+ // These original surfaces have been verified to delegate from their own
+ // roots. Unknown surfaces stay at their original location and keep all of
+ // their ancestor-level handlers. Discovery also covers those surfaces.
+ const dockable='#awmInlineSelection,#be-float-bar,#pk-repo-selection,#pk-snip-action-menu,[data-selection-toolbar="dock"]';
+ const declared='[data-selection-toolbar]';
+ const excluded='#awmSelectionToolbar,[data-awm-extra-tools-slot],#awm-panel-v03,dialog,[role="dialog"]';
  const toolbar=doc.createElement('div');toolbar.id='awmSelectionToolbar';toolbar.hidden=true;
  toolbar.setAttribute('role','toolbar');toolbar.setAttribute('aria-label','鱼板面划线操作');
  const style=doc.createElement('style');style.id='awm-selection-toolbar-style';
@@ -13,22 +21,25 @@ export function startSelectionToolbar({document:doc=document,window:win=window,p
  #awmSelectionToolbar{position:fixed!important;z-index:2147483646!important;display:flex;flex-wrap:wrap;align-items:center;gap:2px;box-sizing:border-box;width:max-content;max-width:calc(100vw - 16px);padding:4px;border:1px solid var(--SmartThemeBorderColor,#b8aabe);border-radius:10px;background:var(--SmartThemeBlurTintColor,#eee);color:var(--SmartThemeBodyColor,#333);box-shadow:0 3px 14px #0003;pointer-events:auto;user-select:none;-webkit-user-select:none;touch-action:manipulation;isolation:isolate}
  #awmSelectionToolbar[hidden]{display:none!important}
  #awmSelectionToolbar .awm-selection-slot{display:flex;align-items:center;max-width:100%;min-width:0}
- #awmSelectionToolbar .awm-selection-slot>:is(#awmInlineSelection,#pk-repo-selection,#be-float-bar,#pk-snip-action-menu){position:static!important;inset:auto!important;transform:none!important;translate:none!important;margin:0!important;padding:0!important;max-width:100%!important;min-width:0!important;width:auto!important;height:auto!important;flex-wrap:wrap!important;gap:2px!important;border:0!important;border-radius:0!important;background:transparent!important;box-shadow:none!important;backdrop-filter:none!important;color:inherit!important;pointer-events:auto!important}
+ #awmSelectionToolbar .awm-selection-slot>*{position:static!important;inset:auto!important;transform:none!important;translate:none!important;margin:0!important;padding:0!important;max-width:100%!important;min-width:0!important;width:auto!important;height:auto!important;flex-wrap:wrap!important;gap:2px!important;border:0!important;border-radius:0!important;background:transparent!important;box-shadow:none!important;backdrop-filter:none!important;color:inherit!important;pointer-events:auto!important}
  #awmSelectionToolbar #awmInlineSelection[hidden]{display:none!important}
  #awmSelectionToolbar :is(#pk-repo-selection,#pk-snip-action-menu):not(.show){display:none!important}
  #awmSelectionToolbar #be-float-bar:not(.show){display:none!important}
- #awmSelectionToolbar button{box-sizing:border-box;display:inline-flex!important;align-items:center;justify-content:center;gap:4px;flex-direction:row!important;height:30px!important;width:auto!important;min-height:30px!important;min-width:30px!important;max-width:100%;margin:0!important;padding:3px 6px!important;white-space:nowrap;border:0!important;border-radius:5px!important;background:transparent!important;color:inherit!important;font-size:12px!important;line-height:1.25!important;touch-action:manipulation}
+ #awmSelectionToolbar :is(${selectionActionSelector}){box-sizing:border-box;align-items:center;justify-content:center;gap:4px;flex-direction:row!important;height:30px!important;width:auto!important;min-height:30px!important;min-width:30px!important;max-width:100%;margin:0!important;padding:3px 6px!important;white-space:nowrap;border:0!important;border-radius:5px!important;background:transparent!important;color:inherit!important;font-size:12px!important;line-height:1.25!important;touch-action:manipulation}
  #awmSelectionToolbar button svg{width:14px!important;height:14px!important;flex:none}
  #awmSelectionToolbar button:hover{background:color-mix(in srgb,currentColor 9%,transparent)!important}
  #awmSelectionToolbar button:focus-visible{outline:2px solid var(--SmartThemeQuoteColor,#9b7da6);outline-offset:-2px}
  #awmSelectionToolbar button:disabled{opacity:.4!important}
- #awmSelectionToolbar :is([hidden],[data-awm-selection-hidden],.pk-action-divider,.be-fbtn-divider){display:none!important}
+ #awmSelectionToolbar :is([hidden],.pk-action-divider,.be-fbtn-divider),
+ [data-awm-selection-hidden]{display:none!important}
  #awmSelectionToolbar #be-float-bar{animation:none!important}
  #awmSelectionToolbar #be-float-bar::after{display:none}
- @media(pointer:coarse){#awmSelectionToolbar{gap:0;padding:2px}#awmSelectionToolbar button{height:38px!important;min-height:38px!important;min-width:38px!important}}
+ @media(pointer:coarse){#awmSelectionToolbar{gap:0;padding:2px}#awmSelectionToolbar :is(${selectionActionSelector}){height:38px!important;min-height:38px!important;min-width:38px!important}}
  `;
  doc.head.append(style);doc.body.append(toolbar);
- const mounts=new Map();let saved=null,blocked=null,suspended=false,frame=0,stopped=false,pressed=false,pressTimer=0,layer=null;
+ const mounts=new Map(), providers=new Map(), changed=new Set(), marked=new Set();
+ let saved=null,blocked=null,suspended=false,frame=0,stopped=false,pressed=false,pressTimer=0;
+ let discoveryUntil=0, lastDiscoveryRange=null;
  const context=()=>win.SillyTavern?.getContext?.()||{};
  const identity=()=>{const c=context();return JSON.stringify([c.characterId,c.groupId,c.getCurrentChatId?.()??c.chatId]);};
  function liveRange(){
@@ -42,28 +53,83 @@ export function startSelectionToolbar({document:doc=document,window:win=window,p
  }
  function valid(record){return record&&record.owner===identity()&&record.body.isConnected&&record.body.contains(record.range.startContainer)&&record.body.contains(record.range.endContainer)&&record.range.toString()===record.text&&(!record.message||context().chat?.[record.id]===record.message&&JSON.stringify([record.message.mes,record.message.swipe_id])===record.stamp);}
  const sameRange=(a,b)=>a&&b&&a.startContainer===b.startContainer&&a.startOffset===b.startOffset&&a.endContainer===b.endContainer&&a.endOffset===b.endOffset;
- function visible(node){
-  let hasAction=false;
-  for(const button of node.querySelectorAll('button')){
-   const enabled=showSelectionAction(button,settings);
-   button.toggleAttribute('data-awm-selection-hidden',!enabled);
-   if(enabled&&!button.hidden&&button.style.display!=='none')hasAction=true;
-  }
-  return hasAction&&!node.hidden&&(node.id==='awmInlineSelection'||node.classList.contains('show'));
+ function providerEnabled(node, provider){
+  const disabled=context().extensionSettings?.disabledExtensions;
+  return node.getAttribute('data-selection-enabled')!=='false'
+   && !(provider.extensionId && Array.isArray(disabled) && disabled.includes(provider.extensionId));
+ }
+ function register(node){
+  if(providers.has(node))return;
+  providers.set(node,{
+   key:selectionProviderKey(node),
+   extensionId:node.closest('[data-extension-id]')?.getAttribute('data-extension-id'),
+  });
  }
  function mount(){
-  for(const id of ids){
-   const node=doc.getElementById(id),old=mounts.get(id);
-   if(old&&old.node!==node){old.observer.disconnect();old.anchor.remove();old.slot.remove();mounts.delete(id);}
-   if(!node||mounts.has(id))continue;
-   const anchor=doc.createComment('awm-selection-original:'+id);node.before(anchor);
-   const observer=new win.MutationObserver(schedule);
-   observer.observe(node,{attributes:true,attributeFilter:['class','style','hidden'],childList:true,subtree:true});
-   const slot=doc.createElement('div');slot.className='awm-selection-slot';slot.append(node);
-   mounts.set(id,{node,anchor,observer,slot});toolbar.append(slot);
+  for(const [node,{anchor,slot}] of mounts){
+   if(node.isConnected && anchor.isConnected)continue;
+   // An extension can remove the wrapper that originally owned its bar.
+   // In that case remove its relocated root as well.
+   if(node.parentElement===slot)node.remove();
+   anchor.remove();slot.remove();mounts.delete(node);
   }
-  const next=doc.getElementById('pk-layer');
-  if(next!==layer){layerObserver.disconnect();layer=next;if(layer)layerObserver.observe(layer,{childList:true});}
+  for(const node of doc.querySelectorAll(dockable)){
+   if(mounts.has(node)||node.closest(excluded))continue;
+   register(node);
+   const anchor=doc.createComment('awm-selection-original');node.before(anchor);
+   const slot=doc.createElement('div');slot.className='awm-selection-slot';slot.append(node);
+   mounts.set(node,{anchor,slot});toolbar.append(slot);
+  }
+  for(const node of doc.querySelectorAll(declared)){
+   if(!node.closest(excluded))register(node);
+  }
+ }
+ function discover(record){
+  if(!record||win.performance.now()>discoveryUntil){changed.clear();return;}
+  const selection=record.range.getBoundingClientRect();
+  for(const element of changed){
+   if(!element.isConnected||element.closest(excluded))continue;
+   if([...providers.keys()].some(node=>node.contains(element)))continue;
+   let solo=null;
+   for(let node=element;node&&node!==doc.body&&node!==doc.documentElement;node=node.parentElement){
+    if(node.matches('form,textarea,input,[contenteditable="true"],.mes_text,.mes,#chat'))break;
+    const style=win.getComputedStyle(node);
+    if(!['fixed','absolute'].includes(style.position)||style.display==='none'||style.visibility==='hidden'||node.hidden)continue;
+    const actions=node.matches(selectionActionSelector)?[node]:node.querySelectorAll(selectionActionSelector);
+    if(!actions.length||actions.length>30)continue;
+    const rect=node.getBoundingClientRect();
+    const dx=Math.max(rect.left-selection.right,selection.left-rect.right,0);
+    const dy=Math.max(rect.top-selection.bottom,selection.top-rect.bottom,0);
+    if(!rect.width||!rect.height||rect.width>=win.innerWidth*.96&&rect.height>=win.innerHeight*.65||dx>180||dy>160)continue;
+    if(node.matches(selectionActionSelector)){solo=node;continue;}
+    if([...providers.keys()].some(child=>node.contains(child)))break;
+    register(node);solo=null;break;
+   }
+   if(solo)register(solo);
+  }
+  changed.clear();
+ }
+ function updateActions(foreign){
+  const actions=[], hidden=new Set(), offeredByDock=new Map();
+  for(const [node,provider] of providers){
+   if(!node.isConnected){providers.delete(node);continue;}
+   if(!providerEnabled(node,provider))continue;
+   const own=readSelectionActions(node,provider.key,offeredSelectionAction);
+   actions.push(...own);
+   if(foreign)continue;
+   let any=false;
+   for(const action of own){
+    if(!showSelectionAction(action,settings))hidden.add(action.node);
+    else any=true;
+   }
+   offeredByDock.set(node, any);
+  }
+  for(const action of marked)if(!hidden.has(action))action.removeAttribute('data-awm-selection-hidden');
+  for(const action of hidden)if(!marked.has(action))action.setAttribute('data-awm-selection-hidden','');
+  marked.clear();
+  for(const action of hidden)marked.add(action);
+  setCapturedSelectionActions(doc,actions);
+  return offeredByDock;
  }
  function position(range){
   const vv=win.visualViewport,left=vv?.offsetLeft||0,top=vv?.offsetTop||0,width=vv?.width||win.innerWidth,height=vv?.height||win.innerHeight,gap=8;
@@ -87,30 +153,42 @@ export function startSelectionToolbar({document:doc=document,window:win=window,p
   frame=0;if(stopped||pressed)return;mount();
   if(saved&&!valid(saved)){blocked=saved.range;saved=null;suspended=true;paint?.clear();}
   const selected=liveRange();
-  if(selected&&!sameRange(blocked,selected.range)){saved=selected;suspended=false;}
-  if(selected&&!suspended)paint?.set(selected.body);else if(!pressed)paint?.clear();
-  // BookExcerpt also works in its reader and same-origin iframes. Keep those
-  // non-chat surfaces on their original lifecycle rather than hiding them.
-  const nativeSelection=win.getSelection(),foreign=(!selected&&nativeSelection?.rangeCount&&!nativeSelection.isCollapsed)||doc.activeElement?.tagName==='IFRAME';
-  const book=mounts.get('be-float-bar');
-  if(book){
-   if(foreign&&book.node.parentElement===book.slot&&book.anchor.isConnected)book.anchor.before(book.node);
-   else if(!foreign&&book.node.parentElement!==book.slot&&book.node.isConnected)book.slot.append(book.node);
+  if(selected&&!sameRange(blocked,selected.range)){
+   saved=selected;suspended=false;
+   if(!sameRange(lastDiscoveryRange,selected.range)){lastDiscoveryRange=selected.range;discoveryUntil=win.performance.now()+1000;}
   }
-  const inline=mounts.get('awmInlineSelection')?.node;
-  const picking=mounts.get('pk-snip-action-menu')?.node;
+  if(selected&&!suspended)paint?.set(selected.body);else if(!pressed)paint?.clear();
+  // Keep independently owned readers and selection surfaces callable outside
+  // the chat without subjecting those actions to the fish toolbar display.
+  const nativeSelection=win.getSelection(),foreign=(!selected&&nativeSelection?.rangeCount&&!nativeSelection.isCollapsed)||doc.activeElement?.tagName==='IFRAME';
+  discover(foreign?null:selected||saved);
+  for(const [node,{anchor,slot}] of mounts){
+   if(foreign&&node.parentElement===slot)anchor.before(node);
+   else if(!foreign&&node.parentElement!==slot&&node.isConnected)slot.append(node);
+  }
+  const offeredByDock=updateActions(foreign);
   let any=false;
-  for(const {node,slot} of mounts.values()){
-   slot.hidden=node.parentElement!==slot||!node.isConnected||!visible(node);
+  let standalone=false;
+  for(const [node,{slot}] of mounts){
+   const style=win.getComputedStyle(node);
+   slot.hidden=node.parentElement!==slot||!offeredByDock.get(node)||node.hidden||style.display==='none'||style.visibility==='hidden';
    any||=!slot.hidden;
+   if(!slot.hidden && node.matches('#awmInlineSelection,#pk-snip-action-menu,[data-selection-standalone]'))standalone=true;
   }
   const editing=doc.querySelector('#chat [data-awm-editor]');
   // Paragraph-tap editing and the repo's explicit picking mode remain available.
-  const show=any&&!editing&&!suspended&&(saved||inline&&!mounts.get(inline.id).slot.hidden||picking&&!mounts.get(picking.id).slot.hidden);
+  const show=any&&!editing&&!suspended&&(saved||standalone);
   toolbar.hidden=!show;if(show)position(saved?.range);
  }
  function schedule(){if(!stopped&&!frame)frame=win.requestAnimationFrame(update);}
- function selectionChanged(){if(!pressed&&!liveRange()){saved=null;}schedule();}
+ function selectionChanged(){
+  const record=liveRange();
+  if(record&&!sameRange(lastDiscoveryRange,record.range)){
+   lastDiscoveryRange=record.range;discoveryUntil=win.performance.now()+1000;
+  }
+  if(!pressed&&!record){saved=null;lastDiscoveryRange=null;}
+  schedule();
+ }
  function down(event){
   if(!toolbar.contains(event.target)){
    thaw();
@@ -124,7 +202,7 @@ export function startSelectionToolbar({document:doc=document,window:win=window,p
   if(valid(saved)&&!liveRange()){
    const selection=win.getSelection();selection.removeAllRanges();selection.addRange(saved.range.cloneRange());
   }
-  if(event.target.closest('button'))event.preventDefault();
+  if(event.target.closest(selectionActionSelector))event.preventDefault();
  }
  function freeze(){
   if(pressed)return;pressed=true;
@@ -138,10 +216,46 @@ export function startSelectionToolbar({document:doc=document,window:win=window,p
  }
  function up(){if(!pressed)return;win.clearTimeout(pressTimer);pressTimer=win.setTimeout(thaw,450);}
  function clicked(){if(pressed){win.clearTimeout(pressTimer);pressTimer=win.setTimeout(thaw,0);}}
- function reset(){blocked=liveRange()?.range||saved?.range||null;saved=null;suspended=true;toolbar.hidden=true;paint?.clear();schedule();}
- function selectStart(event){if(event.target.closest?.('#chat .mes_text')){blocked=null;suspended=false;schedule();}}
- const bodyObserver=new win.MutationObserver(schedule),layerObserver=new win.MutationObserver(schedule);
- bodyObserver.observe(doc.body,{childList:true});
+ function reset(){blocked=liveRange()?.range||saved?.range||null;saved=null;suspended=true;changed.clear();discoveryUntil=0;toolbar.hidden=true;paint?.clear();schedule();}
+ function selectStart(event){
+  if(event.target.closest?.('#chat .mes_text')){
+   blocked=null;suspended=false;lastDiscoveryRange=null;schedule();
+  }
+ }
+ const structural=dockable+','+declared;
+ const bodyObserver=new win.MutationObserver(records=>{
+  const inspect=win.performance.now()<=discoveryUntil;
+  let dirty=false;
+  const track=node=>{
+   if(!node||node.nodeType!==1||node.closest('[data-awm-selection-settings]'))return;
+   if(node.matches(structural)||node.querySelector(structural))dirty=true;
+   if(inspect&&!node.closest(excluded)){
+    changed.add(node);dirty=true;
+    // An extension can append a prepared wrapper with the floating
+    // toolbar and all of its actions already inside it.
+    let count=0;
+    for(const child of node.querySelectorAll('[role="toolbar"],[role="menu"],'+selectionActionSelector)){
+     changed.add(child);
+     if(++count>=64)break;
+    }
+   }
+  };
+  for(const record of records){
+   if(record.attributeName?.startsWith('data-awm-selection-'))continue;
+   const node=record.target.nodeType===1?record.target:record.target.parentElement;
+   if(!node||node.closest('[data-awm-selection-settings]'))continue;
+   for(const provider of providers.keys())if(provider===node||provider.contains(node)){dirty=true;break;}
+   if(record.type==='childList'){
+    for(const added of record.addedNodes)track(added);
+    for(const removed of record.removedNodes){
+     if(removed.nodeType!==1)continue;
+     for(const provider of providers.keys())if(removed===provider||removed.contains(provider)){dirty=true;break;}
+    }
+   }else if(inspect||node.matches(structural))track(node);
+  }
+  if(dirty)schedule();
+ });
+ bodyObserver.observe(doc.body,{childList:true,subtree:true,attributes:true,characterData:true});
  const resize=new win.ResizeObserver(schedule);resize.observe(toolbar);
  doc.addEventListener('selectionchange',selectionChanged);
  doc.addEventListener(selectionSettingsChanged,schedule);
@@ -151,15 +265,17 @@ export function startSelectionToolbar({document:doc=document,window:win=window,p
  doc.addEventListener('scroll',schedule,true);win.addEventListener('resize',schedule);
  win.visualViewport?.addEventListener('resize',schedule);win.visualViewport?.addEventListener('scroll',schedule);
  const c=context(),source=c.eventSource,events=['CHAT_CHANGED','MESSAGE_SWIPED','MESSAGE_EDITED','MESSAGE_DELETED'].map(key=>c.eventTypes?.[key]).filter(Boolean);
+ const extensionEvents=['EXTENSION_SETTINGS_LOADED','EXTENSIONS_UPDATED'].map(key=>c.eventTypes?.[key]).filter(Boolean);
  for(const event of events)source?.on?.(event,reset);
+ for(const event of extensionEvents)source?.on?.(event,schedule);
  function dispose(){
   if(stopped)return;stopped=true;win.cancelAnimationFrame(frame);win.clearTimeout(pressTimer);
-  bodyObserver.disconnect();layerObserver.disconnect();resize.disconnect();
-  for(const {node,anchor,observer,slot} of mounts.values()){
-   observer.disconnect();
-   for(const button of node.querySelectorAll('[data-awm-selection-hidden]'))button.removeAttribute('data-awm-selection-hidden');
+  bodyObserver.disconnect();resize.disconnect();
+  for(const [node,{anchor,slot}] of mounts){
    if(node.parentElement===slot&&anchor.isConnected)anchor.replaceWith(node);else anchor.remove();
   }
+  for(const action of marked)action.removeAttribute('data-awm-selection-hidden');
+  setCapturedSelectionActions(doc,[]);
   toolbar.remove();style.remove();paint?.dispose();doc.removeEventListener('selectionchange',selectionChanged);
   doc.removeEventListener(selectionSettingsChanged,schedule);
   doc.removeEventListener('selectstart',selectStart,true);
@@ -168,6 +284,7 @@ export function startSelectionToolbar({document:doc=document,window:win=window,p
   doc.removeEventListener('scroll',schedule,true);win.removeEventListener('resize',schedule);
   win.visualViewport?.removeEventListener('resize',schedule);win.visualViewport?.removeEventListener('scroll',schedule);
   for(const event of events)source?.removeListener?.(event,reset);
+  for(const event of extensionEvents)source?.removeListener?.(event,schedule);
   if(win.__awmSelectionToolbarCleanup===dispose)delete win.__awmSelectionToolbarCleanup;
  }
  win.__awmSelectionToolbarCleanup=dispose;schedule();return dispose;
