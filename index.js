@@ -2423,7 +2423,7 @@
         },{once:true});
         mmPresetWithoutBlur(focus,()=>{dialog.show();mmToolDialogBind(dialog);q('search').focus({preventScroll:true});});
         try{
-            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=12.4')]);
+            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=12.5')]);
             if(!alive())return;
             native=host;readGroups=tools.getPresetPromptGroupState;
             ready=true;q('save').disabled=false;search();
@@ -2548,7 +2548,7 @@
                 restore.onclick=async()=>{
                     if(busy)return;setBusy(true);status('正在读取备份…');
                     try{
-                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=12.4');
+                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=12.5');
                         if(typeof hostWindow.__awmBackupRestore!=='function')throw Error('备份恢复尚未加载，请重试');
                         const result=await hostWindow.__awmBackupRestore({name:item.name,parentDialog:dialog,readText:async()=>await(await mmBackupFetch('/api/backups/chat/download',{name:item.name})).text()});
                         if(result)status('已恢复为聊天文件：'+(result.name||result.fileName||'新聊天')+'。原备份保留。');else status('已取消恢复');
@@ -4884,7 +4884,7 @@
     }
     async function mmToggleMaskFromLauncher(){
         try{
-            if(typeof hostWindow.__awmMaskToggle!=='function')await import('./vendor/selected-tools.js?v=12.4');
+            if(typeof hostWindow.__awmMaskToggle!=='function')await import('./vendor/selected-tools.js?v=12.5');
             if(typeof hostWindow.__awmMaskToggle!=='function')throw Error('打码功能尚未加载，请重新打开鱼板面');
             await hostWindow.__awmMaskToggle();
         }catch(error){toast(error.message||'打码启动失败','error');}
@@ -5235,7 +5235,7 @@
     function mmInitInlineEditing() {
         hostWindow.__awmInlineCleanup?.();
         let selection=null,active=null,timer=0,writing=false,undo=null,pinned=null,pressed=false,lastActivation=0,activeObserver=null,failedDraft=null;
-        const bar=root.createElement('div');bar.id='awmInlineSelection';bar.hidden=true;
+        const bar=root.createElement('div');bar.id='awmInlineSelection';bar.dataset.selectionProviderName='鲜虾鱼板面';bar.hidden=true;
         bar.dataset.selectionToolbar='dock';bar.dataset.selectionEnabled=String(Boolean(mmFeatures().inlineEdit));
         bar.style.cssText='position:fixed;z-index:2147483646;padding:0;border:1px solid var(--SmartThemeBorderColor,#aaa);border-radius:7px;background:var(--SmartThemeBlurTintColor,#eee);color:var(--SmartThemeBodyColor,#333);box-shadow:0 3px 12px #0003';
         const edit=root.createElement('button');edit.innerHTML='<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m16 3 5 5-12 12-6 1 1-6Z"/><path d="m14 5 5 5"/></svg>';edit.type='button';edit.dataset.selectionAction='edit';edit.title='编辑选中文字';edit.setAttribute('aria-label','编辑选中文字');edit.style.cssText='display:grid;place-items:center;background:transparent;border:0;color:inherit;width:40px;height:40px;padding:8px;touch-action:manipulation';bar.append(edit);root.body.append(bar);
@@ -5467,11 +5467,11 @@
         mmWatchPersonaTags();
         mmInitInlineEditing();
         mmPresetSearchWatch();
-        import('./vendor/selected-tools.js?v=12.4').then(module=>{module.bindExtraToolsSettings?.();}).catch(error=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败',error));
+        import('./vendor/selected-tools.js?v=12.5').then(module=>{module.bindExtraToolsSettings?.();}).catch(error=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败',error));
         mmInjectExtensionSettings();
         mmBackupIdleInit();
         mmBackupSchedule(true);
-        console.log('[鲜虾鱼板面] V12.4 loaded');
+        console.log('[鲜虾鱼板面] V12.5 loaded');
     }
 
     if(root.readyState==='loading')root.addEventListener('DOMContentLoaded',init,{once:true});
