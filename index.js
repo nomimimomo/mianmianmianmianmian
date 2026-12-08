@@ -322,6 +322,7 @@
                     <button class="awm-tab active" data-page="mianmian" data-mm-side="char" title="Char" aria-label="Char">C</button>
                     <button class="awm-tab" data-page="mianmian" data-mm-side="user" title="User" aria-label="User">U</button>
                     <button class="awm-tab" data-page="styles">文风</button>
+                    <button class="awm-tab" data-page="genstats">记录</button>
                     <button class="awm-tab" data-page="settings">设置</button>
                 </div><button id="awmClose" type="button">×</button></div>
             </div>
@@ -799,10 +800,14 @@
         }
         awmEndStyleFocus();
         awmCaptureStyleView();
+        // Cancel any orphaned backup-clean confirmation when navigating away so
+        // the backup cleaner never deadlocks in a busy state.
+        if (awmCurrentPage === 'settings' && page !== 'settings') mmBackupConfirmResolve?.(false);
         awmCurrentPage=page;
         if (page === 'mianmian') renderMian(main);
         if (page === 'styles') renderStyles(main);
         if (page === 'settings') renderPanelSettings(main);
+        if (page === 'genstats') renderGenStats(main);
         awmSyncNav(); awmFixContrast(); mmApplyPagePosition(page);
     }
 
@@ -1541,6 +1546,164 @@
     }
     // 9. 设置 / 酒馆文风库
     // ============================================================
+    // ============================================================
+    // 8b. 生成记录与 Token 统计页面（F2，仅 UI，数据来自 window.__awmGenerationStats）
+    // ============================================================
+    function renderGenStats(main) {
+        main.innerHTML = '';
+        const wrap = root.createElement('div'); wrap.className = 'awm-gs';
+        main.append(wrap);
+        const el = (tag, cls, text) => { const n = root.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
+        const api = () => hostWindow.__awmGenerationStats;
+        if (!api()) { wrap.append(el('p', 'awm-gs-empty', '生成记录模块尚未加载，请稍后重新打开本页。')); return; }
+        const f = { fromDate: '', toDate: '', model: '', region: '', preset: '', channel: '', status: '' };
+        let shown = 60;
+        const fmtInt = n => Number(n).toLocaleString('zh-CN');
+        const tokenText = (value, source) => value === null || value === undefined ? '未知' : fmtInt(value) + (source === 'estimated' ? '（估算）' : '');
+        const fmtTime = ts => { const d = new Date(ts), p = x => String(x).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()); };
+        const fmtSec = ms => Number.isFinite(ms) ? (ms / 1000).toFixed(1) + ' 秒' : '未知';
+        const flag = code => /^[A-Za-z]{2}$/.test(code || '') ? String.fromCodePoint(...[...code.toUpperCase()].map(c => 127397 + c.charCodeAt(0))) : '🌐';
+        const TYPE = { normal: '正常生成', reroll: '重 R', continue: '续写' };
+        const STATUS = { success: '成功', failed: '失败', aborted: '中断' };
+        const statsBar = el('div', 'awm-gs-cards');
+        const filterBar = el('div', 'awm-gs-filters');
+        const actionBar = el('div', 'awm-gs-actions');
+        const confirmBox = el('div', 'awm-gs-confirm'); confirmBox.hidden = true;
+        const regionBox = el('div', 'awm-gs-regions');
+        const list = el('div', 'awm-gs-list');
+        const note = el('p', 'awm-gs-note', '');
+        wrap.append(statsBar, regionBox, filterBar, actionBar, confirmBox, list, note);
+
+        const mkSelect = (key, label) => {
+            const s = el('select', 'awm-gs-select'); s.setAttribute('aria-label', label); s.dataset.key = key;
+            s.onchange = () => { f[key] = s.value; shown = 60; refresh(false); };
+            return s;
+        };
+        const selects = { model: mkSelect('model', '模型'), preset: mkSelect('preset', '预设'), channel: mkSelect('channel', '渠道'), region: mkSelect('region', '地区') };
+        const labels = { model: '全部模型', preset: '全部预设', channel: '全部渠道', region: '全部地区' };
+        const mkDate = (key, label) => { const i = el('input', 'awm-gs-date'); i.type = 'date'; i.setAttribute('aria-label', label); i.title = label; i.onchange = () => { f[key] = i.value; shown = 60; refresh(false); }; return i; };
+        const fromInput = mkDate('fromDate', '起始日期'), toInput = mkDate('toDate', '截止日期');
+        const statusSel = el('select', 'awm-gs-select'); statusSel.setAttribute('aria-label', '状态');
+        [['', '全部状态'], ['success', '成功'], ['failed', '失败'], ['aborted', '中断']].forEach(([v, t]) => { const o = el('option', '', t); o.value = v; statusSel.append(o); });
+        statusSel.onchange = () => { f.status = statusSel.value; shown = 60; refresh(false); };
+        const dateGroup = el('div', 'awm-gs-dates'); dateGroup.append(fromInput, el('span', '', '至'), toInput);
+        filterBar.append(dateGroup, selects.model, selects.preset, selects.channel, selects.region, statusSel);
+
+        const syncOptions = () => {
+            const opts = api().getFilterOptions?.() || {};
+            const map = { model: opts.models, preset: opts.presets, channel: opts.channels, region: opts.regions };
+            for (const key of Object.keys(selects)) {
+                const s = selects[key], values = Array.isArray(map[key]) ? map[key] : [];
+                if (f[key] && !values.includes(f[key])) f[key] = '';
+                s.textContent = '';
+                const all = el('option', '', labels[key]); all.value = ''; s.append(all);
+                values.forEach(v => { const o = el('option', '', v); o.value = v; s.append(o); });
+                s.value = f[key];
+            }
+        };
+        const activeFilters = () => Object.fromEntries(Object.entries(f).filter(([, v]) => v));
+        const download = (name, text, mime) => {
+            const blob = new Blob([text], { type: mime }), url = URL.createObjectURL(blob), a = root.createElement('a');
+            a.href = url; a.download = name; root.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1500);
+        };
+        const mkBtn = (text, fn, cls = '') => { const b = el('button', 'awm-btn ' + cls, text); b.type = 'button'; b.onclick = fn; return b; };
+        const stamp = () => fmtTime(Date.now()).replace(/[: ]/g, '-');
+        const exportBtn = format => mkBtn('导出 ' + format.toUpperCase(), () => {
+            try {
+                const text = api().exportData(activeFilters(), format);
+                download('生成记录-' + stamp() + '.' + format, format === 'csv' ? '\ufeff' + text : text, format === 'csv' ? 'text/csv;charset=utf-8' : 'application/json');
+            } catch (error) { toast(error.message || '导出失败', 'warning'); }
+        });
+        const showConfirm = mode => {
+            confirmBox.textContent = ''; confirmBox.hidden = false;
+            const count = api().list(activeFilters()).length;
+            confirmBox.append(el('p', '', mode === 'all' ? '确认清空全部生成记录？此操作不可撤销。' : '确认清理当前筛选出的 ' + count + ' 条记录？此操作不可撤销。'));
+            const row = el('div', 'awm-gs-confirm-row');
+            row.append(mkBtn('取消', () => { confirmBox.hidden = true; }), mkBtn('确认清理', async () => {
+                try {
+                    if (mode === 'all') await api().clear({ all: true });
+                    else await api().clear({ ids: api().list(activeFilters()).map(r => r.id) });
+                    toast('已清理生成记录', 'success');
+                } catch (error) { toast(error.message || '清理失败', 'warning'); }
+                confirmBox.hidden = true; refresh(true);
+            }, 'awm-gs-danger'));
+            confirmBox.append(row);
+        };
+        actionBar.append(exportBtn('json'), exportBtn('csv'),
+            mkBtn('刷新地区', async () => { try { await api().refreshRegion(); refresh(true); } catch (error) { toast(error.message || '地区检测失败', 'warning'); } }),
+            mkBtn('清理筛选结果', () => showConfirm('filtered'), 'awm-gs-danger'),
+            mkBtn('清空全部', () => showConfirm('all'), 'awm-gs-danger'));
+
+        const card = (label, value, sub) => {
+            const c = el('div', 'awm-gs-card'); c.append(el('span', 'awm-gs-card-label', label), el('b', 'awm-gs-card-value', value));
+            if (sub) c.append(el('small', 'awm-gs-card-sub', sub)); return c;
+        };
+        const renderStats = () => {
+            const s = api().getSummary(activeFilters());
+            statsBar.textContent = '';
+            const known = (v, n) => !n ? '未知' : fmtInt(v);
+            const tokenSub = (n, actual, est) => !n ? '' : '实际 ' + fmtInt(actual || 0) + ' · 估算 ' + fmtInt(est || 0);
+            statsBar.append(
+                card('生成次数', fmtInt(s.total || 0), '成功 ' + (s.succeeded || 0) + ' · 失败 ' + (s.failed || 0) + ' · 中断 ' + (s.aborted || 0)),
+                card('输入 Token', known(s.inputTokensTotal, s.inputKnownCount), tokenSub(s.inputKnownCount, s.inputTokensActual, s.inputTokensEstimated)),
+                card('已知输出 Token', known(s.outputTokensTotal, s.outputKnownCount), tokenSub(s.outputKnownCount, s.outputTokensActual, s.outputTokensEstimated)),
+                card('重 R 次数', fmtInt(s.rerolls || 0)),
+                card('成功率', Number.isFinite(s.successRate) ? Number(s.successRate).toFixed(1) + '%' : '未知'),
+                card('平均成功耗时', Number.isFinite(s.avgSuccessDurationMs) && s.succeeded ? fmtSec(s.avgSuccessDurationMs) : '未知'));
+        };
+        const renderRegions = rows => {
+            regionBox.textContent = '';
+            const counts = new Map();
+            rows.forEach(r => { const k = r.region || '未知'; const o = counts.get(k) || { n: 0, code: r.regionCode }; o.n++; counts.set(k, o); });
+            if (!counts.size) { regionBox.hidden = true; return; }
+            regionBox.hidden = false; regionBox.append(el('span', 'awm-gs-regions-title', '地区分布'));
+            [...counts.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, 8).forEach(([name, o]) => {
+                regionBox.append(el('span', 'awm-gs-chip', flag(o.code) + ' ' + name + ' · ' + o.n));
+            });
+        };
+        const renderList = rows => {
+            list.textContent = '';
+            if (!rows.length) { list.append(el('p', 'awm-gs-empty', '暂无符合条件的生成记录')); note.textContent = ''; return; }
+            const sorted = rows.slice().sort((a, b) => b.startedAt - a.startedAt);
+            sorted.slice(0, shown).forEach(r => {
+                const item = el('article', 'awm-gs-item awm-gs-' + (r.status || 'unknown'));
+                const head = el('div', 'awm-gs-item-head');
+                head.append(el('b', 'awm-gs-model', r.model || '未知模型'), el('span', 'awm-gs-badge awm-gs-badge-' + (r.status || 'unknown'), STATUS[r.status] || r.status || '未知'));
+                const meta = el('div', 'awm-gs-item-meta');
+                meta.append(el('span', '', fmtTime(r.startedAt)), el('span', '', flag(r.regionCode) + ' ' + (r.region || '未知') + (r.channel && r.channel !== '未知' ? ' · ' + r.channel : '')), el('span', '', TYPE[r.type] || r.type || '未知类型'));
+                const grid = el('div', 'awm-gs-item-grid');
+                [['预设', r.preset || '未知'], ['输入 Token', tokenText(r.inputTokens, r.inputSource)], ['输出 Token', tokenText(r.outputTokens, r.outputSource)], ['耗时', fmtSec(r.durationMs)]].forEach(([k, v]) => {
+                    const cell = el('div', 'awm-gs-kv'); cell.append(el('small', '', k), el('span', '', v)); grid.append(cell);
+                });
+                item.append(head, meta, grid);
+                if (r.status !== 'success' && r.error) {
+                    const d = el('details', 'awm-gs-error'); d.append(el('summary', '', '查看错误信息'), el('p', '', r.error)); item.append(d);
+                }
+                list.append(item);
+            });
+            if (sorted.length > shown) {
+                list.append(mkBtn('显示更多（还有 ' + (sorted.length - shown) + ' 条）', () => { shown += 60; refresh(false); }, 'awm-gs-more'));
+            }
+            note.textContent = '共 ' + sorted.length + ' 条记录；Token 标注“估算”为酒馆接口估算值，“未知”表示无法获取。';
+        };
+        let seq = 0;
+        const refresh = async rebuildOptions => {
+            const mine = ++seq;
+            try { await api().ensureLoaded(); } catch (error) { note.textContent = error.message || '生成记录读取失败'; }
+            if (mine !== seq || !wrap.isConnected) return;
+            if (rebuildOptions !== false) syncOptions();
+            const rows = api().list(activeFilters());
+            renderStats(); renderRegions(rows); renderList(rows);
+        };
+        let updateTimer = 0;
+        const onUpdate = () => {
+            if (!wrap.isConnected) { hostWindow.removeEventListener('awm-generation-stats-updated', onUpdate); return; }
+            clearTimeout(updateTimer); updateTimer = setTimeout(() => refresh(true), 200);
+        };
+        hostWindow.addEventListener('awm-generation-stats-updated', onUpdate);
+        refresh(true);
+    }
+
     function renderPanelSettings(main) {
         main.innerHTML = `<section class="awm-card" aria-labelledby="awmLayoutTitle">
             <h3 id="awmLayoutTitle">面板位置与大小</h3>
@@ -1578,17 +1741,20 @@
         const primary=root.createElement('div');primary.className='awm-settings-primary';
         while(main.firstChild)primary.append(main.firstChild);
         main.append(primary);
-        main.insertAdjacentHTML('beforeend', "<div class=\"awm-extra-tools-settings\" data-awm-extra-tools-slot><section class=\"awm-extension-card\"><h3>聊天与首页</h3><label class=\"awm-extension-toggle checkbox_label\"><input type=\"checkbox\" data-awm-extra-setting=\"homeChatGroupingEnabled\"><span class=\"awm-switch-track\" aria-hidden=\"true\"></span><span class=\"awm-switch-caption\">首页聊天按角色折叠</span></label><label class=\"awm-extension-toggle checkbox_label\"><input type=\"checkbox\" data-awm-extra-setting=\"historyManagerEnabled\"><span class=\"awm-switch-track\" aria-hidden=\"true\"></span><span class=\"awm-switch-caption\">聊天记录管理</span></label><label class=\"awm-extension-toggle checkbox_label\"><input type=\"checkbox\" data-awm-extra-setting=\"greetingManagerEnabled\"><span class=\"awm-switch-track\" aria-hidden=\"true\"></span><span class=\"awm-switch-caption\">开场白与重 R</span></label><label class=\"awm-extension-toggle checkbox_label\"><input type=\"checkbox\" data-awm-extra-setting=\"showModelInChat\"><span class=\"awm-switch-track\" aria-hidden=\"true\"></span><span class=\"awm-switch-caption\">显示聊天模型</span></label><label class=\"awm-extension-toggle checkbox_label\"><input type=\"checkbox\" data-awm-extra-setting=\"messageCompletionScrollToMiddleEnabled\"><span class=\"awm-switch-track\" aria-hidden=\"true\"></span><span class=\"awm-switch-caption\">生成完成后定位新消息</span></label><label class=\"awm-extension-toggle checkbox_label\"><input type=\"checkbox\" data-awm-extra-setting=\"chatListScrollOptimizationEnabled\"><span class=\"awm-switch-track\" aria-hidden=\"true\"></span><span class=\"awm-switch-caption\">管理聊天文件滚动优化</span></label><label class=\"awm-extension-toggle checkbox_label\"><input type=\"checkbox\" data-awm-extra-setting=\"chatListAutoClearEnabled\"><span class=\"awm-switch-track\" aria-hidden=\"true\"></span><span class=\"awm-switch-caption\">管理聊天文件关闭清理</span></label><label class=\"awm-extension-toggle checkbox_label\"><input type=\"checkbox\" data-awm-extra-setting=\"chatLossMitigationEnabled\"><span class=\"awm-switch-track\" aria-hidden=\"true\"></span><span class=\"awm-switch-caption\">缓解重载时聊天丢失</span></label></section><section class=\"awm-extension-card\"><h3>预设与正则</h3><label class=\"awm-extension-toggle checkbox_label\"><input type=\"checkbox\" data-awm-extra-setting=\"presetGroupingEnabled\"><span class=\"awm-switch-track\" aria-hidden=\"true\"></span><span class=\"awm-switch-caption\">预设分组</span></label><label class=\"awm-extension-toggle checkbox_label\"><input type=\"checkbox\" data-awm-extra-setting=\"presetTokenCountEnabled\"><span class=\"awm-switch-track\" aria-hidden=\"true\"></span><span class=\"awm-switch-caption\">预设 Token 显示</span></label><label class=\"awm-extension-toggle checkbox_label\"><input type=\"checkbox\" data-awm-extra-setting=\"regexQuickOperationOptimizationEnabled\"><span class=\"awm-switch-track\" aria-hidden=\"true\"></span><span class=\"awm-switch-caption\">正则分组</span></label></section><section class=\"awm-extension-card\"><h3>世界书</h3><label class=\"awm-extension-toggle checkbox_label\"><input type=\"checkbox\" data-awm-extra-setting=\"worldInfoSearchReplaceEnabled\"><span class=\"awm-switch-track\" aria-hidden=\"true\"></span><span class=\"awm-switch-caption\">世界书查找替换</span></label><label class=\"awm-extension-toggle checkbox_label\"><input type=\"checkbox\" data-awm-extra-setting=\"worldInfoMobileLayoutEnabled\"><span class=\"awm-switch-track\" aria-hidden=\"true\"></span><span class=\"awm-switch-caption\">柏宝箱手机世界书布局</span></label></section></div>");
+        main.insertAdjacentHTML('beforeend', "<div class=\"awm-extra-tools-settings\" data-awm-extra-tools-slot><section class=\"awm-extension-card\"><h3>聊天显示</h3><label class=\"awm-extension-toggle checkbox_label\"><input type=\"checkbox\" data-awm-extra-setting=\"showModelInChat\"><span class=\"awm-switch-track\" aria-hidden=\"true\"></span><span class=\"awm-switch-caption\">显示聊天模型</span></label></section></div>");
         main.classList.add('awm-panel-settings');
         hostWindow.__awmBindExtraToolsSettings?.();
         awmLayoutBindSettings(main);
         bindDataSettings(main);
         mmBackupBind(main);
     }
-    // BEGIN V9.7 isolated backup cleaner.
+    // BEGIN V9.7 isolated backup cleaner (V12.5 non-blocking state machine).
     const MM_BACKUP_DEFAULT = { enabled: true, retention: 'off', schedule: 'startup', dailyTime: '04:00', weeklyDay: '0', weeklyTime: '04:00', lastRun: 0, lastAutomaticRun: 0 };
-    let mmBackupTimer = 0, mmBackupBusy = false, mmBackupStopped = false;
-    let mmBackupConfirmResolve = null;
+    let mmBackupTimer = 0, mmBackupStopped = false;
+    let mmBackupDeleteBusy = false, mmBackupAutoActive = false, mmBackupAutoPhase = 'idle';
+    let mmBackupScanInflight = null, mmBackupScanRetention = '', mmBackupScanProgress = '';
+    let mmBackupLastScan = null, mmBackupConfirmResolve = null;
+    const mmBackupBusyState = () => mmBackupDeleteBusy;
 
     // This dedicated key never contains styles, C/U drafts or layout data.
     const MM_BACKUP_PREF_KEY='鲜虾鱼板面.backupCleaner.v1';
@@ -1872,54 +2038,96 @@
     }
     async function mmBackupScan(retention, automatic = false) {
         const cutoff = mmBackupCutoff(retention);
-        if (cutoff === null) return { files: [], bytes: 0, total: 0, skipped: 0 };
-        if(automatic)await mmBackupWaitIdle();
-        const list = await (await mmBackupFetch('/api/backups/chat/get')).json();
-        if (!Array.isArray(list)) throw new Error('备份列表格式异常');
-        const result = { files: [], bytes: 0, total: 0, skipped: 0, empty: 0 };
-        let scanIndex=0,checked=0;
-        mmLog('backupCleaner','scan','listed','',undefined,{count:list.length});
-        const worker=async()=>{while(scanIndex<list.length&&!mmBackupStopped&&(!automatic||mmBackupAutoEnabled())){
-            if(automatic)await mmBackupWaitIdle();
-            const item=list[scanIndex++];
-            // Never pass settings backups, paths or arbitrary file names to deletion.
-            const name = String(item?.file_name || '');
-            if (!name || /[/\\]/.test(name) || name.includes('..')) continue;
-            result.total++;
-            const time = mmBackupTime(item);
-            let reason=time && time<cutoff?'expired':'';
-            if(!reason && mmBackupValidName(name)){
-                try{const response=await mmSettingsFetch('/api/backups/chat/download',{name});
-                    if(mmBackupLastMessage(await response.text()).emptyConfirmed){reason='empty';result.empty++;}}
-                catch(error){result.skipped++;mmLog('backupCleaner','empty-check','failed',error.message);}
-                if(mmBackupStopped)break;
+        if (cutoff === null) return { files: [], bytes: 0, total: 0, skipped: 0, empty: 0 };
+        // Reuse an in-flight scan for the same retention instead of blocking or double-scanning.
+        if (mmBackupScanInflight && mmBackupScanRetention === retention) {
+            mmLog('backupManualScan', 'reuse-inflight', 'ok', '', undefined, { automatic, retention });
+            return mmBackupScanInflight;
+        }
+        const began = Date.now();
+        const task = (async () => {
+            if (automatic) await mmBackupWaitIdle();
+            const list = await (await mmBackupFetch('/api/backups/chat/get')).json();
+            if (!Array.isArray(list)) throw new Error('备份列表格式异常');
+            const result = { files: [], bytes: 0, total: 0, skipped: 0, empty: 0, scannedAt: Date.now(), retention };
+            let scanIndex = 0, checked = 0;
+            mmLog('backupCleaner', 'scan', 'listed', '', undefined, { count: list.length, automatic });
+            const worker = async () => {
+                while (scanIndex < list.length && !mmBackupStopped && (!automatic || mmBackupAutoEnabled())) {
+                    if (automatic) await mmBackupWaitIdle();
+                    const item = list[scanIndex++];
+                    // Never pass settings backups, paths or arbitrary file names to deletion.
+                    const name = String(item?.file_name || '');
+                    if (!name || /[/\\]/.test(name) || name.includes('..')) continue;
+                    result.total++;
+                    const time = mmBackupTime(item);
+                    let reason = time && time < cutoff ? 'expired' : '';
+                    if (!reason && mmBackupValidName(name)) {
+                        try {
+                            const response = await mmSettingsFetch('/api/backups/chat/download', { name });
+                            if (mmBackupLastMessage(await response.text()).emptyConfirmed) { reason = 'empty'; result.empty++; }
+                        } catch (error) {
+                            result.skipped++;
+                            mmLog('backupCleaner', 'empty-check', 'failed', error.message);
+                        }
+                        if (mmBackupStopped) break;
+                    }
+                    if (reason) { const size = mmBackupSize(item); result.files.push({ name, size, reason }); result.bytes += size; }
+                    else if (!time) result.skipped++;
+                    checked++;
+                    mmBackupScanProgress = '检查备份：' + checked + ' / ' + list.length;
+                    if (!automatic || checked % 20 === 0 || checked === list.length) {
+                        const prev = mmBackupLastScan ? '（上次：待清理 ' + mmBackupLastScan.files.length + ' 个）' : '';
+                        mmBackupStatus(mmBackupScanProgress + prev);
+                    }
+                    if (automatic) await new Promise(resolve => hostWindow.setTimeout(resolve, 250));
+                }
+            };
+            await Promise.all(Array.from({ length: Math.min(automatic ? 1 : 4, Math.max(1, list.length)) }, worker));
+            mmBackupLastScan = result;
+            mmBackupPending = { retention, count: result.files.length, bytes: result.bytes };
+            mmLog('backupCleaner', 'scan', 'completed', '', began, { automatic, total: result.total, eligible: result.files.length, bytes: result.bytes, skipped: result.skipped });
+            return result;
+        })();
+        mmBackupScanInflight = task;
+        mmBackupScanRetention = retention;
+        try {
+            return await task;
+        } finally {
+            if (mmBackupScanInflight === task) {
+                mmBackupScanInflight = null;
+                mmBackupScanRetention = '';
+                mmBackupScanProgress = '';
             }
-            if(reason){const size=mmBackupSize(item);result.files.push({name,size,reason});result.bytes+=size;}
-            else if(!time)result.skipped++;
-            checked++;if(!automatic||checked%100===0||checked===list.length)mmBackupStatus('检查备份：'+checked+' / '+list.length);
-            if(automatic)await new Promise(resolve=>hostWindow.setTimeout(resolve,500));
-        }};
-        await Promise.all(Array.from({length:Math.min(automatic?1:4,list.length)},worker));
-        return result;
+        }
     }
     let mmBackupPending=null;
     function mmBackupIdleStatus(){
         const prefs=mmBackupSettings();
-        if(mmBackupAutoEnabled())return prefs.lastAutomaticRun?'上次自动清理：'+new Date(prefs.lastAutomaticRun).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'尚未自动清理';
-        return mmBackupPending&&mmBackupPending.retention===prefs.retention?'待清理备份：'+mmBackupPending.count+' 个 · '+mmBackupFormat(mmBackupPending.bytes):'尚未检查';
+        const parts=[];
+        if(mmBackupPending&&mmBackupPending.retention===prefs.retention){
+            parts.push('待清理备份：'+mmBackupPending.count+' 个 · '+mmBackupFormat(mmBackupPending.bytes));
+        }
+        if(mmBackupAutoEnabled()){
+            parts.push(prefs.lastAutomaticRun?'上次自动清理：'+new Date(prefs.lastAutomaticRun).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'尚未自动清理');
+        }
+        return parts.length?parts.join(' · '):'尚未检查';
     }
     function mmBackupStatus(message) {
         root.querySelectorAll('#awmBackupStatus,#awmBackupPanelStatus').forEach(node=>node.textContent=message);
     }
-    function mmBackupSetBusy(busy, action, automatic = false) {
-        const toggle=root.getElementById('awmBackupEnabled');if(toggle)toggle.disabled=busy&&!automatic;
+    // Non-blocking UI lock: NEVER disable manual browse/search/empty-scan/check or dim the entire card.
+    // Only restrict conflicting delete actions while an actual deletion is executing.
+    function mmBackupSetBusy(deleteRunning = mmBackupDeleteBusy, action = '') {
         const area = root.getElementById('awmBackupSection');
         if (!area) return;
-        area.setAttribute('aria-busy', String(busy));
-        area.querySelectorAll('button:not([data-backup-confirm]),input,select').forEach(node => { node.disabled = busy&&(!automatic||['awmBackupScan','awmBackupClean'].includes(node.id)); });
+        area.setAttribute('aria-busy', String(Boolean(deleteRunning)));
+        area.querySelectorAll('button,input,select').forEach(node => { node.disabled = false; });
         const clean = area.querySelector('#awmBackupClean');
-        
-        if (clean) clean.textContent = busy && action === 'clean' ? '…' : '立即清理';
+        if (clean) {
+            clean.disabled = Boolean(deleteRunning);
+            clean.textContent = deleteRunning && action === 'clean' ? '清理中…' : '立即清理';
+        }
     }
     function mmBackupConfirm(scan) {
         const box = root.getElementById('awmBackupConfirm');
@@ -1932,7 +2140,7 @@
         mmBackupStatus('请确认是否清理');
         return new Promise(resolve => {
             const finish = approved => {
-                box.hidden = true;
+                if (box.isConnected) box.hidden = true;
                 accept.onclick = cancel.onclick = null;
                 mmBackupConfirmResolve = null;
                 resolve(approved);
@@ -1943,69 +2151,99 @@
         });
     }
     async function mmBackupRun(action = 'clean', automatic = false) {
-        if (mmBackupBusy || mmBackupStopped || (automatic&&!mmBackupAutoEnabled())) return;
+        if (mmBackupStopped || (automatic && !mmBackupAutoEnabled())) return;
+        if (automatic && mmBackupAutoActive) return;
+        if (action === 'clean' && !automatic && mmBackupDeleteBusy) {
+            mmBackupStatus('当前已有清理任务正在删除备份，请稍候；查看与检索不受影响');
+            return;
+        }
         const settings = mmBackupSettings();
-        if (mmBackupCutoff(settings.retention) === null) { if (!automatic) mmBackupStatus('请先选择保留时间，当前未开启清理'); return; }
-        mmBackupBusy = true;
-        mmBackupSetBusy(true, action, automatic);
-        mmBackupStatus(action === 'scan' ? '扫描中…' : '清理中…');
-        mmLog('backupCleaner', action, automatic ? 'automatic-start' : 'clicked');
+        if (mmBackupCutoff(settings.retention) === null) {
+            if (!automatic) mmBackupStatus('请先选择保留时间，当前未开启清理');
+            return;
+        }
+        const began = Date.now();
+        if (automatic) { mmBackupAutoActive = true; mmBackupAutoPhase = 'waiting-idle'; }
+        mmLog('backupCleaner', action, automatic ? 'automatic-start' : 'manual-start', '', undefined, { retention: settings.retention });
         try {
-            if(automatic)await mmBackupWaitIdle();
-            if(action==='clean'){
-                try{await mmRetiredCleanup(settings.retention,automatic);}
-                catch(error){if(error.mmYield)throw error;mmLog('retiredCopies','clean','failed',error.message);}
+            if (automatic) {
+                // Waiting for idle NEVER locks UI controls or alters the visible status to a frozen progress state.
+                await mmBackupWaitIdle();
+                mmBackupAutoPhase = 'scanning';
+            } else {
+                const prev = mmBackupLastScan ? '（上次结果：待清理 ' + mmBackupLastScan.files.length + ' 个 · ' + mmBackupFormat(mmBackupLastScan.bytes) + '）' : '';
+                mmBackupStatus((action === 'scan' ? '正在检查备份…' : '正在准备清理扫描…') + prev);
             }
-            const scan = await mmBackupScan(settings.retention,automatic);
-            mmBackupPending={retention:settings.retention,count:scan.files.length,bytes:scan.bytes};
-            mmLog('backupCleaner','scan','completed','',undefined,{automatic,total:scan.total,eligible:scan.files.length,bytes:scan.bytes,skipped:scan.skipped});
-            if (mmBackupStopped || (automatic&&!mmBackupAutoEnabled())) return;
+            if (action === 'clean') {
+                try { await mmRetiredCleanup(settings.retention, automatic); }
+                catch (error) { if (error.mmYield) throw error; mmLog('retiredCopies', 'clean', 'failed', error.message); }
+            }
+            const scan = await mmBackupScan(settings.retention, automatic);
+            if (mmBackupStopped || (automatic && !mmBackupAutoEnabled())) return;
             if (action === 'scan') {
-                mmBackupStatus('待清理备份：'+scan.files.length+' 个 · '+mmBackupFormat(scan.bytes));
-                mmLog('backupCleaner', 'scan', 'completed', '', undefined, { total: scan.total, expired: scan.files.length, bytes: scan.bytes, skipped: scan.skipped });
+                mmBackupStatus('待清理备份：' + scan.files.length + ' 个 · ' + mmBackupFormat(scan.bytes) + (scan.skipped ? '（跳过 ' + scan.skipped + ' 个）' : ''));
                 return;
             }
             if (!scan.files.length) {
-                if(automatic){try{await mmBackupPersist({lastAutomaticRun:Date.now()});}catch(error){mmLog('backupPreferences','lastAutomaticRun','failed',error.message);}}
-                mmBackupStatus(mmBackupIdleStatus());mmLog('backupCleaner','clean','completed','',undefined,{automatic,deleted:0});return; }
-            if (!automatic && !await mmBackupConfirm(scan)) { mmBackupStatus('已取消清理'); return; }
-            if (mmBackupStopped) return;
-            let index = 0, deleted = 0, expired = 0, empty = 0, freed = 0, failed = 0;
-            const worker = async () => {
-                while (index < scan.files.length && !mmBackupStopped && (!automatic||mmBackupAutoEnabled())) {
-                    if(automatic)await mmBackupWaitIdle();
-                    const item = scan.files[index++];
-                    try { await mmBackupFetch('/api/backups/chat/delete', { name: item.name }); deleted++; if(item.reason==='empty')empty++;else expired++; freed += item.size; }
-                    catch (_) { failed++; }
-                    mmBackupStatus('已处理 ' + (deleted + failed) + ' / ' + scan.files.length + ' 个备份…');
-                    if(automatic&&index<scan.files.length)await new Promise(resolve=>hostWindow.setTimeout(resolve,250));
-                }
-            };
-            await Promise.all(Array.from({ length: Math.min(automatic?1:4, scan.files.length) }, worker));
-            if (deleted) hostWindow.dispatchEvent(new Event('awm-chat-backups-changed'));
-            if (mmBackupStopped) return;
-            const age = { '1d':'1 天', '7d':'7 天', '30d':'30 天', '3m':'3 个月', '6m':'6 个月', '1y':'1 年' }[settings.retention];
-            const counts = [expired ? age+'前的多余备份 '+expired+' 个' : '', empty ? '无消息备份 '+empty+' 个' : ''].filter(Boolean).join('、');
-            const result = (automatic ? '自动清理掉 '+(counts||'备份 0 个') : '已清理 '+deleted+' 个备份') + '，释放 '+mmBackupFormat(freed)+' 空间' + (failed ? '；失败 '+failed+' 个，可重新扫描' : '');
-            mmBackupStatus(result+(mmBackupNativeLimit?'；当前酒馆缺少设置备份删除接口，仅处理聊天备份':''));
-            mmLog('backupCleaner', 'clean', failed ? 'partial' : 'completed', '', undefined, { automatic, retention:settings.retention, deleted, expired, empty, freed, failed });
-            try { await mmBackupPersist({ lastRun: Date.now(),...(automatic?{lastAutomaticRun:Date.now()}:{}) }); }
-            catch (error) { mmLog('backupPreferences','lastRun','failed',error.message); }
-            mmBackupPending={retention:settings.retention,count:failed,bytes:Math.max(0,scan.bytes-freed)};
-            mmBackupStatus(mmBackupIdleStatus());
-            toast(result, failed ? 'warning' : 'success');
-        } catch (error) {
-            if(automatic&&error.mmYield){
-                if(!mmBackupStopped&&mmBackupAutoEnabled()){hostWindow.clearTimeout(mmBackupTimer);const resume=()=>{if(mmBackupStopped||!mmBackupAutoEnabled())return;if(mmBackupBusy){mmBackupTimer=hostWindow.setTimeout(resume,10000);return;}mmBackupRun('clean',true);};mmBackupTimer=hostWindow.setTimeout(resume,10000);}
+                if (automatic) { try { await mmBackupPersist({ lastAutomaticRun: Date.now() }); } catch (error) { mmLog('backupPreferences', 'lastAutomaticRun', 'failed', error.message); } }
+                mmBackupStatus(mmBackupIdleStatus());
+                mmLog('backupCleaner', 'clean', 'completed', '', began, { automatic, deleted: 0 });
                 return;
             }
-            mmBackupStatus(automatic?'自动清理失败':'备份' + (action === 'scan' ? '扫描' : '清理') + '失败：' + error.message);
-            mmLog('backupCleaner', action, 'failed', error.message);
+            if (!automatic && !await mmBackupConfirm(scan)) { mmBackupStatus(mmBackupIdleStatus()); return; }
+            if (mmBackupStopped) return;
+            if (mmBackupDeleteBusy) {
+                if (!automatic) mmBackupStatus('另一项删除任务正在执行，请稍后重试');
+                return;
+            }
+            mmBackupDeleteBusy = true;
+            if (automatic) mmBackupAutoPhase = 'cleaning';
+            mmBackupSetBusy(true, 'clean');
+            let index = 0, deleted = 0, expired = 0, empty = 0, freed = 0, failed = 0;
+            const worker = async () => {
+                while (index < scan.files.length && !mmBackupStopped && (!automatic || mmBackupAutoEnabled())) {
+                    if (automatic) await mmBackupWaitIdle();
+                    const item = scan.files[index++];
+                    try { await mmBackupFetch('/api/backups/chat/delete', { name: item.name }); deleted++; if (item.reason === 'empty') empty++; else expired++; freed += item.size; }
+                    catch (_) { failed++; }
+                    mmBackupStatus('已处理 ' + (deleted + failed) + ' / ' + scan.files.length + ' 个备份…');
+                    if (automatic && index < scan.files.length) await new Promise(resolve => hostWindow.setTimeout(resolve, 250));
+                }
+            };
+            await Promise.all(Array.from({ length: Math.min(automatic ? 1 : 4, scan.files.length) }, worker));
+            if (deleted) hostWindow.dispatchEvent(new Event('awm-chat-backups-changed'));
+            if (mmBackupStopped) return;
+            const age = { '1d': '1 天', '7d': '7 天', '30d': '30 天', '3m': '3 个月', '6m': '6 个月', '1y': '1 年' }[settings.retention];
+            const counts = [expired ? age + '前的多余备份 ' + expired + ' 个' : '', empty ? '无消息备份 ' + empty + ' 个' : ''].filter(Boolean).join('、');
+            const result = (automatic ? '自动清理掉 ' + (counts || '备份 0 个') : '已清理 ' + deleted + ' 个备份') + '，释放 ' + mmBackupFormat(freed) + ' 空间' + (failed ? '；失败 ' + failed + ' 个，可重新扫描' : '');
+            mmLog('backupCleaner', 'clean', failed ? 'partial' : 'completed', '', began, { automatic, retention: settings.retention, deleted, expired, empty, freed, failed });
+            try { await mmBackupPersist({ lastRun: Date.now(), ...(automatic ? { lastAutomaticRun: Date.now() } : {}) }); }
+            catch (error) { mmLog('backupPreferences', 'lastRun', 'failed', error.message); }
+            mmBackupPending = { retention: settings.retention, count: failed, bytes: Math.max(0, scan.bytes - freed) };
+            mmBackupStatus(result + (mmBackupNativeLimit ? '；当前酒馆缺少设置备份删除接口，仅处理聊天备份' : ''));
+            toast(result, failed ? 'warning' : 'success');
+        } catch (error) {
+            if (automatic && error.mmYield) {
+                mmBackupStatus(mmBackupIdleStatus());
+                if (!mmBackupStopped && mmBackupAutoEnabled()) {
+                    hostWindow.clearTimeout(mmBackupTimer);
+                    const resume = () => {
+                        if (mmBackupStopped || !mmBackupAutoEnabled()) return;
+                        if (mmBackupDeleteBusy || mmBackupAutoActive) { mmBackupTimer = hostWindow.setTimeout(resume, 10000); return; }
+                        mmBackupRun('clean', true);
+                    };
+                    mmBackupTimer = hostWindow.setTimeout(resume, 10000);
+                }
+                return;
+            }
+            mmBackupStatus((automatic ? '自动清理失败：' : '备份' + (action === 'scan' ? '检查' : '清理') + '失败：') + (error.message || '未知错误') + '（可重新检索）');
+            mmLog('backupCleaner', action, 'failed', error.message, began);
             if (automatic) toast('自动清理失败', 'error');
         } finally {
-            const report=mmBackupReport;mmBackupReport=null;
-            if(report?.token)await mmSettingsFetch('/api/data-maid/finalize',{token:report.token}).catch(error=>mmLog('backupCleaner','settings','finalize-failed',error));
-            mmBackupBusy=false;
+            const report = mmBackupReport; mmBackupReport = null;
+            if (report?.token) await mmSettingsFetch('/api/data-maid/finalize', { token: report.token }).catch(error => mmLog('backupCleaner', 'settings', 'finalize-failed', error));
+            if (automatic) { mmBackupAutoActive = false; mmBackupAutoPhase = 'idle'; }
+            mmBackupDeleteBusy = false;
             if (!mmBackupStopped) mmBackupSetBusy(false);
         }
     }
@@ -2014,13 +2252,18 @@
         if(mmBackupReadyPromise)return mmBackupReadyPromise;
         mmBackupReadyPromise=(async()=>{
             const ctx=hostWindow.SillyTavern?.getContext?.();
-            const events=ctx?.eventSource?{eventSource:ctx.eventSource,event_types:ctx.eventTypes||ctx.event_types}:await import('/scripts/events.js');
-            if(!events.eventSource?.on)throw Error('尚未连接酒馆初始化事件，自动清理未启动');
+            const events=ctx?.eventSource?{eventSource:ctx.eventSource,event_types:ctx.eventTypes||ctx.event_types}:await import('/scripts/events.js').catch(()=>null);
+            if(!events?.eventSource?.on){
+                if(ctx){mmBackupReadyAt=mmBackupReadyAt||Date.now();return;}
+                throw Error('尚未连接酒馆初始化事件，自动清理未启动');
+            }
             await new Promise(resolve=>{
                 const type=events.event_types?.APP_READY||'app_ready';
-                const ready=()=>{if(mmBackupReadyAt)return;mmBackupReadyAt=Date.now();events.eventSource.removeListener?.(type,ready);resolve();};
-                // APP_READY is replayed by SillyTavern when registered after startup.
-                // This callback returns immediately, so it never blocks initialization.
+                let timer=0;
+                const ready=()=>{if(mmBackupReadyAt)return;mmBackupReadyAt=Date.now();hostWindow.clearTimeout(timer);events.eventSource.removeListener?.(type,ready);resolve();};
+                // Fallback timeout ensures backup preferences and manual retrieval never hang
+                // if APP_READY already fired before registration without replay.
+                timer=hostWindow.setTimeout(ready,8000);
                 events.eventSource.on(type,ready);
             });
         })().catch(error=>{mmBackupReadyPromise=null;throw error;});
@@ -2065,9 +2308,10 @@
             .map(item => ({ name: String(item.file_name), time: mmBackupTime(item), size: mmBackupSize(item) }))
             .sort((a, b) => b.time - a.time || b.name.localeCompare(a.name));
     }
-    function mmBackupLastMessage(text) {
-        const source=String(text).replace(/^\uFEFF/,'').trim();
-        let records=[];
+    // Full-floor & swipe-branch parser with per-line error resilience for full-text backup search.
+    function mmBackupParseFull(text) {
+        const source=String(text||'').replace(/^\uFEFF/,'').trim();
+        let records=[], corruptedLines=0;
         if(source){
             try{
                 const whole=JSON.parse(source);
@@ -2075,24 +2319,77 @@
                 else if(Array.isArray(whole?.chat))records=whole.chat;
                 else if(Array.isArray(whole?.messages))records=whole.messages;
                 else records=[whole];
-            }catch(_){records=source.split(/\r?\n/).filter(x=>x.trim()).map(line=>{
-                try{return JSON.parse(line);}catch(_){throw Error('备份包含损坏的内容，无法完整读取');}
-            });}
+            }catch(_){
+                for(const line of source.split(/\r?\n/)){
+                    const trimmed=line.trim();
+                    if(!trimmed)continue;
+                    try{records.push(JSON.parse(trimmed));}
+                    catch(__){corruptedLines++;}
+                }
+            }
         }
-        let last=null,nonempty=null,count=0,unknown=false;const searchParts=[];
+        let last=null,nonempty=null,count=0,unknown=false,header=null;
+        const entries=[], searchParts=[];
         for(const item of records){
             if(item&&typeof item==='object'&&typeof item.mes==='string'){
-                last=item;count++;searchParts.push(String(item.name||''),item.mes);
+                const floor=count;
+                last=item;count++;
+                const role=item.is_system?'system':item.is_user?'user':'assistant';
+                const speaker=String(item.name||'');
+                const date=String(item.send_date||'');
                 if(item.mes.trim())nonempty=item;
-            }else if(!item||typeof item!=='object'||Array.isArray(item)||
-                !['chat_metadata','user_name','character_name','create_date','chat_create_date'].some(k=>Object.hasOwn(item,k)))unknown=true;
+                const seenTexts=new Set();
+                const pushVariant=(variantText,isBranch,branchIndex)=>{
+                    if(typeof variantText!=='string'||!variantText.trim())return;
+                    if(seenTexts.has(variantText))return;
+                    seenTexts.add(variantText);
+                    entries.push({floor,role,name:speaker,date,text:variantText,lower:variantText.toLocaleLowerCase(),isBranch,branchIndex});
+                    searchParts.push(speaker,variantText);
+                };
+                pushVariant(item.mes,false,Number.isInteger(item.swipe_id)?item.swipe_id:0);
+                if(Array.isArray(item.swipes)){
+                    item.swipes.forEach((swipeText,idx)=>{
+                        pushVariant(swipeText,true,idx);
+                    });
+                }
+            }else if(item&&typeof item==='object'&&!Array.isArray(item)&&
+                ['chat_metadata','user_name','character_name','create_date','chat_create_date'].some(k=>Object.hasOwn(item,k))){
+                header=header||item;
+            }else{
+                unknown=true;
+            }
         }
-        const emptyConfirmed=count===0&&!unknown;
-        if(!last)return {name:'',text:emptyConfirmed?'此备份没有聊天消息。':'此备份格式无法识别，未判断为空文件。',date:'',count:0,emptyLast:false,emptyConfirmed,searchText:''};
-        const shown=last.mes.trim()?last:nonempty;
-        return {name:String(shown?.name||''),text:shown?.mes||'最后一条消息为空。',date:String(shown?.send_date||''),
-            count,emptyLast:!last.mes.trim(),emptyConfirmed:false,searchText:searchParts.join('\n').toLocaleLowerCase()};
+        const emptyConfirmed=count===0&&!unknown&&corruptedLines===0;
+        const shown=last?(last.mes.trim()?last:nonempty):null;
+        return {
+            header,
+            name:String(shown?.name||''),
+            text:last?(shown?.mes||'最后一条消息为空。'):(emptyConfirmed?'此备份没有聊天消息。':'此备份格式无法识别，未判断为空文件。'),
+            date:String(shown?.send_date||''),
+            count,
+            entries,
+            corruptedLines,
+            emptyLast:Boolean(last&&!last.mes.trim()),
+            emptyConfirmed,
+            searchText:searchParts.join('\n').toLocaleLowerCase(),
+        };
     }
+    function mmBackupLastMessage(text) {
+        return mmBackupParseFull(text);
+    }
+    hostWindow.__awmBackupApi={
+        getState:()=>({
+            autoActive:mmBackupAutoActive,
+            autoPhase:mmBackupAutoPhase,
+            deleteBusy:mmBackupDeleteBusy,
+            scanning:Boolean(mmBackupScanInflight),
+            scanProgress:mmBackupScanProgress,
+            lastScan:mmBackupLastScan?{total:mmBackupLastScan.total,eligible:mmBackupLastScan.files.length,bytes:mmBackupLastScan.bytes,scannedAt:mmBackupLastScan.scannedAt}:null,
+        }),
+        openBrowser:(scanEmpty=false)=>mmBackupOpen(scanEmpty),
+        triggerScan:()=>mmBackupRun('scan',false),
+        parseBackup:mmBackupParseFull,
+    };
     // Shared read-only geometry for auxiliary dialogs; never moves or saves the main editor.
     function mmToolDialogFit(dialog) {
         if (!dialog.open) return;
@@ -2491,11 +2788,79 @@
         const q = key => dialog.querySelector('[data-' + key + ']');
         let files = [], busy = false, scanSeq = 0, emptyScanning=false;
         const picks = new Set(), cache = new Map(), pending = new Map(), searchErrors = new Map();
-        let searchTimer = null, searchSeq = 0, searching = false;
+        let searchTimer = null, searchSeq = 0, searching = false, searchHits = [];
         const keyword = () => q('search').value.trim().toLocaleLowerCase();
         const visibleFiles = () => {
             const text = keyword();
             return !text ? files : files.filter(item => cache.get(item.name)?.searchText.includes(text));
+        };
+        const copyPlainText = async value => {
+            try {
+                if (hostWindow.navigator?.clipboard?.writeText) {
+                    await hostWindow.navigator.clipboard.writeText(value);
+                    return true;
+                }
+            } catch (_) {}
+            const ta = root.createElement('textarea');
+            ta.value = value;
+            ta.readOnly = true;
+            ta.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0';
+            dialog.append(ta);
+            try { ta.focus({ preventScroll: true }); ta.select(); return Boolean(root.execCommand?.('copy')); }
+            finally { ta.remove(); }
+        };
+        const appendHighlighted = (container, sourceText, queryLower) => {
+            if (!queryLower) { container.textContent = sourceText; return; }
+            const lower = sourceText.toLocaleLowerCase();
+            let pos = 0, idx;
+            while ((idx = lower.indexOf(queryLower, pos)) !== -1) {
+                if (idx > pos) container.append(root.createTextNode(sourceText.slice(pos, idx)));
+                const mark = root.createElement('mark');
+                mark.textContent = sourceText.slice(idx, idx + queryLower.length);
+                container.append(mark);
+                pos = idx + queryLower.length;
+            }
+            if (pos < sourceText.length) container.append(root.createTextNode(sourceText.slice(pos)));
+        };
+        const makeSnippet = (fullText, queryLower) => {
+            const flat = String(fullText || '').replace(/\s+/g, ' ').trim();
+            if (!queryLower) return flat.length > 160 ? flat.slice(0, 160) + '…' : flat;
+            const idx = flat.toLocaleLowerCase().indexOf(queryLower);
+            if (idx < 0) return flat.length > 160 ? flat.slice(0, 160) + '…' : flat;
+            const start = Math.max(0, idx - 48);
+            const end = Math.min(flat.length, idx + queryLower.length + 72);
+            return (start > 0 ? '…' : '') + flat.slice(start, end) + (end < flat.length ? '…' : '');
+        };
+        const buildFullTextHits = queryLower => {
+            if (!queryLower) return [];
+            const dedup = new Map();
+            for (const file of files) {
+                const parsed = cache.get(file.name);
+                if (!parsed?.entries?.length) continue;
+                for (const entry of parsed.entries) {
+                    if (!entry.lower.includes(queryLower) && !entry.name.toLocaleLowerCase().includes(queryLower)) continue;
+                    // Deduplicate identical floor contents across multiple backups while preserving all backup sources.
+                    const sig = entry.role + '\0' + entry.name + '\0' + entry.floor + '\0' + entry.text;
+                    let hit = dedup.get(sig);
+                    if (!hit) {
+                        hit = {
+                            floor: entry.floor,
+                            role: entry.role,
+                            name: entry.name,
+                            date: entry.date,
+                            text: entry.text,
+                            isBranch: entry.isBranch,
+                            branchIndex: entry.branchIndex,
+                            sources: [],
+                        };
+                        dedup.set(sig, hit);
+                    }
+                    if (!hit.sources.some(s => s.name === file.name)) {
+                        hit.sources.push({ name: file.name, time: file.time, size: file.size });
+                    }
+                }
+            }
+            return [...dedup.values()].sort((a, b) => (b.sources[0]?.time || 0) - (a.sources[0]?.time || 0) || b.floor - a.floor);
         };
         const readMessage = async item => {
             if (cache.has(item.name)) return cache.get(item.name);
@@ -2503,7 +2868,7 @@
             const generation = scanSeq;
             const task = (async () => {
                 const response = await mmBackupFetch('/api/backups/chat/download', { name: item.name });
-                const message = mmBackupLastMessage(await response.text());
+                const message = mmBackupParseFull(await response.text());
                 if (alive() && generation === scanSeq) cache.set(item.name, message);
                 return message;
             })();
@@ -2522,8 +2887,8 @@
             const visible = visibleFiles();
             q('all').checked = visible.length > 0 && visible.every(x => picks.has(x.name));
             q('all').indeterminate = visible.some(x => picks.has(x.name)) && !q('all').checked;
-            q('remove').disabled = busy || searching || !picks.size;
-            q('all').disabled = busy || searching; q('confirm').hidden = true;
+            q('remove').disabled = busy || mmBackupDeleteBusy || !picks.size;
+            q('all').disabled = busy; q('confirm').hidden = true;
         };
         const setBusy = value => {
             busy = value;
@@ -2531,10 +2896,68 @@
             if(emptyScanning)q('close').disabled=false;
             if (!value) update();
         };
-        const render = () => {
+        const renderSearchHits = queryLower => {
             const list = q('list'); list.replaceChildren();
-            if (!visibleFiles().length) list.append(el('p', '', searching ? '正在搜索聊天内容…' : (files.length ? '没有匹配的聊天备份。' : '没有聊天备份。')));
-            for (const item of visibleFiles()) {
+            if (!searchHits.length) {
+                list.append(el('p', '', searching ? '正在全文检索所有楼层与历史分支…' : '没有在任何备份楼层或历史分支中匹配到该关键词。'));
+                update();
+                return;
+            }
+            const frag = root.createDocumentFragment();
+            const cap = Math.min(searchHits.length, 300);
+            for (let i = 0; i < cap; i++) {
+                const hit = searchHits[i];
+                const row = el('article', 'awm-chat-backup-row awm-backup-search-hit');
+                const head = el('div', 'awm-chat-backup-line');
+                const toggle = el('button', 'awm-chat-backup-toggle'); toggle.type = 'button'; toggle.setAttribute('aria-expanded', 'false');
+                const roleLabel = hit.role === 'user' ? 'User' : hit.role === 'system' ? 'System' : 'Char';
+                const floorTag = '第 ' + hit.floor + ' 楼' + (hit.isBranch ? ' · 重 R 分支 #' + (hit.branchIndex + 1) : '');
+                const title = el('span', 'awm-chat-backup-name', floorTag + ' · [' + roleLabel + '] ' + (hit.name || '未署名'));
+                const srcSummary = hit.sources.length > 1
+                    ? hit.sources[0].name + ' 等 ' + hit.sources.length + ' 份备份'
+                    : hit.sources[0].name;
+                const info = el('span', 'awm-chat-backup-info', srcSummary + (hit.date ? ' · ' + hit.date : ''));
+                const sign = el('span', 'awm-chat-backup-sign', '+'); sign.setAttribute('aria-hidden', 'true');
+                toggle.append(title, info, sign);
+                const copyBtn = el('button', 'awm-chat-backup-restore', '复制原文'); copyBtn.type = 'button';
+                copyBtn.onclick = async () => {
+                    const ok = await copyPlainText(hit.text);
+                    status(ok ? '已复制第 ' + hit.floor + ' 楼完整原文' : '复制失败，请展开后手动复制');
+                    mmLog('backupView', 'copy-hit', ok ? 'completed' : 'failed', '', undefined, { floor: hit.floor, length: hit.text.length });
+                };
+                head.append(toggle, copyBtn);
+                const snippetBox = el('p', 'awm-backup-hit-snippet');
+                appendHighlighted(snippetBox, makeSnippet(hit.text, queryLower), queryLower);
+                const detail = el('div', 'awm-chat-backup-detail'); detail.hidden = true;
+                toggle.onclick = () => {
+                    const open = detail.hidden;
+                    detail.hidden = !open;
+                    toggle.setAttribute('aria-expanded', String(open));
+                    sign.textContent = open ? '−' : '+';
+                    if (open && !detail.childElementCount) {
+                        detail.append(el('small', '', '来源备份（' + hit.sources.length + ' 份）：' + hit.sources.map(s => s.name).join('、')));
+                        const fullPre = el('p', 'awm-backup-hit-full');
+                        fullPre.style.whiteSpace = 'pre-wrap';
+                        appendHighlighted(fullPre, hit.text, queryLower);
+                        detail.append(fullPre);
+                        mmLog('backupView', 'open-hit', 'completed', '', undefined, { floor: hit.floor, sources: hit.sources.length });
+                    }
+                };
+                row.append(head, snippetBox, detail);
+                frag.append(row);
+            }
+            if (searchHits.length > cap) {
+                frag.append(el('p', '', '已展示前 ' + cap + ' 条去重命中结果（共 ' + searchHits.length + ' 条），可输入更精确关键词缩小范围。'));
+            }
+            list.append(frag);
+            update();
+        };
+        const render = () => {
+            const queryLower = keyword();
+            if (queryLower) { renderSearchHits(queryLower); return; }
+            const list = q('list'); list.replaceChildren();
+            if (!files.length) list.append(el('p', '', '没有聊天备份。'));
+            for (const item of files) {
                 const row = el('article', 'awm-chat-backup-row'), line = el('div', 'awm-chat-backup-line');
                 const check = el('input'); check.type = 'checkbox'; check.checked = picks.has(item.name);
                 check.setAttribute('aria-label', '选择 ' + item.name);
@@ -2569,7 +2992,15 @@
                         detail.replaceChildren();
                         detail.append(el('small', '', '共 ' + message.count + ' 条消息 · ' + (message.emptyLast ? '最后一条为空，显示上一条有正文的消息' : '最后一条消息')));
                         detail.append(el('div', 'awm-chat-backup-speaker', message.name + (message.date ? ' · ' + message.date : '')));
-                        detail.append(el('p', '', message.text));
+                        const body = el('p', '', message.text);
+                        body.style.whiteSpace = 'pre-wrap';
+                        detail.append(body);
+                        const copyLatest = el('button', 'awm-chat-backup-restore', '复制原文'); copyLatest.type = 'button';
+                        copyLatest.onclick = async () => {
+                            const ok = await copyPlainText(message.text);
+                            status(ok ? '已复制该条消息原文' : '复制失败');
+                        };
+                        detail.append(copyLatest);
                         mmLog('backupPreview', 'chat', 'completed', '', undefined, { messageCount: message.count, emptyLast: message.emptyLast });
                     } catch (error) {
                         if (alive() && row.isConnected) detail.textContent = '读取失败：' + error.message + '。收起后可重试。';
@@ -2581,30 +3012,44 @@
             update();
         };
         const searchContents = async () => {
-            const seq = ++searchSeq, text = keyword();
-            searching = !!text; searchErrors.clear(); render();
-            if (!text) { status('共 ' + files.length + ' 个聊天备份。点击一行展开消息；删除仅影响备份副本。'); return; }
-            const targets = files.slice(); let cursor = 0, completed = 0;
+            const seq = ++searchSeq, text = keyword(), began = Date.now();
+            searching = !!text; searchErrors.clear();
+            searchHits = text ? buildFullTextHits(text) : [];
+            render();
+            if (!text) { status('共 ' + files.length + ' 个聊天备份。支持全楼层与历史重 R 关键词搜索；查看与搜索均为只读。'); return; }
+            const targets = files.slice(); let cursor = 0, completed = 0, lastRenderAt = 0;
             const current = () => alive() && seq === searchSeq;
-            const report = () => {
+            const report = (forceRender = false) => {
                 if (!current()) return;
-                status('搜索聊天内容：已读取 ' + completed + ' / ' + targets.length + ' 个备份 · 匹配 ' + visibleFiles().length + ' 个' + (searchErrors.size ? ' · 读取失败 ' + searchErrors.size + ' 个' : ''));
+                const now = Date.now();
+                if (forceRender || now - lastRenderAt >= 280) {
+                    lastRenderAt = now;
+                    searchHits = buildFullTextHits(text);
+                    render();
+                }
+                status('全文检索中：已扫描 ' + completed + ' / ' + targets.length + ' 份备份 · 命中 ' + searchHits.length + ' 条去重楼层/分支' + (searchErrors.size ? ' · 失败 ' + searchErrors.size + ' 份' : ''));
             };
-            report();
+            report(true);
             const worker = async () => {
                 while (current() && cursor < targets.length) {
                     const item = targets[cursor++];
                     try { await readMessage(item); }
                     catch (error) { if (current()) searchErrors.set(item.name, error.message); }
                     if (!current()) return;
-                    completed++; report();
+                    completed++;
+                    report(false);
+                    // Yield briefly every 4 files so large backup sets never freeze UI interactions.
+                    if (completed % 4 === 0) await new Promise(r => hostWindow.setTimeout(r, 0));
                 }
             };
-            await Promise.all(Array.from({ length: Math.min(3, targets.length) }, worker));
+            await Promise.all(Array.from({ length: Math.min(3, Math.max(1, targets.length)) }, worker));
             if (!current()) return;
-            searching = false; render();
-            status('搜索完成 · 匹配 ' + visibleFiles().length + ' / ' + targets.length + ' 个聊天备份' + (searchErrors.size ? '；' + searchErrors.size + ' 个读取失败，结果不完整，点击重新扫描可重试。' : '。'));
-            mmLog('backupSearch', 'chat', searchErrors.size ? 'partial' : 'completed', '', undefined, { total: targets.length, matched: visibleFiles().length, failed: searchErrors.size });
+            searching = false;
+            searchHits = buildFullTextHits(text);
+            render();
+            const elapsedMs = Date.now() - began;
+            status('全文检索完成（' + (elapsedMs / 1000).toFixed(1) + 's）· 扫描 ' + targets.length + ' 份备份 · 命中 ' + searchHits.length + ' 条（已跨备份去重并保留来源）' + (searchErrors.size ? '；' + searchErrors.size + ' 份读取失败，可点击重新扫描重试。' : '。'));
+            mmLog('backupFullTextSearch', 'chat', searchErrors.size ? 'partial' : 'completed', '', began, { totalFiles: targets.length, hits: searchHits.length, failed: searchErrors.size });
         };
         const scan = async () => {
             if (busy) return;
@@ -2649,9 +3094,9 @@
         q('cancel').onclick = () => { q('confirm').hidden = true; };
         q('accept').onclick = async () => {
             if (busy || !picks.size) return;
-            if (mmBackupBusy) { status('自动清理正在执行，请稍后重新扫描。'); return; }
+            if (mmBackupDeleteBusy) { status('另一项删除任务正在执行，请稍后再试；查看与搜索不受影响。'); return; }
             const names = [...picks]; let deleted = 0, failed = 0;
-            mmBackupBusy = true; mmBackupSetBusy(true, 'clean'); setBusy(true); q('confirm').hidden = true;
+            mmBackupDeleteBusy = true; mmBackupSetBusy(true, 'clean'); setBusy(true); q('confirm').hidden = true;
             q('accept').textContent = '…'; status('核对备份列表…');
             mmLog('backupManualDelete', 'chat', 'clicked', '', undefined, { selected: names.length });
             try {
@@ -2666,7 +3111,7 @@
                 if (alive()) { render(); status('已删除 ' + deleted + ' 个备份' + (failed ? '；失败 ' + failed + ' 个，保留勾选以便重试。' : '。原始聊天记录保留。')); }
                 mmLog('backupManualDelete', 'chat', failed ? 'partial' : 'completed', '', undefined, { deleted, failed });
             } catch (error) { status('删除失败：' + error.message); mmLog('backupManualDelete', 'chat', 'failed', error); }
-            finally { mmBackupBusy = false; mmBackupSetBusy(false); if (alive()) { q('accept').textContent = '确认删除'; setBusy(false); } }
+            finally { mmBackupDeleteBusy = false; mmBackupSetBusy(false); if (alive()) { q('accept').textContent = '确认删除'; setBusy(false); } }
         };
         const close = () => { if (!busy||emptyScanning) dialog.close(); };
         q('close').onclick = close;
@@ -2708,10 +3153,11 @@
 
         });
         q('awmBackupManual').onclick = ()=>mmBackupOpen();
-        q('awmBackupScan').onclick = ()=>mmBackupRun('scan');
-        q('awmBackupClean').onclick = ()=>mmBackupRun('clean');
-        sync(); mmBackupSyncToggle();mmBackupSetBusy(mmBackupBusy);
-        if(!mmBackupBusy)mmBackupStatus(mmBackupReadError?'清理设置暂未读到，重新打开设置可重试':mmBackupIdleStatus());
+        q('awmBackupScan').onclick = ()=>mmBackupRun('scan', false);
+        q('awmBackupClean').onclick = ()=>mmBackupRun('clean', false);
+        sync(); mmBackupSyncToggle(); mmBackupSetBusy(mmBackupBusyState());
+        if(mmBackupScanProgress) mmBackupStatus(mmBackupScanProgress + (mmBackupLastScan ? '（上次：待清理 ' + mmBackupLastScan.files.length + ' 个）' : ''));
+        else if(!mmBackupBusyState()) mmBackupStatus(mmBackupReadError?'清理设置暂未读到，重新打开设置可重试':mmBackupIdleStatus());
         try{
             await mmBackupReadPreferences();
             if(!section.isConnected||saveSequence)return;
@@ -2721,7 +3167,7 @@
             q('awmBackupDailyTime').value=loaded.dailyTime;
             q('awmBackupWeeklyDay').value=loaded.weeklyDay;
             q('awmBackupWeeklyTime').value=loaded.weeklyTime;
-            sync();mmBackupSyncToggle();if(!mmBackupBusy)mmBackupStatus(mmBackupIdleStatus());
+            sync();mmBackupSyncToggle();if(!mmBackupBusyState()&&!mmBackupScanProgress)mmBackupStatus(mmBackupIdleStatus());
         }catch(error){if(!saveSequence){mmBackupStatus('清理设置暂未读到，清理未启动；重新打开设置可重试');mmLog('backupPreferences','settings','failed',error.message);}}
     }
     hostWindow.addEventListener('pagehide', () => { mmBackupStopped = true; hostWindow.clearTimeout(mmBackupTimer); mmBackupConfirmResolve?.(false); });
@@ -2731,7 +3177,9 @@
     function mmFeatures() {
         try {
             const account=hostWindow.SillyTavern?.getContext?.()?.accountStorage;
-            return {editor:true,styles:true,search:true,inlineEdit:true,...JSON.parse(account?.getItem?.(MM_FEATURE_KEY)||hostWindow.localStorage.getItem(MM_FEATURE_KEY)||'{}')};
+            const stored=JSON.parse(account?.getItem?.(MM_FEATURE_KEY)||hostWindow.localStorage.getItem(MM_FEATURE_KEY)||'{}');
+            // Built-in inline selection editing is an always-on basic feature regardless of legacy saved toggle.
+            return {editor:true,styles:true,search:true,...stored,inlineEdit:true};
         } catch (_) { return {editor:true,styles:true,search:true,inlineEdit:true}; }
     }
     function mmPageEnabled(page) {
@@ -2747,8 +3195,9 @@
     }
     function mmFeatureSet(key,enabled) {
         if(mmWriteLocked()||mmRuntime.loadWaiters.char||mmRuntime.loadWaiters.user)throw Error('请等待当前操作完成');
-        if((key==='inlineSaveMode'||key==='inlineEdit')&&hostWindow.__awmInlineHasPending?.())throw Error('请先保存或撤销本轮正文修改');
-        const value=JSON.stringify({...mmFeatures(),[key]:key==='inlineSaveMode'?(enabled==='batch'?'batch':'each'):!!enabled});
+        if(key==='inlineEdit')return;
+        if(key==='inlineSaveMode'&&hostWindow.__awmInlineHasPending?.())throw Error('请先保存或撤销本轮正文修改');
+        const value=JSON.stringify({...mmFeatures(),[key]:key==='inlineSaveMode'?(enabled==='batch'?'batch':'each'):!!enabled,inlineEdit:true});
         const ctx=hostWindow.SillyTavern?.getContext?.();
         if(ctx?.accountStorage?.setItem){mmOwnedStorage(ctx.accountStorage,MM_FEATURE_KEY,value);ctx.saveSettingsDebounced?.();}
         else hostWindow.localStorage.setItem(MM_FEATURE_KEY,value);
@@ -2756,10 +3205,12 @@
     }
     function bindExtensionSettings(main) {
         mmFeatureLayoutBind(main);
-        for(const [id,key] of [['awmEditorEnabled','editor'],['awmStylesEnabled','styles'],['awmSearchEnabled','search'],['awmInlineEditEnabled','inlineEdit']]) {
+        for(const [id,key] of [['awmEditorEnabled','editor'],['awmStylesEnabled','styles'],['awmSearchEnabled','search']]) {
             const input=main.querySelector('#'+id);if(!input)continue;input.checked=mmFeatures()[key];
             input.onchange=()=>{try{mmFeatureSet(key,input.checked);}catch(error){input.checked=mmFeatures()[key];toast(error.message,'warning');}};
         }
+        const legacyInlineToggle=main.querySelector('#awmInlineEditEnabled');
+        if(legacyInlineToggle){legacyInlineToggle.checked=true;legacyInlineToggle.closest('label')?.setAttribute('hidden','');}
         const mode=main.querySelector('#awmInlineSaveMode');
         if(mode){mode.value=mmFeatures().inlineSaveMode||'each';mode.onchange=()=>{try{mmFeatureSet('inlineSaveMode',mode.value);}catch(error){mode.value=mmFeatures().inlineSaveMode||'each';toast(error.message,'warning');}};}
         const launcherToggle=main.querySelector('#awmLauncherVisible');
@@ -2776,7 +3227,7 @@
             mmSetLauncherVisible(true);launcherToggle.checked=true;
         };
         const toggle=main.querySelector('#awmBackupEnabled');toggle.disabled=false;
-        mmBackupWaitReady().then(()=>mmBackupReadPreferences()).then(()=>{toggle.disabled=false;mmBackupSyncToggle();if(!mmBackupBusy)mmBackupStatus(mmBackupIdleStatus());}).catch(error=>{mmBackupStatus('清理设置暂未读到，清理未启动；重新打开设置可重试');mmLog('backupPreferences','settings','failed',error.message);});
+        mmBackupWaitReady().then(()=>mmBackupReadPreferences()).then(()=>{toggle.disabled=false;mmBackupSyncToggle();if(!mmBackupBusyState()&&!mmBackupScanProgress)mmBackupStatus(mmBackupIdleStatus());}).catch(error=>{mmBackupStatus('清理设置暂未读到，清理未启动；重新打开设置可重试');mmLog('backupPreferences','settings','failed',error.message);});
         toggle.onchange=async()=>{
             const previous=mmBackupSettings();toggle.disabled=true;
             const enabled=toggle.checked;
@@ -3159,12 +3610,18 @@
         activeOperation: { char: null, user: null }, lastOperation: { char: null, user: null }, operationSequence: 0, currentDraft: {}, bookClaims: new Set(), status: {}, statusTimers: {}
     };
     const MM_DIAGNOSTICS_KEY='鲜虾鱼板面.diagnostics.session.v1';
-    const mmDiagnostics = (()=>{try{const saved=JSON.parse(hostWindow.sessionStorage.getItem(MM_DIAGNOSTICS_KEY)||'[]');return Array.isArray(saved)?saved.slice(-400):[];}catch{return [];}})();
+    const mmDiagnostics = (()=>{try{const saved=JSON.parse(hostWindow.sessionStorage.getItem(MM_DIAGNOSTICS_KEY)||'[]');return Array.isArray(saved)?saved.slice(-1000):[];}catch{return [];}})();
     let mmDiagnosticsTimer;
     function mmPersistDiagnostics(){try{hostWindow.sessionStorage.setItem(MM_DIAGNOSTICS_KEY,JSON.stringify(mmDiagnostics));}catch{}}
 
+    function mmRedactSensitive(raw) {
+        return String(raw || '')
+            .replace(/(?:sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|Bearer\s+[A-Za-z0-9._-]{10,})/g, '[redacted]')
+            .replace(/https?:\/\/\S+/g, '[url]')
+            .slice(0, 260);
+    }
     function mmLog(stage, side, status, error, began, details = null) {
-        const safe = error ? String(error.message || error).replace(/https?:\/\/\S+/g, '[url]').slice(0, 200) : '';
+        const safe = error ? mmRedactSensitive(error.message || error) : '';
         const previous = mmDiagnostics[mmDiagnostics.length - 1];
         if (status === 'failed' && previous?.stage === stage && previous?.side === side && previous?.status === status && previous?.error === safe && JSON.stringify(previous.details||null)===JSON.stringify(details||null)) { previous.repeats = (previous.repeats || 1) + 1; previous.time = new Date().toISOString();mmPersistDiagnostics(); return; }
         const operation = mmRuntime.activeOperation?.[side] || (stage === 'write' && status === 'failed' ? mmRuntime.lastOperation?.[side] : null);
@@ -3172,9 +3629,10 @@
             stage, side, targetKind: (operation?.target || mmRuntime.target[side])?.kind || '', targetId: (operation?.target || mmRuntime.target[side])?.id || '',
             targetName: (operation?.target || mmRuntime.target[side])?.name || '', status, elapsedMs: began ? Date.now() - began : 0,
             details: details || undefined, error: safe });
-        if (mmDiagnostics.length > 400) mmDiagnostics.shift();
+        if (mmDiagnostics.length > 1000) mmDiagnostics.shift();
         hostWindow.clearTimeout(mmDiagnosticsTimer);if(status==='failed')mmPersistDiagnostics();else mmDiagnosticsTimer=hostWindow.setTimeout(mmPersistDiagnostics,500);
     }
+    hostWindow.__awmLog = mmLog;
     mmRuntime.sessionId = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
     function mmBeginOperation(side, target, kind) {
         const operation = { id: mmRuntime.sessionId + '-' + (++mmRuntime.operationSequence), kind, target: { ...target }, began: Date.now() };
@@ -3197,7 +3655,7 @@
     }
     function mmExportDiagnostics() {
         mmLog('ui', 'settings', 'export-log');
-        const blob = new Blob([JSON.stringify({ version: '10.5', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
+        const blob = new Blob([JSON.stringify({ version: '12.5', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
         const link = root.createElement('a'); link.href = URL.createObjectURL(blob);
         link.download = mmNextLogName(); link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     }
@@ -5320,7 +5778,7 @@
             selection={paragraphTap:!!tapRange,container:text,range:r.cloneRange(),text:r.toString(),before:left.toString().slice(-100),after:right.toString().slice(0,100),id,source:raw.message,key:key(),chat:ctx().chat,ref:ctx().chat?.[id],swipe:ctx().chat?.[id]?.swipe_id??0};
             if(!selection.text.trim()){bar.hidden=true;return;}bar.hidden=false;point();trace('inlineCapture','captured',selection,'',{rangeConnected:r.startContainer.isConnected});
         }
-        function queue(e){if(e?.target?.closest?.('#awmInlineSelection,[data-awm-editor]'))return;clearTimeout(timer);timer=hostWindow.setTimeout(()=>{try{capture();}catch(e){bar.hidden=true;selection=null;mmLog('inlineCapture','chat','failed',e);}},140);}
+        function queue(e){if(e?.target?.closest?.('#awmInlineSelection,[data-awm-editor]'))return;clearTimeout(timer);timer=hostWindow.setTimeout(()=>{try{capture();}catch(e){bar.hidden=true;selection=null;mmLog('inlineCapture','chat','failed',e);}},30);}
         function cleanup(s,reason){
             s?.releasePosition?.();activeObserver?.disconnect();activeObserver=null;clearTimeout(timer);for(const item of s?.originalBlocks||[]){if(item.marker.parentNode)item.marker.replaceWith(item.node);}s?.editor?.remove();s?.recovery?.remove();
             if(active===s)active=null;selection=null;pinned=null;pressed=false;bar.hidden=true;
@@ -5440,7 +5898,7 @@
         function dismissTap(){tapStart=null;if(!active&&!pressed){selection=null;bar.hidden=true;}}
         function moveTap(e){const p=e.touches?.[0]||e;if(tapStart&&(e.touches||e.buttons||e.pointerType==='touch')&&Math.hypot(p.clientX-tapStart.x,p.clientY-tapStart.y)>10)dismissTap();}
         root.addEventListener('pointermove',moveTap,{passive:true});root.addEventListener('touchmove',moveTap,{passive:true});root.addEventListener('wheel',dismissTap,{passive:true});
-        function scroll(){if(active||pressed)return;if(selection?.paragraphTap){if(selection.container.isConnected)point();else dismissTap();return;}bar.hidden=true;}
+        function scroll(){if(active||pressed)return;if(selection?.paragraphTap){if(selection.container.isConnected)point();else dismissTap();return;}if(selection&&!selection.container?.isConnected){selection=null;bar.hidden=true;}}
 
         const events=ctx().eventSource,changedEvent=ctx().eventTypes?.CHAT_CHANGED||'chat_id_changed';const onChatChanged=()=>{if(active&&!writing)cleanup(active,'chat-changed');selection=null;pinned=null;bar.hidden=true;refreshPending.clear();syncTray();};events?.on?.(changedEvent,onChatChanged);
         function unload(e){if(active||drafts.size){e.preventDefault();e.returnValue='';}}

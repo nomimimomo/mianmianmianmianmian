@@ -255,3 +255,69 @@
 
 #awmChatBackupDialog .awm-chat-backup-restore{flex:0 0 auto;white-space:nowrap;writing-mode:horizontal-tb;width:auto;min-width:max-content;padding:6px 10px}
 @media(max-width:550px){#awmChatBackupDialog .awm-chat-backup-line{flex-wrap:wrap}#awmChatBackupDialog .awm-chat-backup-toggle{flex:1 1 200px}#awmChatBackupDialog .awm-chat-backup-restore{margin-left:auto}}
+
+/* F1：正文保存行 + 备份全文检索命中卡片 */
+:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-inline-mode-label{flex:1 1 auto;min-width:0;white-space:nowrap}
+#awmChatBackupDialog .awm-backup-search-hit{display:flex;flex-direction:column;gap:6px;margin:0 0 8px;padding:8px 10px;border:1px solid var(--SmartThemeBorderColor);border-left:3px solid var(--SmartThemeQuoteColor);border-radius:var(--mainBorderRadius,7px);background:color-mix(in srgb,var(--SmartThemeBlurTintColor,transparent) 70%,transparent);transition:background .15s,border-color .15s}
+#awmChatBackupDialog .awm-backup-search-hit:hover{background:color-mix(in srgb,var(--SmartThemeQuoteColor) 8%,transparent)}
+#awmChatBackupDialog .awm-backup-search-hit .awm-chat-backup-line{display:flex;align-items:center;gap:8px;min-width:0}
+#awmChatBackupDialog .awm-backup-search-hit .awm-chat-backup-toggle{flex:1 1 auto;min-width:0}
+#awmChatBackupDialog .awm-backup-search-hit .awm-chat-backup-name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#awmChatBackupDialog .awm-backup-search-hit .awm-chat-backup-info{font-size:.8em;opacity:.7;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#awmChatBackupDialog .awm-backup-hit-snippet{margin:0;padding:6px 8px;border-radius:5px;background:color-mix(in srgb,var(--SmartThemeBodyColor) 6%,transparent);font-size:.92em;line-height:1.55;overflow-wrap:anywhere;word-break:break-word;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+#awmChatBackupDialog .awm-backup-search-hit .awm-chat-backup-detail{padding:6px 0 0;border-top:1px dashed var(--SmartThemeBorderColor)}
+#awmChatBackupDialog .awm-backup-search-hit .awm-chat-backup-detail small{display:block;margin-bottom:6px;opacity:.7;overflow-wrap:anywhere}
+#awmChatBackupDialog .awm-backup-hit-full{margin:0;padding:8px;max-height:45vh;overflow:auto;border-radius:5px;background:color-mix(in srgb,var(--SmartThemeBodyColor) 6%,transparent);line-height:1.6;overflow-wrap:anywhere;word-break:break-word}
+#awmChatBackupDialog .awm-backup-search-hit mark{padding:0 2px;border-radius:3px;background:color-mix(in srgb,var(--SmartThemeQuoteColor) 35%,transparent);color:inherit;font-weight:600;box-shadow:inset 0 -2px 0 var(--SmartThemeQuoteColor)}
+@media(max-width:550px){#awmChatBackupDialog .awm-backup-search-hit{padding:7px 8px}#awmChatBackupDialog .awm-backup-hit-snippet{-webkit-line-clamp:5;font-size:.9em}#awmChatBackupDialog .awm-backup-hit-full{max-height:40vh}#awmChatBackupDialog .awm-backup-search-hit .awm-chat-backup-name{white-space:normal}}
+/* F2：生成记录与 Token 统计页面 */
+#awmMain .awm-gs{display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0;flex:1;overflow-y:auto;overflow-x:hidden;padding-right:2px;box-sizing:border-box}
+#awmMain .awm-gs *{box-sizing:border-box;min-width:0}
+#awmMain .awm-gs-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+#awmMain .awm-gs-card{display:flex;flex-direction:column;gap:2px;padding:8px 10px;border:1px solid var(--SmartThemeBorderColor);border-radius:var(--mainBorderRadius,7px);background:var(--black30a,transparent)}
+#awmMain .awm-gs-card-label{font-size:.8em;opacity:.7}
+#awmMain .awm-gs-card-value{font-size:1.25em;line-height:1.3;overflow-wrap:anywhere}
+#awmMain .awm-gs-card-sub{font-size:.75em;opacity:.65;line-height:1.4;overflow-wrap:anywhere}
+#awmMain .awm-gs-regions{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+#awmMain .awm-gs-regions-title{font-size:.8em;opacity:.7;margin-right:2px}
+#awmMain .awm-gs-chip{padding:2px 8px;border:1px solid var(--SmartThemeBorderColor);border-radius:999px;font-size:.8em;background:color-mix(in srgb,var(--SmartThemeQuoteColor) 12%,transparent);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#awmMain .awm-gs-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:6px}
+#awmMain .awm-gs-dates{grid-column:1/-1;display:flex;align-items:center;gap:6px}
+#awmMain .awm-gs-dates>span{flex:none;opacity:.7}
+#awmMain .awm-gs-select,#awmMain .awm-gs-date{width:100%;height:32px;padding:0 6px;font:inherit;font-size:.9em;color:var(--SmartThemeBodyColor);background:var(--SmartThemeBlurTintColor,transparent);border:1px solid var(--SmartThemeBorderColor);border-radius:var(--mainBorderRadius,7px);text-overflow:ellipsis}
+#awmMain .awm-gs-dates .awm-gs-date{flex:1 1 0}
+#awmMain .awm-gs-actions{display:flex;flex-wrap:wrap;gap:6px}
+#awmMain .awm-gs-actions .awm-btn{flex:1 1 auto;height:32px;padding:0 10px;white-space:nowrap}
+#awmMain .awm-gs-danger{border-color:color-mix(in srgb,#e5484d 60%,var(--SmartThemeBorderColor))!important}
+#awmMain .awm-gs-danger:hover{background:color-mix(in srgb,#e5484d 35%,transparent)!important}
+#awmMain .awm-gs-confirm{padding:8px 10px;border:1px solid #e5484d;border-radius:var(--mainBorderRadius,7px);background:color-mix(in srgb,#e5484d 10%,transparent)}
+#awmMain .awm-gs-confirm p{margin:0 0 8px}
+#awmMain .awm-gs-confirm-row{display:flex;justify-content:flex-end;gap:6px}
+#awmMain .awm-gs-list{display:flex;flex-direction:column;gap:6px}
+#awmMain .awm-gs-item{padding:8px 10px;border:1px solid var(--SmartThemeBorderColor);border-left:3px solid var(--SmartThemeQuoteColor);border-radius:var(--mainBorderRadius,7px);background:var(--black30a,transparent)}
+#awmMain .awm-gs-item.awm-gs-failed{border-left-color:#e5484d}
+#awmMain .awm-gs-item.awm-gs-aborted{border-left-color:#d9a21b}
+#awmMain .awm-gs-item-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#awmMain .awm-gs-model{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#awmMain .awm-gs-badge{flex:none;padding:1px 8px;border-radius:999px;font-size:.75em;border:1px solid var(--SmartThemeBorderColor)}
+#awmMain .awm-gs-badge-success{background:color-mix(in srgb,#2ea043 28%,transparent)}
+#awmMain .awm-gs-badge-failed{background:color-mix(in srgb,#e5484d 30%,transparent)}
+#awmMain .awm-gs-badge-aborted{background:color-mix(in srgb,#d9a21b 30%,transparent)}
+#awmMain .awm-gs-item-meta{display:flex;flex-wrap:wrap;gap:2px 12px;margin:3px 0 6px;font-size:.8em;opacity:.75}
+#awmMain .awm-gs-item-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+#awmMain .awm-gs-kv{display:flex;flex-direction:column;gap:1px;font-size:.88em}
+#awmMain .awm-gs-kv small{opacity:.6;font-size:.82em}
+#awmMain .awm-gs-kv span{overflow-wrap:anywhere}
+#awmMain .awm-gs-error{margin-top:6px;font-size:.85em}
+#awmMain .awm-gs-error summary{cursor:pointer;opacity:.85}
+#awmMain .awm-gs-error p{margin:4px 0 0;padding:6px 8px;border-radius:5px;background:color-mix(in srgb,#e5484d 12%,transparent);overflow-wrap:anywhere;white-space:pre-wrap}
+#awmMain .awm-gs-empty,#awmMain .awm-gs-note{margin:6px 0;text-align:center;font-size:.85em;opacity:.65}
+#awmMain .awm-gs-more{align-self:center}
+@media(max-width:900px){#awmMain .awm-gs-item-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){#awmMain .awm-gs-cards{grid-template-columns:repeat(2,minmax(0,1fr))}#awmMain .awm-gs-card{padding:6px 8px}#awmMain .awm-gs-card-value{font-size:1.1em}#awmMain .awm-gs-filters{grid-template-columns:repeat(2,minmax(0,1fr))}#awmMain .awm-gs-actions .awm-btn{flex:1 1 calc(50% - 6px);padding:0 6px}#awmMain .awm-gs-model{white-space:normal}}
+
+/* F3：楼层星形收藏按钮（颜色跟随酒馆主题） */
+#chat .mes_buttons .awm-fav-star{transition:color .15s ease,opacity .15s ease}
+#chat .mes_buttons .awm-fav-star.awm-fav-on{color:var(--SmartThemeQuoteColor);opacity:1!important}
+#chat .mes_buttons .awm-fav-star.awm-fav-busy{opacity:.35!important;pointer-events:none}
+#chat .mes_buttons .awm-fav-star:focus-visible{outline:1px solid var(--SmartThemeQuoteColor);outline-offset:2px;border-radius:4px}
