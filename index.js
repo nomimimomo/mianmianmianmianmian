@@ -355,17 +355,42 @@
     // 面板位置按设备独立保存于浏览器界面设置，与角色卡及草稿数据隔离。
     const AWM_LAYOUT_KEY = '鲜虾鱼板面.panelLayout.v1';
     function awmLayoutDevice() { return hostWindow.innerWidth <= 600 ? 'mobile' : 'desktop'; }
+    function awmParseJsonObject(raw) {
+        if (!raw || typeof raw !== 'string') return null;
+        try {
+            const parsed = JSON.parse(raw);
+            return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+        } catch (_) { return null; }
+    }
+    function awmLayoutReadMerged(key) {
+        let localObj = null, accountObj = null;
+        try { localObj = awmParseJsonObject(hostWindow.localStorage.getItem(key)); } catch (_) {}
+        try { accountObj = awmParseJsonObject(hostWindow.SillyTavern?.getContext?.()?.accountStorage?.getItem?.(key)); } catch (_) {}
+        return { localObj: localObj || {}, accountObj: accountObj || {} };
+    }
     function awmLayoutState() {
         try {
-            const all = JSON.parse(hostWindow.SillyTavern?.getContext?.()?.accountStorage?.getItem?.(AWM_LAYOUT_KEY) || hostWindow.localStorage.getItem(AWM_LAYOUT_KEY) || '{}');
-            const state = all[awmLayoutDevice()] || {};
-            return { locked: !!state.locked, slot: [1, 2, 3].includes(+state.slot) ? +state.slot : 1, slots: state.slots || {}, current: state.current || null };
-        } catch (_) { return { locked: false, slot: 1, slots: {} }; }
+            const dev = awmLayoutDevice();
+            const { localObj, accountObj } = awmLayoutReadMerged(AWM_LAYOUT_KEY);
+            const localState = localObj[dev] && typeof localObj[dev] === 'object' ? localObj[dev] : {};
+            const accountState = accountObj[dev] && typeof accountObj[dev] === 'object' ? accountObj[dev] : {};
+            const mergedSlots = { ...(localState.slots || {}), ...(accountState.slots || {}) };
+            const hasAccountDev = Object.keys(accountState).length > 0;
+            const primary = hasAccountDev ? accountState : localState;
+            const slotCandidate = +primary.slot || +localState.slot;
+            return {
+                locked: hasAccountDev ? !!accountState.locked : !!localState.locked,
+                slot: [1, 2, 3].includes(slotCandidate) ? slotCandidate : 1,
+                slots: mergedSlots,
+                current: primary.current || localState.current || null,
+            };
+        } catch (_) { return { locked: false, slot: 1, slots: {}, current: null }; }
     }
     function awmLayoutWrite(state) {
         try {
-            const all = JSON.parse(hostWindow.SillyTavern?.getContext?.()?.accountStorage?.getItem?.(AWM_LAYOUT_KEY) || hostWindow.localStorage.getItem(AWM_LAYOUT_KEY) || '{}');
-            all[awmLayoutDevice()] = state;
+            const dev = awmLayoutDevice();
+            const { localObj, accountObj } = awmLayoutReadMerged(AWM_LAYOUT_KEY);
+            const all = { ...localObj, ...accountObj, [dev]: state };
             hostWindow.localStorage.setItem(AWM_LAYOUT_KEY, JSON.stringify(all));
             const ctx=hostWindow.SillyTavern?.getContext?.();
             if(ctx?.accountStorage?.setItem){mmOwnedStorage(ctx.accountStorage,AWM_LAYOUT_KEY,JSON.stringify(all));ctx.saveSettingsDebounced?.();}
@@ -373,26 +398,59 @@
     }
 
     function mmFeatureSlot(key) {
-        try { const value=JSON.parse(hostWindow.SillyTavern?.getContext?.()?.accountStorage?.getItem?.(AWM_LAYOUT_KEY+'.bindings')||'{}')[key];return [1,2,3].includes(+value)?+value:0; }catch{return 0;}
+        try {
+            const { localObj, accountObj } = awmLayoutReadMerged(AWM_LAYOUT_KEY + '.bindings');
+            const raw = Object.prototype.hasOwnProperty.call(accountObj, key) ? accountObj[key] : localObj[key];
+            return [1, 2, 3].includes(+raw) ? +raw : 0;
+        } catch (_) { return 0; }
     }
     function mmFeaturePosition(key) {
         const state=awmLayoutState(),slot=mmFeatureSlot(key);
         return slot ? state.slots[slot]||null : null;
     }
+    function mmRefitOpenToolDialogs() {
+        for (const id of ['awmPresetSearchDialog', 'awmChatBackupDialog']) {
+            const dlg = root.getElementById(id);
+            if (dlg?.open) mmToolDialogFit(dlg);
+        }
+    }
+    function mmSyncFeaturePositionSelects(scopeRoot) {
+        const container = scopeRoot || root.getElementById('awm-extension-settings');
+        if (!container) return;
+        container.querySelectorAll('select[data-awm-feature-slot]').forEach(select => {
+            const key = select.dataset.awmFeatureSlot;
+            if (!key) return;
+            const targetVal = String(mmFeatureSlot(key));
+            if (select.value !== targetVal) select.value = targetVal;
+        });
+    }
     function mmFeatureLayoutBind(main) {
         for(const [id,key] of [['awmEditorEnabled','mianmian'],['awmStylesEnabled','styles'],['awmSearchEnabled','search'],['awmBackupEnabled','backup']]){
             const label=main.querySelector('#'+id)?.closest('label');if(!label)continue;
-            const row=root.createElement('div');row.className='awm-feature-position-row';label.before(row);row.append(label);
-            const select=root.createElement('select');select.setAttribute('aria-label',label.textContent.trim()+'位置');
-            select.innerHTML='<option value="0">默认</option><option value="1">位置 1</option><option value="2">位置 2</option><option value="3">位置 3</option>';
-            select.value=String(mmFeatureSlot(key));row.append(select);
+            let row=label.closest('.awm-feature-position-row');
+            if(!row){row=root.createElement('div');row.className='awm-feature-position-row';label.before(row);row.append(label);}
+            let select=row.querySelector('select[data-awm-feature-slot="'+key+'"]');
+            if(!select){
+                select=root.createElement('select');
+                select.dataset.awmFeatureSlot=key;
+                select.setAttribute('aria-label',label.textContent.trim()+'位置');
+                select.innerHTML='<option value="0">默认</option><option value="1">位置 1</option><option value="2">位置 2</option><option value="3">位置 3</option>';
+                row.append(select);
+            }
+            select.value=String(mmFeatureSlot(key));
             select.onchange=()=>{
                 try{
                     const ctx=hostWindow.SillyTavern?.getContext?.();
-                    if(!ctx?.accountStorage?.setItem)throw Error('酒馆账号设置尚未就绪，请稍后重试');
-                    const all=JSON.parse(ctx.accountStorage.getItem(AWM_LAYOUT_KEY+'.bindings')||'{}');
-                    all[key]=+select.value;
-                    mmOwnedStorage(ctx.accountStorage,AWM_LAYOUT_KEY+'.bindings',JSON.stringify(all));awmLayoutWrite(awmLayoutState());ctx.saveSettingsDebounced?.();
+                    const { localObj, accountObj } = awmLayoutReadMerged(AWM_LAYOUT_KEY+'.bindings');
+                    const all={ ...localObj, ...accountObj, [key]: +select.value };
+                    const serialized=JSON.stringify(all);
+                    try{hostWindow.localStorage.setItem(AWM_LAYOUT_KEY+'.bindings',serialized);}catch(_){}
+                    if(ctx?.accountStorage?.setItem){
+                        mmOwnedStorage(ctx.accountStorage,AWM_LAYOUT_KEY+'.bindings',serialized);
+                        awmLayoutWrite(awmLayoutState());
+                        ctx.saveSettingsDebounced?.();
+                    }
+                    mmRefitOpenToolDialogs();
                     if(+select.value&&!mmFeaturePosition(key))toast('此位置尚未保存，请在面板设置中保存到此槽','warning');
                 }catch(error){toast('位置绑定保存失败：'+error.message,'error');}
             };
@@ -561,24 +619,25 @@
             const panel = root.getElementById(PANEL_ID);
             if (panel?.style.display !== 'none') state.current = awmLayoutCapture();
             if (state.locked && state.current) state.slots[state.slot] = state.current;
-            awmLayoutWrite(state); refresh();
+            awmLayoutWrite(state); refresh(); mmRefitOpenToolDialogs();
         };
         slot.onchange = () => {
             const state = awmLayoutState(); state.slot = +slot.value;
             awmLayoutWrite(state);
             if (state.slots[state.slot]) { awmLayoutApply(state.slots[state.slot]); toast('已切换位置 ' + state.slot, 'success'); }
             else toast('此位置尚未保存；调整后点击保存到此槽', 'warning');
+            mmRefitOpenToolDialogs();
         };
         main.querySelector('#awmLayoutSave').onclick = () => {
             const state = awmLayoutState(), panel = root.getElementById(PANEL_ID);
             const position = panel?.style.display !== 'none' ? awmLayoutCapture() : state.current;
             if (!position) return toast('请先打开面板并调整位置', 'warning');
-            state.slots[state.slot] = position; state.current = position; awmLayoutWrite(state); toast('位置 ' + state.slot + ' 已保存', 'success');
+            state.slots[state.slot] = position; state.current = position; awmLayoutWrite(state); mmRefitOpenToolDialogs(); toast('位置 ' + state.slot + ' 已保存', 'success');
         };
         main.querySelector('#awmLayoutReset').onclick = () => {
             const panel = root.getElementById(PANEL_ID), state = awmLayoutState();
             if (panel?.style.display === 'none') {
-                state.current = null; delete state.slots[state.slot]; awmLayoutWrite(state);
+                state.current = null; delete state.slots[state.slot]; awmLayoutWrite(state); mmRefitOpenToolDialogs();
                 return toast('下次打开面板将恢复默认位置', 'success');
             }
             panel.style.width = ''; panel.style.height = ''; panel.style.left = '0px'; panel.style.top = '0px';
@@ -591,7 +650,7 @@
                 : vp.y + (vp.h - rect.height) / 2;
             panel.style.top = (top - rect.top) + 'px';
             awmLayoutConstrain(panel);
-            state.current = awmLayoutCapture(); if (state.locked) state.slots[state.slot] = state.current; awmLayoutWrite(state);
+            state.current = awmLayoutCapture(); if (state.locked) state.slots[state.slot] = state.current; awmLayoutWrite(state); mmRefitOpenToolDialogs();
             toast('已恢复默认位置', 'success');
         };
         refresh();
@@ -2476,7 +2535,7 @@
     };
     // Shared read-only geometry for auxiliary dialogs; never moves or saves the main editor.
     function mmToolDialogFit(dialog) {
-        if (!dialog.open) return;
+        if (!dialog?.open) return;
         const vp=awmLayoutViewport(),band=awmLayoutVerticalBand(),mobile=awmLayoutDevice()==='mobile';
         const main=root.getElementById(PANEL_ID),visible=main&&hostWindow.getComputedStyle(main).display!=='none';
         const bound=mmFeaturePosition(dialog.id==='awmPresetSearchDialog'?'search':'backup');
@@ -2484,27 +2543,14 @@
         const state=awmLayoutState(),saved=bound||(state.locked?state.slots[state.slot]:state.current);
         const narrow=awmNarrowPanelWidth(vp),available=band.bottom-band.top;
         const margin=rect?0:8;
-        const isPresetSearch=dialog.id==='awmPresetSearchDialog';
-        const width=isPresetSearch
-            ? Math.min(vp.w-16, mobile?Math.min(vp.w-16,460):(bound?.size||narrow?.width||680))
-            : Math.min(vp.w-margin*2,rect?.width||(mobile?vp.w-24:(bound?.size||narrow?.width||saved?.size||680)));
-        const height=isPresetSearch
-            ? Math.min(available-16, mobile?Math.max(360,Math.round(available*0.78)):Math.max(420,Math.min(540,Math.round(available*0.74))))
-            : Math.min(available,rect?.height||(mobile?Math.min(622,saved?.size||622):available));
-        const left=isPresetSearch
-            ? (bound?vp.x+(+bound.x||0)*vp.w:(mobile?vp.x+(vp.w-width)/2:vp.x+vp.w-width-12))
-            : (rect?.left??(bound?vp.x+(+bound.x||0)*vp.w:null)??narrow?.left??(saved?vp.x+(+saved.x||0)*vp.w:(vp.x+(vp.w-width)/2)));
-        const top=isPresetSearch
-            ? (mobile?band.top+Math.max(8,(available-height)/2):band.top+Math.max(8,Math.min(28,(available-height)/2)))
-            : (rect?.top??(saved?vp.y+(+saved.y||0)*vp.h:(mobile?band.top+(available-height)/2:band.top)));
+        const width=Math.min(vp.w-margin*2,rect?.width||(mobile?vp.w-24:(bound?.size||narrow?.width||saved?.size||680)));
+        const height=Math.min(available,rect?.height||(mobile?Math.max(220,Math.min(available,+saved?.size||622)):available));
+        const left=rect?.left??(bound?vp.x+(+bound.x||0)*vp.w:null)??narrow?.left??(saved?vp.x+(+saved.x||0)*vp.w:(vp.x+(vp.w-width)/2));
+        const top=rect?.top??(saved?vp.y+(+saved.y||0)*vp.h:(mobile?band.top+(available-height)/2:band.top));
         Object.assign(dialog.style,{width:Math.max(0,width)+'px',height:Math.max(0,height)+'px',
             left:Math.max(vp.x+margin,Math.min(vp.x+vp.w-width-margin,left))+'px',
             top:Math.max(band.top,Math.min(band.bottom-height,top))+'px'});
         awmLayoutConstrain(dialog);
-        if(isPresetSearch){
-            const actualW=dialog.getBoundingClientRect().width||width;
-            dialog.classList.toggle('awm-preset-split-wide',dialog.classList.contains('awm-preset-mode-insert')&&actualW>=620);
-        }
     }
     function mmToolDialogBind(dialog) {
         dialog.classList.add('awm-tool-dialog');
@@ -2669,25 +2715,21 @@
         dialog.id='awmPresetSearchDialog';dialog.setAttribute('aria-labelledby','awmPresetSearchTitle');dialog.setAttribute('aria-modal','false');
         dialog.innerHTML=`<div class="awm-tool-shell">
             <header class="awm-tool-head"><h3 id="awmPresetSearchTitle">预设全文搜索</h3><button type="button" data-close aria-label="关闭搜索">×</button></header>
-            <div class="awm-preset-split">
-                <div class="awm-preset-pane-left">
-                    <div class="awm-preset-mode-bar" data-mode-bar role="tablist" aria-label="弹窗模式">
-                        <button type="button" role="tab" data-mode="search" aria-selected="true" class="active">搜索模式</button>
-                        <button type="button" role="tab" data-mode="insert" aria-selected="false" hidden>插入模式</button>
-                    </div>
-                    <div class="awm-preset-search-bar"><input type="search" data-search placeholder="搜索名称和正文" aria-label="搜索预设名称和正文" autocomplete="off"><select data-scope aria-label="搜索范围"><option value="enabled">仅已启用</option><option value="all">全部</option></select></div>
-                    <div class="awm-preset-style-picker" data-style-picker hidden>
-                        <div class="awm-preset-style-list" data-style-list role="listbox" aria-label="鱼板面文风列表"></div>
-                        <p class="awm-preset-style-hint" data-style-hint></p>
-                    </div>
-                    <div class="awm-preset-summary-row"><p class="awm-preset-summary" data-summary role="status" aria-live="polite">读取当前预设…</p><button type="button" data-save hidden disabled>保存</button></div>
-                    <span class="awm-preset-save-status" data-save-status role="status"></span>
-                </div>
-                <div class="awm-preset-pane-right">
-                    <div class="awm-preset-results" data-results tabindex="0"></div>
-                    <section class="awm-preset-view" data-view hidden><nav><button type="button" data-back>‹ 返回结果</button><div class="awm-preset-navigation"><button type="button" data-prev>上一个</button><span data-position aria-live="polite"></span><button type="button" data-next>下一个</button></div></nav><div class="awm-preset-full" data-full tabindex="0" aria-label="条目完整正文"></div></section>
-                </div>
+            <div class="awm-preset-mode-bar" data-mode-bar role="tablist" aria-label="弹窗模式">
+                <button type="button" role="tab" data-mode="search" aria-selected="true" class="active">搜索模式</button>
+                <button type="button" role="tab" data-mode="insert" aria-selected="false" hidden>插入模式</button>
             </div>
+            <div class="awm-preset-search-bar"><input type="search" data-search placeholder="搜索名称和正文" aria-label="搜索预设名称和正文" autocomplete="off"><select data-scope aria-label="搜索范围"><option value="enabled">仅已启用</option><option value="all">全部</option></select></div>
+            <div class="awm-preset-insert-grid" data-insert-panel hidden>
+                <select data-style-category aria-label="文风分类筛选"></select>
+                <select data-style-select aria-label="选择文风条目"></select>
+                <button type="button" data-style-insert>插入</button>
+                <button type="button" data-style-update>更新预设</button>
+            </div>
+            <div class="awm-preset-summary-row"><p class="awm-preset-summary" data-summary role="status" aria-live="polite">读取当前预设…</p><button type="button" data-save hidden disabled>保存</button></div>
+            <span class="awm-preset-save-status" data-save-status role="status"></span>
+            <div class="awm-preset-results" data-results tabindex="0"></div>
+            <section class="awm-preset-view" data-view hidden><nav><button type="button" data-back>‹ 返回结果</button><div class="awm-preset-navigation"><button type="button" data-prev>上一个</button><span data-position aria-live="polite"></span><button type="button" data-next>下一个</button></div></nav><div class="awm-preset-full" data-full tabindex="0" aria-label="条目完整正文"></div></section>
         </div>`;
         (root.documentElement||root.body).appendChild(dialog);
         // Search interactions cannot bubble into the preset manager or its keyboard/save handlers.
@@ -2697,19 +2739,24 @@
         const notify=(msg,type='info')=>{try{if(typeof toast==='function')toast(msg,type,true);}catch(_){}};
         let native=null,readGroups=null,styleBridge=null,ready=false,timer=null,viewId=null,marks=[],position=0,resultScroll=0;
         let saving=false,draftName='',presetDirty=false,lastFocusedId='';
-        let mode='search',searchQuery='',insertQuery='',searchScope='enabled',selectedStyleId='',matchedStyles=[],scrollRestoreSeq=0;
+        let mode='search',searchQuery='',insertQuery='',searchScope='enabled',selectedCategory='',selectedStyleId='',matchedStyles=[],scrollRestoreSeq=0;
         const drafts=new Map();
         const hasPending=()=>drafts.size>0||presetDirty;
         const currentName=()=>(native?.promptManager?.serviceSettings||native?.oai_settings)?.preset_settings_openai;
         const isStyleEntry=identifier=>Boolean(styleBridge?.isAwmStyleIdentifier?.(identifier));
         const syncDirtyBadge=()=>{
-            const saveBtn=q('save');
-            if(!saveBtn)return;
+            const saveBtn=q('save'),updateBtn=q('style-update');
             const isInsert=mode==='insert';
-            const showSave=isInsert||drafts.size>0;
-            saveBtn.hidden=!showSave;
-            if(!saving)saveBtn.textContent=isInsert?'更新预设':'保存';
-            saveBtn.classList.toggle('awm-preset-dirty',isInsert?hasPending():drafts.size>0);
+            if(saveBtn){
+                const showSave=!isInsert&&drafts.size>0;
+                saveBtn.hidden=!showSave;
+                if(!saving)saveBtn.textContent='保存';
+                saveBtn.classList.toggle('awm-preset-dirty',drafts.size>0);
+            }
+            if(updateBtn){
+                if(!saving)updateBtn.textContent='更新预设';
+                updateBtn.classList.toggle('awm-preset-dirty',hasPending());
+            }
         };
         const captureResultsScroll=()=>{
             const scroller=q('results');
@@ -2745,24 +2792,38 @@
             return mmPresetEntries(native,scopeOverride||effectiveScope(),readGroups()).map(p=>({...p,...drafts.get(p.identifier)}));
         };
         const getSelectedStyle=()=>matchedStyles.find(s=>s.id===selectedStyleId)||null;
-        const makeStyleContentSnippet=(style,query)=>{
-            if(!query||!style?.content)return '';
-            const tokens=query.trim().split(/\s+/).filter(Boolean);
-            for(const token of tokens){
-                const hits=mmPresetMatches(style.content,token);
-                if(hits.length)return {text:mmPresetSnippet(style.content,hits[0]),token};
-            }
-            return null;
-        };
         const renderStylePicker=()=>{
-            const picker=q('style-picker'),listBox=q('style-list'),hint=q('style-hint');
-            if(!picker||!listBox||!hint)return;
+            const panel=q('insert-panel'),catSelect=q('style-category'),styleSelect=q('style-select'),insertBtn=q('style-insert'),updateBtn=q('style-update');
+            if(!panel||!catSelect||!styleSelect||!insertBtn||!updateBtn)return;
             if(!styleBridge||!ready||mode!=='insert'){
-                picker.hidden=true;
+                panel.hidden=true;
                 return;
             }
+            let allStyles=[];
+            try{allStyles=styleBridge.searchStyles({});}catch(_){allStyles=[];}
+            let catInfo={authors:[],tags:[],categories:[]};
+            try{catInfo=styleBridge.listStyleCategories()||{authors:[],tags:[],categories:[]};}catch(_){}
+            const catOptions=[];
+            const seenCat=new Set();
+            const pushCat=val=>{const v=String(val||'').trim();if(v&&!seenCat.has(v)){seenCat.add(v);catOptions.push(v);}};
+            for(const t of catInfo.tags||[])pushCat(t);
+            for(const a of catInfo.authors||[])pushCat(a);
+            if(allStyles.some(s=>!s.author))pushCat('未署名');
+            if(selectedCategory&&!catOptions.includes(selectedCategory))selectedCategory='';
+
+            catSelect.replaceChildren();
+            const allOpt=root.createElement('option');
+            allOpt.value='';allOpt.textContent='全部分类';
+            catSelect.append(allOpt);
+            for(const cat of catOptions){
+                const opt=root.createElement('option');
+                opt.value=cat;opt.textContent=cat;
+                catSelect.append(opt);
+            }
+            catSelect.value=selectedCategory;
+
             const styleQuery=activeStyleKeyword();
-            try{matchedStyles=styleBridge.searchStyles({query:styleQuery});}catch(_){matchedStyles=[];}
+            try{matchedStyles=styleBridge.searchStyles({query:styleQuery,category:selectedCategory});}catch(_){matchedStyles=[];}
             let insertedSet=new Set();
             try{insertedSet=new Set(styleBridge.listInsertedStyles({native}).map(item=>item.identifier));}catch(_){}
             if(selectedStyleId&&!matchedStyles.some(s=>s.id===selectedStyleId)){
@@ -2770,53 +2831,34 @@
             }else if(!selectedStyleId&&matchedStyles.length){
                 selectedStyleId=matchedStyles[0].id;
             }
-            const prevListScroll=listBox.scrollTop;
-            listBox.replaceChildren();
+
+            styleSelect.replaceChildren();
             if(!matchedStyles.length){
-                listBox.append(el('p','awm-preset-style-empty',styleQuery?'未找到匹配的鱼板面文风（已检索名称与正文）':'暂无鱼板面文风，请先在主面板添加'));
-                hint.textContent='请先搜索或添加鱼板面文风后再点击下方条目插入';
-                picker.hidden=false;
-                return;
-            }
-            const frag=root.createDocumentFragment();
-            for(const style of matchedStyles){
-                const isSelected=style.id===selectedStyleId;
-                const isInserted=insertedSet.has(style.promptIdentifier);
-                const btn=el('button','awm-preset-style-item'+(isSelected?' active':'')+(isInserted?' inserted':''));
-                btn.type='button';
-                btn.setAttribute('role','option');
-                btn.setAttribute('aria-selected',String(isSelected));
-                btn.dataset.styleId=style.id;
-                const headLine=el('span','awm-preset-style-item-head');
-                const titleSpan=el('span','awm-preset-style-item-name');
-                if(styleQuery)mmPresetHighlight(titleSpan,style.name,styleQuery.split(/\s+/)[0]);
-                else titleSpan.textContent=style.name;
-                headLine.append(titleSpan);
-                const metaTag=style.author||style.tags?.[0]||'';
-                if(metaTag)headLine.append(el('span','awm-preset-style-item-meta',metaTag));
-                if(isInserted)headLine.append(el('span','awm-preset-style-item-flag','已插'));
-                btn.append(headLine);
-                const snippet=makeStyleContentSnippet(style,styleQuery);
-                if(snippet){
-                    const snipNode=el('span','awm-preset-style-item-snippet');
-                    mmPresetHighlight(snipNode,snippet.text,snippet.token);
-                    btn.append(snipNode);
+                const emptyOpt=root.createElement('option');
+                emptyOpt.value='';
+                emptyOpt.textContent=styleQuery||selectedCategory?'无匹配文风':'暂无鱼板面文风';
+                styleSelect.append(emptyOpt);
+                styleSelect.value='';
+                styleSelect.disabled=true;
+                insertBtn.disabled=true;
+            }else{
+                for(const style of matchedStyles){
+                    const isInserted=insertedSet.has(style.promptIdentifier);
+                    const opt=root.createElement('option');
+                    opt.value=style.id;
+                    const parts=[style.name];
+                    if(style.author)parts.push(style.author);
+                    opt.textContent=parts.join(' · ')+(isInserted?' [已插]':'');
+                    styleSelect.append(opt);
                 }
-                btn.onclick=()=>{
-                    selectedStyleId=style.id;
-                    const scrollKeep=captureResultsScroll();
-                    renderStylePicker();
-                    restoreResultsScroll(scrollKeep);
-                };
-                frag.append(btn);
+                styleSelect.value=selectedStyleId;
+                styleSelect.disabled=saving;
+                insertBtn.disabled=saving||!selectedStyleId;
             }
-            listBox.append(frag);
-            listBox.scrollTop=prevListScroll;
-            const currentStyle=getSelectedStyle();
-            hint.textContent=currentStyle
-                ?('已选「'+currentStyle.name+'」· 直接点击下方任意条目或分组即可插到其下方')
-                :'请选择一条文风后点击下方预设条目插入';
-            picker.hidden=false;
+            catSelect.disabled=saving;
+            updateBtn.disabled=saving;
+            panel.hidden=false;
+            syncDirtyBadge();
         };
         const ejectStyle=identifier=>{
             if(saving||!ready||!styleBridge)return;
@@ -2872,7 +2914,7 @@
                         drafts:new Map(drafts),
                         readLiveFields:mmPresetReadCurrentFields,
                         fetchSave:payload=>mmSettingsFetch('/api/presets/save',payload),
-                        onStatus:text=>{q('save').textContent=text==='已保存'?'更新预设':'更新中…';},
+                        onStatus:text=>{const btn=q('style-update');if(btn)btn.textContent=text==='已保存'?'更新预设':'更新中…';},
                     });
                     drafts.clear();presetDirty=false;draftName='';lastFocusedId='';
                     q('save-status').textContent='已删除「'+res.name+'」并更新预设';
@@ -3121,7 +3163,6 @@
             else insertQuery=q('search').value;
             mode=targetMode;
             dialog.classList.toggle('awm-preset-mode-insert',mode==='insert');
-            dialog.classList.toggle('awm-preset-split-wide',mode==='insert'&&(dialog.getBoundingClientRect().width||0)>=620);
             dialog.querySelectorAll('[data-mode]').forEach(btn=>{
                 const active=btn.dataset.mode===mode;
                 btn.classList.toggle('active',active);
@@ -3160,7 +3201,12 @@
             try{
                 const onStatus=text=>{
                     const done=text==='已保存';
-                    q('save').textContent=done?(mode==='insert'?'更新预设':'保存'):(mode==='insert'?'更新中…':'保存中…');
+                    if(mode==='insert'){
+                        const btn=q('style-update');
+                        if(btn)btn.textContent=done?'更新预设':'更新中…';
+                    }else{
+                        q('save').textContent=done?'保存':'保存中…';
+                    }
                 };
                 if(styleBridge){
                     await styleBridge.updateActivePreset({
@@ -3196,6 +3242,19 @@
         };
 
         q('save').onclick=()=>saveAllChanges();
+        q('style-update').onclick=()=>saveAllChanges();
+        q('style-insert').onclick=()=>insertAtTarget({anchorIdentifier:'',insertBefore:false});
+        q('style-category').onchange=()=>{
+            selectedCategory=q('style-category').value;
+            const scrollKeep=captureResultsScroll();
+            renderStylePicker();
+            restoreResultsScroll(scrollKeep);
+        };
+        q('style-select').onchange=()=>{
+            selectedStyleId=q('style-select').value;
+            const insertBtn=q('style-insert');
+            if(insertBtn)insertBtn.disabled=saving||!selectedStyleId;
+        };
         dialog.querySelectorAll('[data-mode]').forEach(btn=>{
             btn.onclick=()=>setMode(btn.dataset.mode);
         });
@@ -3260,7 +3319,7 @@
         },{once:true});
         mmPresetWithoutBlur(focus,()=>{dialog.show();mmToolDialogBind(dialog);q('search').focus({preventScroll:true});});
         try{
-            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=13.2')]);
+            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=13.3')]);
             if(!alive())return;
             native=host;readGroups=tools.getPresetPromptGroupState;
             styleBridge=tools.presetStyleBridge||hostWindow.__awmPresetStyleBridge||null;
@@ -3543,7 +3602,7 @@
                 restore.onclick=async()=>{
                     if(busy)return;setBusy(true);status('正在读取备份…');
                     try{
-                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=13.2');
+                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=13.3');
                         if(typeof hostWindow.__awmBackupRestore!=='function')throw Error('备份恢复尚未加载，请重试');
                         const result=await hostWindow.__awmBackupRestore({name:item.name,parentDialog:dialog,readText:async()=>await(await mmBackupFetch('/api/backups/chat/download',{name:item.name})).text()});
                         if(result)status('已恢复为聊天文件：'+(result.name||result.fileName||'新聊天')+'。原备份保留。');else status('已取消恢复');
@@ -4240,7 +4299,7 @@
     }
     function mmExportDiagnostics() {
         mmLog('ui', 'settings', 'export-log');
-        const blob = new Blob([JSON.stringify({ version: '13.2', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
+        const blob = new Blob([JSON.stringify({ version: '13.3', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
         const link = root.createElement('a'); link.href = URL.createObjectURL(blob);
         link.download = mmNextLogName(); link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     }
@@ -5927,7 +5986,7 @@
     }
     async function mmToggleMaskFromLauncher(){
         try{
-            if(typeof hostWindow.__awmMaskToggle!=='function')await import('./vendor/selected-tools.js?v=13.2');
+            if(typeof hostWindow.__awmMaskToggle!=='function')await import('./vendor/selected-tools.js?v=13.3');
             if(typeof hostWindow.__awmMaskToggle!=='function')throw Error('打码功能尚未加载，请重新打开鱼板面');
             await hostWindow.__awmMaskToggle();
         }catch(error){toast(error.message||'打码启动失败','error');}
@@ -6831,15 +6890,15 @@
         mmCreateLauncher();
         hostWindow.__awmLauncherSize=mmLauncherSize;
         hostWindow.__awmGetCuMaskTargets=()=>['char','user'].filter(side=>mmRuntime.ready[side]&&!mmRuntime.pendingLoad[side]).map(side=>({side,target:mmRuntime.target[side],doc:mmFrame(side)?.contentDocument}));
-        mmBackupWaitReady().then(mmSyncLauncherVisibility).catch(error=>console.warn('[鱼板面] 悬浮按钮设置同步失败',error));
+        mmBackupWaitReady().then(()=>{mmSyncLauncherVisibility();mmSyncFeaturePositionSelects();}).catch(error=>console.warn('[鱼板面] 悬浮按钮与位置设置同步失败',error));
         mmWatchPersonaTags();
         mmInitInlineEditing();
         mmPresetSearchWatch();
-        import('./vendor/selected-tools.js?v=13.2').then(module=>{module.bindExtraToolsSettings?.();}).catch(error=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败',error));
+        import('./vendor/selected-tools.js?v=13.3').then(module=>{module.bindExtraToolsSettings?.();}).catch(error=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败',error));
         mmInjectExtensionSettings();
         mmBackupIdleInit();
         mmBackupSchedule(true);
-        console.log('[鲜虾鱼板面] V13.2 loaded');
+        console.log('[鲜虾鱼板面] V13.3 loaded');
     }
 
     if(root.readyState==='loading')root.addEventListener('DOMContentLoaded',init,{once:true});
