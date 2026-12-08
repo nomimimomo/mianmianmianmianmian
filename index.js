@@ -1718,7 +1718,7 @@
             if (sorted.length > shown) {
                 list.append(mkBtn('显示更多（还有 ' + (sorted.length - shown) + ' 条）', () => { shown += 60; refresh(false); }, 'awm-gs-more'));
             }
-            note.textContent = '共 ' + sorted.length + ' 条记录；Token 标注“估算”为酒馆接口估算值，“未知”表示无法获取。';
+            note.textContent = '共 ' + sorted.length + ' 条本次会话记录（关闭酒馆后自动清空）；Token 标注“估算”为酒馆接口估算值，“未知”表示无法获取。';
         };
         let seq = 0;
         const refresh = async rebuildOptions => {
@@ -2484,10 +2484,19 @@
         const state=awmLayoutState(),saved=bound||(state.locked?state.slots[state.slot]:state.current);
         const narrow=awmNarrowPanelWidth(vp),available=band.bottom-band.top;
         const margin=rect?0:8;
-        const width=Math.min(vp.w-margin*2,rect?.width||(mobile?vp.w-24:(bound?.size||narrow?.width||saved?.size||680)));
-        const height=Math.min(available,rect?.height||(mobile?Math.min(622,saved?.size||622):available));
-        const left=rect?.left??(bound?vp.x+(+bound.x||0)*vp.w:null)??narrow?.left??(saved?vp.x+(+saved.x||0)*vp.w:(dialog.id==='awmPresetSearchDialog'&&!mobile?vp.x+vp.w-width-8:vp.x+(vp.w-width)/2));
-        const top=rect?.top??(saved?vp.y+(+saved.y||0)*vp.h:(mobile?band.top+(available-height)/2:band.top));
+        const isPresetSearch=dialog.id==='awmPresetSearchDialog';
+        const width=isPresetSearch
+            ? Math.min(vp.w-16, mobile?Math.min(vp.w-16,460):(bound?.size||narrow?.width||680))
+            : Math.min(vp.w-margin*2,rect?.width||(mobile?vp.w-24:(bound?.size||narrow?.width||saved?.size||680)));
+        const height=isPresetSearch
+            ? Math.min(available-16, mobile?Math.max(360,Math.round(available*0.78)):Math.max(420,Math.min(540,Math.round(available*0.74))))
+            : Math.min(available,rect?.height||(mobile?Math.min(622,saved?.size||622):available));
+        const left=isPresetSearch
+            ? (bound?vp.x+(+bound.x||0)*vp.w:(mobile?vp.x+(vp.w-width)/2:vp.x+vp.w-width-12))
+            : (rect?.left??(bound?vp.x+(+bound.x||0)*vp.w:null)??narrow?.left??(saved?vp.x+(+saved.x||0)*vp.w:(vp.x+(vp.w-width)/2)));
+        const top=isPresetSearch
+            ? (mobile?band.top+Math.max(8,(available-height)/2):band.top+Math.max(8,Math.min(28,(available-height)/2)))
+            : (rect?.top??(saved?vp.y+(+saved.y||0)*vp.h:(mobile?band.top+(available-height)/2:band.top)));
         Object.assign(dialog.style,{width:Math.max(0,width)+'px',height:Math.max(0,height)+'px',
             left:Math.max(vp.x+margin,Math.min(vp.x+vp.w-width-margin,left))+'px',
             top:Math.max(band.top,Math.min(band.bottom-height,top))+'px'});
@@ -2656,19 +2665,26 @@
         dialog.id='awmPresetSearchDialog';dialog.setAttribute('aria-labelledby','awmPresetSearchTitle');dialog.setAttribute('aria-modal','false');
         dialog.innerHTML=`<div class="awm-tool-shell">
             <header class="awm-tool-head"><h3 id="awmPresetSearchTitle">预设全文搜索</h3><button type="button" data-close aria-label="关闭搜索">×</button></header>
-            <div class="awm-preset-mode-bar" data-mode-bar role="tablist" aria-label="弹窗模式">
-                <button type="button" role="tab" data-mode="search" aria-selected="true" class="active">搜索模式</button>
-                <button type="button" role="tab" data-mode="insert" aria-selected="false" hidden>插入模式</button>
+            <div class="awm-preset-split">
+                <aside class="awm-preset-pane-left">
+                    <div class="awm-preset-mode-bar" data-mode-bar role="tablist" aria-label="弹窗模式">
+                        <button type="button" role="tab" data-mode="search" aria-selected="true" class="active">搜索模式</button>
+                        <button type="button" role="tab" data-mode="insert" aria-selected="false" hidden>插入模式</button>
+                    </div>
+                    <div class="awm-preset-search-bar"><input type="search" data-search placeholder="搜索名称和正文" aria-label="搜索预设名称和正文" autocomplete="off"><select data-scope aria-label="搜索范围"><option value="enabled">仅已启用</option><option value="all">全部</option></select></div>
+                    <div class="awm-preset-style-picker" data-style-picker hidden>
+                        <div class="awm-preset-style-list" data-style-list role="listbox" aria-label="鱼板面文风列表"></div>
+                        <p class="awm-preset-style-hint" data-style-hint></p>
+                    </div>
+                    <div class="awm-preset-style-meta" data-style-meta hidden></div>
+                    <div class="awm-preset-summary-row"><p class="awm-preset-summary" data-summary role="status" aria-live="polite">读取当前预设…</p><button type="button" data-save disabled>更新预设</button></div>
+                    <span class="awm-preset-save-status" data-save-status role="status"></span>
+                </aside>
+                <div class="awm-preset-pane-right">
+                    <div class="awm-preset-results" data-results tabindex="0"></div>
+                    <section class="awm-preset-view" data-view hidden><nav><button type="button" data-back>‹ 返回结果</button><button type="button" data-view-eject class="awm-preset-style-eject-btn" hidden>撤出文风</button><div class="awm-preset-navigation"><button type="button" data-prev>上一个</button><span data-position aria-live="polite"></span><button type="button" data-next>下一个</button></div></nav><div class="awm-preset-full" data-full tabindex="0" aria-label="条目完整正文"></div></section>
+                </div>
             </div>
-            <div class="awm-preset-search-bar"><input type="search" data-search placeholder="搜索名称和正文" aria-label="搜索预设名称和正文" autocomplete="off"><select data-scope aria-label="搜索范围"><option value="enabled">仅已启用</option><option value="all">全部</option></select></div>
-            <div class="awm-preset-style-picker" data-style-picker hidden>
-                <div class="awm-preset-style-list" data-style-list role="listbox" aria-label="鱼板面文风列表"></div>
-                <p class="awm-preset-style-hint" data-style-hint></p>
-            </div>
-            <div class="awm-preset-style-meta" data-style-meta hidden></div>
-            <div class="awm-preset-summary-row"><p class="awm-preset-summary" data-summary role="status" aria-live="polite">读取当前预设…</p><button type="button" data-save disabled>更新预设</button></div><span class="awm-preset-save-status" data-save-status role="status"></span>
-            <div class="awm-preset-results" data-results tabindex="0"></div>
-            <section class="awm-preset-view" data-view hidden><nav><button type="button" data-back>‹ 返回结果</button><button type="button" data-view-eject class="awm-preset-style-eject-btn" hidden>撤出文风</button><div class="awm-preset-navigation"><button type="button" data-prev>上一个</button><span data-position aria-live="polite"></span><button type="button" data-next>下一个</button></div></nav><div class="awm-preset-full" data-full tabindex="0" aria-label="条目完整正文"></div></section>
         </div>`;
         (root.documentElement||root.body).appendChild(dialog);
         // Search interactions cannot bubble into the preset manager or its keyboard/save handlers.
@@ -2820,6 +2836,14 @@
                 ejectBtn.setAttribute('aria-label','撤出文风 '+item.name);
                 ejectBtn.onclick=()=>ejectStyle(item.identifier);
                 chip.append(goBtn,ejectBtn);
+                if(mode==='insert'){
+                    const delBtn=el('button','awm-preset-style-delete-btn','删除');
+                    delBtn.type='button';delBtn.dataset.styleDelete=item.identifier;
+                    delBtn.setAttribute('aria-label','直接删除并更新预设 '+item.name);
+                    delBtn.title='从当前预设删除该已插条目并立即更新保存预设';
+                    delBtn.onclick=()=>deleteInsertedEntry(item.identifier);
+                    chip.append(delBtn);
+                }
                 wrap.append(chip);
             }
             metaBox.append(wrap);
@@ -2849,6 +2873,55 @@
             }catch(error){
                 q('save-status').textContent='撤出失败：'+error.message;
                 notify('撤出失败：'+error.message,'error');
+                restoreResultsScroll(scrollKeep);
+            }
+        };
+        const deleteInsertedEntry=async identifier=>{
+            if(saving||!ready||!styleBridge)return;
+            const scrollKeep=captureResultsScroll();
+            try{
+                if(hasPending()&&draftName&&currentName()!==draftName){
+                    throw Error('预设已切换，请切回「'+draftName+'」后再操作');
+                }
+                const targetPreset=currentName();
+                const res=styleBridge.removeInsertedStyle(identifier,{native,strictPrefix:true,allCharacterOrders:true});
+                if(!res.removed){
+                    notify('该条目已不在当前预设中','info');
+                    renderStylePicker();renderStyleMeta();restoreResultsScroll(scrollKeep);return;
+                }
+                drafts.delete(identifier);
+                if(!draftName)draftName=targetPreset;
+                presetDirty=true;
+                if(viewId===identifier){viewId=null;marks=[];q('view').hidden=true;q('results').hidden=false;}
+                saving=true;
+                const controls=[...dialog.querySelectorAll('button,input,select,textarea')];
+                const disabled=controls.map(node=>node.disabled);controls.forEach(node=>node.disabled=true);
+                try{
+                    await styleBridge.updateActivePreset({
+                        native,
+                        expectedName:draftName||targetPreset,
+                        drafts:new Map(drafts),
+                        readLiveFields:mmPresetReadCurrentFields,
+                        fetchSave:payload=>mmSettingsFetch('/api/presets/save',payload),
+                        onStatus:text=>{q('save').textContent=text==='已保存'?'更新预设':'更新中…';},
+                    });
+                    drafts.clear();presetDirty=false;draftName='';lastFocusedId='';
+                    q('save-status').textContent='已删除「'+res.name+'」并更新预设';
+                    notify('已删除条目「'+res.name+'」并更新预设','success');
+                }catch(saveError){
+                    q('save-status').textContent='已移除「'+res.name+'」，但保存预设失败：'+saveError.message;
+                    notify('删除后更新预设失败：'+saveError.message,'error');
+                }finally{
+                    saving=false;
+                    q('save').textContent='更新预设';
+                    controls.forEach((node,i)=>node.disabled=disabled[i]);
+                    if(mode==='insert')q('scope').disabled=true;
+                    syncDirtyBadge();
+                    renderStylePicker();renderStyleMeta();renderResults(scrollKeep);
+                }
+            }catch(error){
+                q('save-status').textContent='删除失败：'+error.message;
+                notify('删除失败：'+error.message,'error');
                 restoreResultsScroll(scrollKeep);
             }
         };
@@ -3022,7 +3095,7 @@
                         name.title='点击将所选文风插入到此条目正下方'+(group?'（纳入分组「'+group.name+'」）':'');
                         name.onclick=doInsert;
                         row.onclick=ev=>{
-                            if(ev.target.closest('.awm-preset-style-eject-btn'))return;
+                            if(ev.target.closest('.awm-preset-style-eject-btn,.awm-preset-style-delete-btn'))return;
                             doInsert(ev);
                         };
                     }else{
@@ -3038,6 +3111,14 @@
                         ejectBtn.setAttribute('aria-label','撤出文风 '+(prompt.name||prompt.identifier));
                         ejectBtn.onclick=ev=>{ev.stopPropagation();ejectStyle(prompt.identifier);};
                         rowActions.append(ejectBtn);
+                        if(isInsert){
+                            const delBtn=el('button','awm-preset-style-delete-btn','删除');
+                            delBtn.type='button';delBtn.dataset.rowDelete=prompt.identifier;
+                            delBtn.setAttribute('aria-label','删除条目 '+(prompt.name||prompt.identifier));
+                            delBtn.title='从当前预设删除该条目并立即保存';
+                            delBtn.onclick=ev=>{ev.stopPropagation();deleteInsertedEntry(prompt.identifier);};
+                            rowActions.append(delBtn);
+                        }
                         head.append(rowActions);
                     }
                     row.append(head);
@@ -3177,7 +3258,7 @@
         };
         q('back').onclick=()=>{viewId=null;marks=[];q('view').hidden=true;q('results').hidden=false;renderStyleMeta();restoreResultsScroll(resultScroll);q('results').focus({preventScroll:true});};
         q('prev').onclick=()=>jump(position-1);q('next').onclick=()=>jump(position+1);
-        const closeSearch=()=>{if(saving)return;if(hasPending()&&!hostWindow.confirm('当前预设有未保存的修改（含文风插入/撤出或编辑），确定关闭并放弃吗？'))return;restoreOnClose=dialog.contains(root.activeElement);dialog.close();};
+        const closeSearch=()=>{if(saving)return;restoreOnClose=dialog.contains(root.activeElement);dialog.close();};
         q('close').onclick=closeSearch;
         dialog.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();closeSearch();}});
         const context=hostWindow.SillyTavern?.getContext?.(),event=context?.eventTypes?.OAI_PRESET_CHANGED_AFTER||context?.event_types?.OAI_PRESET_CHANGED_AFTER;
@@ -3217,7 +3298,7 @@
         },{once:true});
         mmPresetWithoutBlur(focus,()=>{dialog.show();mmToolDialogBind(dialog);q('search').focus({preventScroll:true});});
         try{
-            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=13.0')]);
+            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=13.1')]);
             if(!alive())return;
             native=host;readGroups=tools.getPresetPromptGroupState;
             styleBridge=tools.presetStyleBridge||hostWindow.__awmPresetStyleBridge||null;
@@ -3500,7 +3581,7 @@
                 restore.onclick=async()=>{
                     if(busy)return;setBusy(true);status('正在读取备份…');
                     try{
-                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=13.0');
+                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=13.1');
                         if(typeof hostWindow.__awmBackupRestore!=='function')throw Error('备份恢复尚未加载，请重试');
                         const result=await hostWindow.__awmBackupRestore({name:item.name,parentDialog:dialog,readText:async()=>await(await mmBackupFetch('/api/backups/chat/download',{name:item.name})).text()});
                         if(result)status('已恢复为聊天文件：'+(result.name||result.fileName||'新聊天')+'。原备份保留。');else status('已取消恢复');
@@ -4197,7 +4278,7 @@
     }
     function mmExportDiagnostics() {
         mmLog('ui', 'settings', 'export-log');
-        const blob = new Blob([JSON.stringify({ version: '13.0', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
+        const blob = new Blob([JSON.stringify({ version: '13.1', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
         const link = root.createElement('a'); link.href = URL.createObjectURL(blob);
         link.download = mmNextLogName(); link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     }
@@ -5884,7 +5965,7 @@
     }
     async function mmToggleMaskFromLauncher(){
         try{
-            if(typeof hostWindow.__awmMaskToggle!=='function')await import('./vendor/selected-tools.js?v=13.0');
+            if(typeof hostWindow.__awmMaskToggle!=='function')await import('./vendor/selected-tools.js?v=13.1');
             if(typeof hostWindow.__awmMaskToggle!=='function')throw Error('打码功能尚未加载，请重新打开鱼板面');
             await hostWindow.__awmMaskToggle();
         }catch(error){toast(error.message||'打码启动失败','error');}
@@ -6320,11 +6401,9 @@
                 if(!active&&!pressed){bar.hidden=true;selection=null;}
                 return null;
             }
-            if(!selection.paragraphTap){
-                const sel=hostWindow.getSelection();
-                if(!sel||sel.isCollapsed||!sel.rangeCount){
-                    bar.hidden=true;selection=null;return null;
-                }
+            const sel=hostWindow.getSelection();
+            if(!sel||sel.isCollapsed||!sel.rangeCount||String(selection.text||'').replace(/\s+/g,'').length<2){
+                bar.hidden=true;selection=null;return null;
             }
             const bounds=readVisibleRangeBounds(selection.range);
             if(!bounds){
@@ -6346,18 +6425,14 @@
             bar.style.top=Math.max(top+gap,Math.min(y,bottom-height-gap))+'px';
         }
         function check(s){const pending=[...drafts.values()][0];if(pending&&(pending.key!==s.key||pending.id!==s.id||pending.chat!==s.chat))throw Error('请先保存或撤销当前楼层的修改，再编辑其他楼层');if(key()!==s.key||ctx().chat!==s.chat||ctx().chat?.[s.id]!==s.ref)throw Error('聊天或楼层已变化，请取消后重选');if(generating())throw Error('请等生成结束再编辑');const now=read(s.id);if(!now||now.message!==s.source||(ctx().chat?.[s.id]?.swipe_id??0)!==s.swipe)throw Error('原消息已修改或切换版本，请取消后重选');}
-        function capture(tapRange=null){
+        function capture(){
             if(!mmFeatures().inlineEdit){bar.hidden=true;selection=null;return;}
             if(active||writing||pressed)return;
             const sel=hostWindow.getSelection();
-            if(!tapRange){
-                if(!sel||sel.isCollapsed||!sel.rangeCount){
-                    const keepRecentTap=Boolean(selection?.paragraphTap&&Date.now()-lastParagraphTapAt<350&&selection.container?.isConnected&&readVisibleRangeBounds(selection.range));
-                    if(keepRecentTap){point();return;}
-                    bar.hidden=true;selection=null;return;
-                }
+            if(!sel||sel.isCollapsed||!sel.rangeCount){
+                bar.hidden=true;selection=null;return;
             }
-            const r=tapRange||sel.getRangeAt(0),el=r.startContainer.nodeType===1?r.startContainer:r.startContainer.parentElement,end=r.endContainer.nodeType===1?r.endContainer:r.endContainer.parentElement;
+            const r=sel.getRangeAt(0),el=r.startContainer.nodeType===1?r.startContainer:r.startContainer.parentElement,end=r.endContainer.nodeType===1?r.endContainer:r.endContainer.parentElement;
             const text=el?.closest('#chat .mes[mesid] .mes_text');if(!text||!text.contains(end)||el.closest('a,button,input,textarea,[contenteditable=true],pre,code,details,table')||end.closest('a,button,input,textarea,[contenteditable=true],pre,code,details,table')){bar.hidden=true;selection=null;if(text)trace('inlineCapture','rejected',null,'选区跨消息或包含非正文控件');return;}
             const frag=r.cloneContents();if(frag.querySelector('iframe,script,style,details,table,button,pre,code')){bar.hidden=true;selection=null;trace('inlineCapture','rejected',null,'选区含嵌入内容或代码');return;}
             const message=text.closest('#chat .mes[mesid]'),id=Number(message?.getAttribute('mesid'));if(!Number.isInteger(id)){bar.hidden=true;selection=null;return;}
@@ -6365,9 +6440,8 @@
             if(!readVisibleRangeBounds(r)){bar.hidden=true;selection=null;return;}
             const left=r.cloneRange();left.selectNodeContents(text);left.setEnd(r.startContainer,r.startOffset);
             const right=r.cloneRange();right.selectNodeContents(text);right.setStart(r.endContainer,r.endOffset);
-            selection={paragraphTap:!!tapRange,container:text,range:r.cloneRange(),text:r.toString(),before:left.toString().slice(-100),after:right.toString().slice(0,100),id,source:raw.message,key:key(),chat:ctx().chat,ref:ctx().chat?.[id],swipe:ctx().chat?.[id]?.swipe_id??0};
-            if(!selection.text.trim()||(!tapRange&&selection.text.replace(/\s+/g,'').length<2)){bar.hidden=true;selection=null;return;}
-            if(tapRange)lastParagraphTapAt=Date.now();
+            selection={paragraphTap:false,container:text,range:r.cloneRange(),text:r.toString(),before:left.toString().slice(-100),after:right.toString().slice(0,100),id,source:raw.message,key:key(),chat:ctx().chat,ref:ctx().chat?.[id],swipe:ctx().chat?.[id]?.swipe_id??0};
+            if(!selection.text.trim()||selection.text.replace(/\s+/g,'').length<2){bar.hidden=true;selection=null;return;}
             bar.hidden=false;point();trace('inlineCapture','captured',selection,'',{rangeConnected:r.startContainer.isConnected});
         }
         function queue(e){if(e?.target?.closest?.('#awmInlineSelection,[data-awm-editor]'))return;if(mouseSelecting&&e?.type==='selectionchange')return;clearTimeout(timer);timer=hostWindow.setTimeout(()=>{try{capture();}catch(e){bar.hidden=true;selection=null;mmLog('inlineCapture','chat','failed',e);}},80);}
@@ -6482,10 +6556,12 @@
         let tapStart=null;
         const tapDown=e=>{tapStart={x:e.clientX,y:e.clientY,time:Date.now()};if(e.pointerType==='mouse'&&e.button===0&&e.target?.closest?.('#chat .mes[mesid]')&&!e.target.closest('#awmInlineSelection,[data-awm-editor]')){mouseSelecting=true;clearTimeout(timer);}};
         const tapUp=e=>{if(mouseSelecting){mouseSelecting=false;queue(e);}};
-        const tapClick=e=>{if(!e.target.closest('#chat .mes[mesid] .mes_text > p,#awmInlineSelection,[data-awm-editor]')){selection=null;bar.hidden=true;}if(e.isTrusted===false||active||writing||!mmFeatures().inlineEdit||!tapStart||Date.now()-tapStart.time>450||Math.hypot(e.clientX-tapStart.x,e.clientY-tapStart.y)>8)return;
-            if(e.target.closest('a,button,input,textarea,details,table,pre,code,[data-awm-editor]'))return;
-            const sel=hostWindow.getSelection();if(sel&&!sel.isCollapsed)return;const p=e.target.closest('#chat .mes[mesid] .mes_text > p');if(!p)return;
-            const range=root.createRange();range.selectNodeContents(p);clearTimeout(timer);capture(range);
+        const tapClick=e=>{
+            if(e.target.closest('#awmInlineSelection,[data-awm-editor]'))return;
+            const sel=hostWindow.getSelection();
+            if(!sel||sel.isCollapsed||!sel.rangeCount){
+                selection=null;bar.hidden=true;
+            }
         };
         root.addEventListener('pointerdown',tapDown,true);root.addEventListener('pointerup',tapUp,true);root.addEventListener('pointercancel',tapUp,true);root.addEventListener('click',tapClick);
         function dismissTap(){tapStart=null;lastParagraphTapAt=0;if(!active&&!pressed){selection=null;bar.hidden=true;}}
@@ -6519,11 +6595,11 @@
         mmWatchPersonaTags();
         mmInitInlineEditing();
         mmPresetSearchWatch();
-        import('./vendor/selected-tools.js?v=13.0').then(module=>{module.bindExtraToolsSettings?.();}).catch(error=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败',error));
+        import('./vendor/selected-tools.js?v=13.1').then(module=>{module.bindExtraToolsSettings?.();}).catch(error=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败',error));
         mmInjectExtensionSettings();
         mmBackupIdleInit();
         mmBackupSchedule(true);
-        console.log('[鲜虾鱼板面] V13.0 loaded');
+        console.log('[鲜虾鱼板面] V13.1 loaded');
     }
 
     if(root.readyState==='loading')root.addEventListener('DOMContentLoaded',init,{once:true});
