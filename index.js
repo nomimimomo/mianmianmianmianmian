@@ -2501,6 +2501,10 @@
             left:Math.max(vp.x+margin,Math.min(vp.x+vp.w-width-margin,left))+'px',
             top:Math.max(band.top,Math.min(band.bottom-height,top))+'px'});
         awmLayoutConstrain(dialog);
+        if(isPresetSearch){
+            const actualW=dialog.getBoundingClientRect().width||width;
+            dialog.classList.toggle('awm-preset-split-wide',dialog.classList.contains('awm-preset-mode-insert')&&actualW>=620);
+        }
     }
     function mmToolDialogBind(dialog) {
         dialog.classList.add('awm-tool-dialog');
@@ -2666,7 +2670,7 @@
         dialog.innerHTML=`<div class="awm-tool-shell">
             <header class="awm-tool-head"><h3 id="awmPresetSearchTitle">预设全文搜索</h3><button type="button" data-close aria-label="关闭搜索">×</button></header>
             <div class="awm-preset-split">
-                <aside class="awm-preset-pane-left">
+                <div class="awm-preset-pane-left">
                     <div class="awm-preset-mode-bar" data-mode-bar role="tablist" aria-label="弹窗模式">
                         <button type="button" role="tab" data-mode="search" aria-selected="true" class="active">搜索模式</button>
                         <button type="button" role="tab" data-mode="insert" aria-selected="false" hidden>插入模式</button>
@@ -2676,13 +2680,12 @@
                         <div class="awm-preset-style-list" data-style-list role="listbox" aria-label="鱼板面文风列表"></div>
                         <p class="awm-preset-style-hint" data-style-hint></p>
                     </div>
-                    <div class="awm-preset-style-meta" data-style-meta hidden></div>
-                    <div class="awm-preset-summary-row"><p class="awm-preset-summary" data-summary role="status" aria-live="polite">读取当前预设…</p><button type="button" data-save disabled>更新预设</button></div>
+                    <div class="awm-preset-summary-row"><p class="awm-preset-summary" data-summary role="status" aria-live="polite">读取当前预设…</p><button type="button" data-save hidden disabled>保存</button></div>
                     <span class="awm-preset-save-status" data-save-status role="status"></span>
-                </aside>
+                </div>
                 <div class="awm-preset-pane-right">
                     <div class="awm-preset-results" data-results tabindex="0"></div>
-                    <section class="awm-preset-view" data-view hidden><nav><button type="button" data-back>‹ 返回结果</button><button type="button" data-view-eject class="awm-preset-style-eject-btn" hidden>撤出文风</button><div class="awm-preset-navigation"><button type="button" data-prev>上一个</button><span data-position aria-live="polite"></span><button type="button" data-next>下一个</button></div></nav><div class="awm-preset-full" data-full tabindex="0" aria-label="条目完整正文"></div></section>
+                    <section class="awm-preset-view" data-view hidden><nav><button type="button" data-back>‹ 返回结果</button><div class="awm-preset-navigation"><button type="button" data-prev>上一个</button><span data-position aria-live="polite"></span><button type="button" data-next>下一个</button></div></nav><div class="awm-preset-full" data-full tabindex="0" aria-label="条目完整正文"></div></section>
                 </div>
             </div>
         </div>`;
@@ -2700,8 +2703,13 @@
         const currentName=()=>(native?.promptManager?.serviceSettings||native?.oai_settings)?.preset_settings_openai;
         const isStyleEntry=identifier=>Boolean(styleBridge?.isAwmStyleIdentifier?.(identifier));
         const syncDirtyBadge=()=>{
-            const dirty=hasPending();
-            q('save')?.classList.toggle('awm-preset-dirty',dirty);
+            const saveBtn=q('save');
+            if(!saveBtn)return;
+            const isInsert=mode==='insert';
+            const showSave=isInsert||drafts.size>0;
+            saveBtn.hidden=!showSave;
+            if(!saving)saveBtn.textContent=isInsert?'更新预设':'保存';
+            saveBtn.classList.toggle('awm-preset-dirty',isInsert?hasPending():drafts.size>0);
         };
         const captureResultsScroll=()=>{
             const scroller=q('results');
@@ -2810,45 +2818,6 @@
                 :'请选择一条文风后点击下方预设条目插入';
             picker.hidden=false;
         };
-        const renderStyleMeta=()=>{
-            const metaBox=q('style-meta');
-            if(!metaBox||!styleBridge||!ready){if(metaBox)metaBox.hidden=true;return;}
-            let inserted=[];
-            try{inserted=styleBridge.listInsertedStyles({native});}catch(_){inserted=[];}
-            if(!inserted.length){
-                metaBox.replaceChildren();
-                metaBox.hidden=true;
-                return;
-            }
-            metaBox.replaceChildren();
-            const wrap=el('div','awm-preset-inserted-list');
-            wrap.append(el('span','awm-preset-inserted-label','已插文风('+inserted.length+')'));
-            for(const item of inserted){
-                const chip=el('span','awm-preset-inserted-chip');
-                const goBtn=el('button','awm-preset-chip-name',item.name);
-                goBtn.type='button';
-                goBtn.title=mode==='insert'?'已在当前预设中':'查看该文风条目';
-                goBtn.onclick=()=>{
-                    if(mode==='search')showEntry(item.identifier);
-                };
-                const ejectBtn=el('button','awm-preset-style-eject-btn','撤出');
-                ejectBtn.type='button';ejectBtn.dataset.styleEject=item.identifier;
-                ejectBtn.setAttribute('aria-label','撤出文风 '+item.name);
-                ejectBtn.onclick=()=>ejectStyle(item.identifier);
-                chip.append(goBtn,ejectBtn);
-                if(mode==='insert'){
-                    const delBtn=el('button','awm-preset-style-delete-btn','删除');
-                    delBtn.type='button';delBtn.dataset.styleDelete=item.identifier;
-                    delBtn.setAttribute('aria-label','直接删除并更新预设 '+item.name);
-                    delBtn.title='从当前预设删除该已插条目并立即更新保存预设';
-                    delBtn.onclick=()=>deleteInsertedEntry(item.identifier);
-                    chip.append(delBtn);
-                }
-                wrap.append(chip);
-            }
-            metaBox.append(wrap);
-            metaBox.hidden=false;
-        };
         const ejectStyle=identifier=>{
             if(saving||!ready||!styleBridge)return;
             const scrollKeep=captureResultsScroll();
@@ -2860,7 +2829,7 @@
                 const res=styleBridge.removeInsertedStyle(identifier,{native,strictPrefix:true});
                 if(!res.removed){
                     notify('该文风条目已不在当前预设中','info');
-                    renderStylePicker();renderStyleMeta();restoreResultsScroll(scrollKeep);return;
+                    renderStylePicker();restoreResultsScroll(scrollKeep);return;
                 }
                 drafts.delete(identifier);
                 if(!draftName)draftName=targetPreset;
@@ -2869,7 +2838,7 @@
                 q('save-status').textContent='已撤出文风「'+res.name+'」，点击「更新预设」写入保存';
                 notify('已撤出文风「'+res.name+'」','info');
                 if(viewId===identifier){viewId=null;marks=[];q('view').hidden=true;q('results').hidden=false;}
-                renderStylePicker();renderStyleMeta();renderResults(scrollKeep);
+                renderStylePicker();renderResults(scrollKeep);
             }catch(error){
                 q('save-status').textContent='撤出失败：'+error.message;
                 notify('撤出失败：'+error.message,'error');
@@ -2887,7 +2856,7 @@
                 const res=styleBridge.removeInsertedStyle(identifier,{native,strictPrefix:true,allCharacterOrders:true});
                 if(!res.removed){
                     notify('该条目已不在当前预设中','info');
-                    renderStylePicker();renderStyleMeta();restoreResultsScroll(scrollKeep);return;
+                    renderStylePicker();restoreResultsScroll(scrollKeep);return;
                 }
                 drafts.delete(identifier);
                 if(!draftName)draftName=targetPreset;
@@ -2913,11 +2882,10 @@
                     notify('删除后更新预设失败：'+saveError.message,'error');
                 }finally{
                     saving=false;
-                    q('save').textContent='更新预设';
                     controls.forEach((node,i)=>node.disabled=disabled[i]);
                     if(mode==='insert')q('scope').disabled=true;
                     syncDirtyBadge();
-                    renderStylePicker();renderStyleMeta();renderResults(scrollKeep);
+                    renderStylePicker();renderResults(scrollKeep);
                 }
             }catch(error){
                 q('save-status').textContent='删除失败：'+error.message;
@@ -2960,7 +2928,7 @@
                             :('（预设末尾'+groupTag+'）');
                 q('save-status').textContent=verb+'「'+res.name+'」'+where+'，点击「更新预设」写入保存';
                 notify(verb+'文风「'+res.name+'」'+where,'success');
-                renderStylePicker();renderStyleMeta();renderResults(scrollKeep);
+                renderStylePicker();renderResults(scrollKeep);
             }catch(error){
                 q('save-status').textContent='插入失败：'+error.message;
                 notify('插入失败：'+error.message,'error');
@@ -2980,7 +2948,7 @@
                     if(!hasPending())draftName=fieldPreset;
                     drafts.set(prompt.identifier,{...drafts.get(prompt.identifier),[key]:input.value});
                     prompt[key]=input.value;
-                    q('save-status').textContent='';q('save').textContent='更新预设';
+                    q('save-status').textContent='';
                     syncDirtyBadge();
                 };
                 node.replaceWith(input);input.focus();
@@ -3005,19 +2973,13 @@
                 if(!prompt){viewId=null;q('view').hidden=true;q('results').hidden=false;renderResults(resultScroll);return;}
                 captureResultsScroll();
                 viewId=identifier;marks=[];position=0;q('full').replaceChildren();q('full').classList.remove('awm-preset-editing-content');
-                const viewEject=q('view-eject');
-                if(viewEject){
-                    const isAwm=isStyleEntry(prompt.identifier);
-                    viewEject.hidden=!isAwm;
-                    viewEject.onclick=isAwm?()=>ejectStyle(prompt.identifier):null;
-                }
                 const kw=activeSearchKeyword();
                 const title=el('h4','awm-preset-full-title');if(prompt.name)mmPresetHighlight(title,prompt.name,kw,marks);else title.textContent='未命名条目';
                 const body=el('div','awm-preset-body');mmPresetHighlight(body,prompt.content,kw,marks);
                 if(prompt.searchGroup)q('full').append(el('p','awm-preset-result-group-label',prompt.searchGroup.name));
                 q('full').append(title,body);editField(title,prompt,'name');editField(body,prompt,'content');
                 q('results').hidden=true;q('view').hidden=false;
-                jump(Math.min(index,Math.max(0,marks.length-1)));renderStyleMeta();if(focusView)q('full').focus({preventScroll:true});
+                jump(Math.min(index,Math.max(0,marks.length-1)));if(focusView)q('full').focus({preventScroll:true});
             }catch(error){fail(error);}
         };
         const renderResults=(preservedScroll=null)=>{
@@ -3075,8 +3037,8 @@
                     }
                     const hits=text?mmPresetHits(prompt,text):[];if(text&&!hits.length)continue;
                     count+=hits.length;items++;
-                    const isAwm=isStyleEntry(prompt.identifier);
-                    const row=el('article','awm-preset-result'+(isAwm?' awm-preset-result-awm-style':'')+(lastFocusedId===prompt.identifier?' awm-preset-result-recent':'')+(isInsert?' awm-preset-insert-target':''));
+                    const isAwm=isInsert&&isStyleEntry(prompt.identifier);
+                    const row=el('article','awm-preset-result'+(isAwm?' awm-preset-result-awm-style':'')+(isInsert&&lastFocusedId===prompt.identifier?' awm-preset-result-recent':'')+(isInsert?' awm-preset-insert-target':''));
                     row.dataset.entryId=prompt.identifier;
                     if(group?.id)row.dataset.groupId=group.id;
                     const head=el('div','awm-preset-result-head');
@@ -3102,23 +3064,21 @@
                         name.onclick=()=>showEntry(prompt.identifier);
                     }
                     head.append(name);
-                    if(isAwm)head.append(el('span','awm-preset-style-badge','鱼板面'));
+                    if(isInsert&&isAwm)head.append(el('span','awm-preset-style-badge','鱼板面'));
                     if(!isInsert&&text)head.append(el('span','awm-preset-hit-count',hits.length+' 处'));
-                    if(styleBridge&&isAwm){
+                    if(isInsert&&styleBridge&&isAwm){
                         const rowActions=el('div','awm-preset-row-actions');
                         const ejectBtn=el('button','awm-preset-style-eject-btn','撤出');
                         ejectBtn.type='button';ejectBtn.dataset.rowEject=prompt.identifier;
                         ejectBtn.setAttribute('aria-label','撤出文风 '+(prompt.name||prompt.identifier));
                         ejectBtn.onclick=ev=>{ev.stopPropagation();ejectStyle(prompt.identifier);};
                         rowActions.append(ejectBtn);
-                        if(isInsert){
-                            const delBtn=el('button','awm-preset-style-delete-btn','删除');
-                            delBtn.type='button';delBtn.dataset.rowDelete=prompt.identifier;
-                            delBtn.setAttribute('aria-label','删除条目 '+(prompt.name||prompt.identifier));
-                            delBtn.title='从当前预设删除该条目并立即保存';
-                            delBtn.onclick=ev=>{ev.stopPropagation();deleteInsertedEntry(prompt.identifier);};
-                            rowActions.append(delBtn);
-                        }
+                        const delBtn=el('button','awm-preset-style-delete-btn','删除');
+                        delBtn.type='button';delBtn.dataset.rowDelete=prompt.identifier;
+                        delBtn.setAttribute('aria-label','删除条目 '+(prompt.name||prompt.identifier));
+                        delBtn.title='从当前预设删除该条目并立即保存';
+                        delBtn.onclick=ev=>{ev.stopPropagation();deleteInsertedEntry(prompt.identifier);};
+                        rowActions.append(delBtn);
                         head.append(rowActions);
                     }
                     row.append(head);
@@ -3148,7 +3108,7 @@
                     :(text?items+' 个条目 · '+count+' 处命中':'当前预设 · '+items+' 个条目');
                 if(!items)fragment.append(el('p','awm-preset-empty',text?'没有匹配的条目。':'当前范围没有条目。'));
                 q('results').append(fragment);
-                renderStyleMeta();
+                syncDirtyBadge();
                 restoreResultsScroll(targetScroll);
             }catch(error){fail(error);}
         };
@@ -3161,6 +3121,7 @@
             else insertQuery=q('search').value;
             mode=targetMode;
             dialog.classList.toggle('awm-preset-mode-insert',mode==='insert');
+            dialog.classList.toggle('awm-preset-split-wide',mode==='insert'&&(dialog.getBoundingClientRect().width||0)>=620);
             dialog.querySelectorAll('[data-mode]').forEach(btn=>{
                 const active=btn.dataset.mode===mode;
                 btn.classList.toggle('active',active);
@@ -3182,7 +3143,9 @@
                 scopeSelect.value=searchScope;
                 scopeSelect.disabled=false;
                 scopeSelect.title='切换预设搜索范围';
+                if(!drafts.size)q('save-status').textContent='';
             }
+            syncDirtyBadge();
             renderStylePicker();
             renderResults(scrollKeep);
         };
@@ -3197,7 +3160,7 @@
             try{
                 const onStatus=text=>{
                     const done=text==='已保存';
-                    q('save').textContent=done?'更新预设':'更新中…';
+                    q('save').textContent=done?(mode==='insert'?'更新预设':'保存'):(mode==='insert'?'更新中…':'保存中…');
                 };
                 if(styleBridge){
                     await styleBridge.updateActivePreset({
@@ -3213,9 +3176,9 @@
                 }
                 drafts.clear();presetDirty=false;draftName='';lastFocusedId='';
                 q('save-status').textContent='';
-                syncDirtyBadge();
                 saving=false;
-                renderStylePicker();renderStyleMeta();renderResults(scrollKeep);
+                syncDirtyBadge();
+                renderStylePicker();renderResults(scrollKeep);
                 if(id!==null&&mode==='search')showEntry(id);
                 notify('已更新预设「'+name+'」','success');
             }catch(error){
@@ -3224,7 +3187,6 @@
                 mmLog('presetEdit','preset','failed',error.message);
             }finally{
                 saving=false;
-                q('save').textContent='更新预设';
                 controls.forEach((node,i)=>node.disabled=disabled[i]);
                 if(mode==='insert')q('scope').disabled=true;
                 renderStylePicker();
@@ -3256,7 +3218,7 @@
             searchScope=q('scope').value;
             renderResults();
         };
-        q('back').onclick=()=>{viewId=null;marks=[];q('view').hidden=true;q('results').hidden=false;renderStyleMeta();restoreResultsScroll(resultScroll);q('results').focus({preventScroll:true});};
+        q('back').onclick=()=>{viewId=null;marks=[];q('view').hidden=true;q('results').hidden=false;restoreResultsScroll(resultScroll);q('results').focus({preventScroll:true});};
         q('prev').onclick=()=>jump(position-1);q('next').onclick=()=>jump(position+1);
         const closeSearch=()=>{if(saving)return;restoreOnClose=dialog.contains(root.activeElement);dialog.close();};
         q('close').onclick=closeSearch;
@@ -3298,7 +3260,7 @@
         },{once:true});
         mmPresetWithoutBlur(focus,()=>{dialog.show();mmToolDialogBind(dialog);q('search').focus({preventScroll:true});});
         try{
-            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=13.1')]);
+            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=13.2')]);
             if(!alive())return;
             native=host;readGroups=tools.getPresetPromptGroupState;
             styleBridge=tools.presetStyleBridge||hostWindow.__awmPresetStyleBridge||null;
@@ -3581,7 +3543,7 @@
                 restore.onclick=async()=>{
                     if(busy)return;setBusy(true);status('正在读取备份…');
                     try{
-                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=13.1');
+                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=13.2');
                         if(typeof hostWindow.__awmBackupRestore!=='function')throw Error('备份恢复尚未加载，请重试');
                         const result=await hostWindow.__awmBackupRestore({name:item.name,parentDialog:dialog,readText:async()=>await(await mmBackupFetch('/api/backups/chat/download',{name:item.name})).text()});
                         if(result)status('已恢复为聊天文件：'+(result.name||result.fileName||'新聊天')+'。原备份保留。');else status('已取消恢复');
@@ -4278,7 +4240,7 @@
     }
     function mmExportDiagnostics() {
         mmLog('ui', 'settings', 'export-log');
-        const blob = new Blob([JSON.stringify({ version: '13.1', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
+        const blob = new Blob([JSON.stringify({ version: '13.2', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
         const link = root.createElement('a'); link.href = URL.createObjectURL(blob);
         link.download = mmNextLogName(); link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     }
@@ -5965,7 +5927,7 @@
     }
     async function mmToggleMaskFromLauncher(){
         try{
-            if(typeof hostWindow.__awmMaskToggle!=='function')await import('./vendor/selected-tools.js?v=13.1');
+            if(typeof hostWindow.__awmMaskToggle!=='function')await import('./vendor/selected-tools.js?v=13.2');
             if(typeof hostWindow.__awmMaskToggle!=='function')throw Error('打码功能尚未加载，请重新打开鱼板面');
             await hostWindow.__awmMaskToggle();
         }catch(error){toast(error.message||'打码启动失败','error');}
@@ -6257,52 +6219,264 @@
         finally{mmEndOperation('user',operation);mmCardBusy=false;mmInlineBusy('user','convertUserCard',false);}
     }
     // Exact source replacement: never serialize rendered HTML back over an entire message.
-    function mmLocateSelection(source, selected, before='', after='') {
+    const MM_HIDDEN_ENVELOPE_RE=/<(thinking|think|thought|cot|reasoning)\b[^>]*>[\s\S]*?<\/\1\s*>/gi;
+    const MM_DANGEROUS_BLOCK_RE=/^<(script|style|iframe|svg|details|table|pre|code|textarea|button|select|form)\b[^>]*>[\s\S]*?<\/\1\s*>/i;
+    const MM_DANGEROUS_TAG_RE=/<\/?(?:script|style|iframe|svg|details|table|pre|code|textarea|input|button|select|form)\b/i;
+    const MM_SAFE_INLINE_TAG_RE=/^<\/?(?:content|p|q|span|em|strong|b|i|u|s|del|ins|mark|small|sub|sup|br|wbr|font|div|section|article|blockquote|main|output|story)\b[^>]*\/?>/i;
+    const MM_VOID_TAGS=new Set(['br','hr','img','wbr','input','meta','link']);
+    const MM_HTML_ENTITIES={nbsp:' ',quot:'"',apos:"'",amp:'&',lt:'<',gt:'>',mdash:'—',ndash:'–',hellip:'…',ldquo:'“',rdquo:'”',lsquo:'‘',rsquo:'’'};
+    function mmDecodeHtmlEntity(raw){
+        const body=raw.slice(1,-1);
+        if(body[0]==='#'){
+            const code=body[1]==='x'||body[1]==='X'?parseInt(body.slice(2),16):parseInt(body.slice(1),10);
+            if(Number.isFinite(code)&&code>0&&code<=0x10ffff)return String.fromCodePoint(code);
+            return raw;
+        }
+        return Object.hasOwn(MM_HTML_ENTITIES,body.toLowerCase())?MM_HTML_ENTITIES[body.toLowerCase()]:raw;
+    }
+    function mmFindHiddenEnvelopeRanges(source){
+        const ranges=[];
+        MM_HIDDEN_ENVELOPE_RE.lastIndex=0;
+        let m;
+        while((m=MM_HIDDEN_ENVELOPE_RE.exec(source))!==null){
+            ranges.push({start:m.index,end:m.index+m[0].length});
+        }
+        return ranges;
+    }
+    function mmIsInsideOpenHtmlTag(prefix){
+        if(prefix.lastIndexOf('<!--')>prefix.lastIndexOf('-->'))return true;
+        const hidden=/<(script|style)\b[^>]*>[^]*$/i.exec(prefix);
+        if(hidden&&!new RegExp('</'+hidden[1]+'\\s*>','i').test(hidden[0]))return true;
+        return /<[a-zA-Z!/][^<>]*$/.test(prefix);
+    }
+    function mmScoreContext(source,start,end,before,after){
+        let score=0;
+        const b=String(before||''),a=String(after||'');
+        for(let n=1;n<=Math.min(100,b.length,start);n++)if(source.slice(start-n,start)===b.slice(-n))score=n;else break;
+        for(let n=1;n<=Math.min(100,a.length,source.length-end);n++)if(source.slice(end,end+n)===a.slice(0,n))score++;else break;
+        if(score===0&&(b||a)){
+            const cb=b.replace(/[\s\u200b\u200c\u200d\ufeff]/g,'').slice(-40);
+            const ca=a.replace(/[\s\u200b\u200c\u200d\ufeff]/g,'').slice(0,40);
+            const sb=source.slice(Math.max(0,start-80),start).replace(/[\s\u200b\u200c\u200d\ufeff]/g,'');
+            const sa=source.slice(end,Math.min(source.length,end+80)).replace(/[\s\u200b\u200c\u200d\ufeff]/g,'');
+            for(let n=1;n<=Math.min(cb.length,sb.length);n++)if(sb.slice(-n)===cb.slice(-n))score=n*0.5;else break;
+            for(let n=1;n<=Math.min(ca.length,sa.length);n++)if(sa.slice(0,n)===ca.slice(0,n))score+=0.5;else break;
+        }
+        return score;
+    }
+    function mmLocateSelection(source, selected, before='', after='', opts=null) {
         if(!selected||!selected.trim())return null;
+        const skipHtmlGuard=Boolean(opts?.normalizedStream);
+        const hiddenRanges=skipHtmlGuard?[]:mmFindHiddenEnvelopeRanges(source);
         const hits=[];let from=0;
         while(from<=source.length){const at=source.indexOf(selected,from);if(at<0)break;
-            // Matches inside HTML attributes, comments, scripts, or styles are not prose.
-            const prefix=source.slice(0,at),lt=prefix.lastIndexOf('<'),gt=prefix.lastIndexOf('>');
-            const hidden=/<(script|style)\b[^>]*>[^]*$/i.exec(prefix);
-            if(!(lt>gt)&&!(prefix.lastIndexOf('<!--')>prefix.lastIndexOf('-->'))&&!(hidden&&!new RegExp('</'+hidden[1]+'\\s*>','i').test(hidden[0]))){
-                let score=0;
-                for(let n=1;n<=Math.min(100,before.length,at);n++)if(source.slice(at-n,at)===before.slice(-n))score=n;else break;
-                for(let n=1;n<=Math.min(100,after.length,source.length-at-selected.length);n++)if(source.slice(at+selected.length,at+selected.length+n)===after.slice(0,n))score++;else break;
-                hits.push({start:at,end:at+selected.length,score});
-            }from=at+Math.max(1,selected.length);
+            const end=at+selected.length;
+            const blocked=!skipHtmlGuard&&mmIsInsideOpenHtmlTag(source.slice(0,at));
+            if(!blocked){
+                const inHidden=hiddenRanges.some(r=>at>=r.start&&end<=r.end);
+                const score=mmScoreContext(source,at,end,before,after);
+                hits.push({start:at,end,score,inHidden});
+            }
+            from=at+1;
         }
-        hits.sort((a,b)=>b.score-a.score);
-        if(!hits.length||hits.length>1&&hits[0].score===hits[1].score)return null;
-        return hits[0];
+        if(!hits.length)return null;
+        const visibleHits=hits.filter(h=>!h.inHidden);
+        const pool=visibleHits.length?visibleHits:hits;
+        pool.sort((a,b)=>b.score-a.score);
+        if(pool.length>1&&pool[0].score===pool[1].score){
+            if(opts?.diag){opts.diag.ambiguous=true;opts.diag.candidateCount=Math.max(opts.diag.candidateCount||0,pool.length);}
+            return null;
+        }
+        return {start:pool[0].start,end:pool[0].end,score:pool[0].score};
     }
-    function mmMapInlineSelection(source,selected,before='',after=''){
-        const exact=mmLocateSelection(source,selected,before,after);if(exact)return {...exact,path:'exact'};
-        const compact=t=>t.replace(/[\s\u200b\ufeff]/g,'');const wanted=compact(selected);if(!wanted)return null;
-        for(const markdown of [false,true]){
-            const skip=new Set(),pairs=[];
-            if(markdown)for(const m of source.matchAll(/(\*\*|__|~~|\*|_)(?=\S)([^]*?\S)\1/g)){
-                const start=m.index,end=start+m[0].length,n=m[1].length;pairs.push({start,end,n});
-                for(let j=0;j<n;j++){skip.add(start+j);skip.add(end-n+j);}
-            }
-            let text='';const positions=[];
-            for(let i=0;i<source.length;i++)if(!skip.has(i)&&!/[\s\u200b\ufeff]/.test(source[i])){text+=source[i];positions.push(i);}
-            const found=mmLocateSelection(text,wanted,compact(before),compact(after));if(!found)continue;
-            let start=positions[found.start],end=positions[found.end-1]+1;
-            // Keep surrounding markup balanced. Only expand delimiters around fully selected content.
-            let safe=true;
-            for(const p of pairs){
-                if(start===p.start+p.n&&end>p.end-p.n)start=p.start;
-                if(end===p.end-p.n&&start<p.start+p.n)end=p.end;
-                const open=start<=p.start&&p.start<end,close=start<p.end&&p.end<=end;
-                if(open!==close){safe=false;break;}
-            }
-            const raw=source.slice(start,end);
-            // Do not guess across HTML, code, links, or generated regex replacements.
-            if(!safe||/[<>`\[\]]/.test(raw))continue;
-            return {start,end,path:markdown?'markdown-whitespace':'whitespace'};
+    function mmNormalizeCompareText(text,stripQuotes=false){
+        let out=String(text||'')
+            .replace(/[\s\u200b\u200c\u200d\ufeff]/g,'')
+            .replace(/[“”„‟]/g,'"')
+            .replace(/[‘’‚‛]/g,"'")
+            .replace(/\.{3,}/g,'…')
+            .replace(/[-–—]{2,}|–/g,'—');
+        if(stripQuotes)out=out.replace(/["']/g,'');
+        return out;
+    }
+    function mmCheckBalancedInlineMarkup(source,start,end,mdPairs=[]){
+        if(start<0||end<=start||end>source.length)return false;
+        if(mmIsInsideOpenHtmlTag(source.slice(0,start))||mmIsInsideOpenHtmlTag(source.slice(0,end)))return false;
+        const raw=source.slice(start,end);
+        if(MM_DANGEROUS_TAG_RE.test(raw)||raw.includes('<!--')||raw.includes('-->'))return false;
+        for(const p of mdPairs){
+            const open=start<=p.start&&p.start<end,close=start<p.end&&p.end<=end;
+            if(open!==close)return false;
         }
+        const stack=[];
+        const tagRe=/<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)\b[^>]*?(\/?)>/g;
+        let m;
+        while((m=tagRe.exec(raw))!==null){
+            const closing=m[1]==='/',tag=m[2].toLowerCase(),selfClosing=m[3]==='/'||MM_VOID_TAGS.has(tag);
+            if(selfClosing)continue;
+            if(!closing){stack.push(tag);}
+            else{
+                if(!stack.length||stack[stack.length-1]!==tag)return false;
+                stack.pop();
+            }
+        }
+        return stack.length===0;
+    }
+    function mmCollectMarkdownPairs(source){
+        const skip=new Set(),pairs=[];
+        const occupied=new Set();
+        for(const m of source.matchAll(/(\*\*\*|___|~~|\*\*|__|\*|_)(?=\S)([^]*?\S)\1/g)){
+            const start=m.index,end=start+m[0].length,n=m[1].length;
+            let overlap=false;
+            for(let j=0;j<n;j++)if(occupied.has(start+j)||occupied.has(end-n+j)){overlap=true;break;}
+            if(overlap)continue;
+            pairs.push({start,end,n});
+            for(let j=0;j<n;j++){skip.add(start+j);skip.add(end-n+j);occupied.add(start+j);occupied.add(end-n+j);}
+        }
+        return {skip,pairs};
+    }
+    function mmBuildProseStream(source,stripQuotes=false){
+        const {skip:mdSkip,pairs:mdPairs}=mmCollectMarkdownPairs(source);
+        let norm='';
+        const starts=[],ends=[];
+        const emit=(str,s,e)=>{
+            const clean=mmNormalizeCompareText(str,stripQuotes);
+            for(let k=0;k<clean.length;k++){
+                const ch=clean[k];
+                if(ch==='…'&&norm.endsWith('…')&&starts.length&&starts[starts.length-1]===s)continue;
+                norm+=ch;starts.push(s);ends.push(e);
+            }
+        };
+        let i=0,lineStart=true;
+        while(i<source.length){
+            if(lineStart){
+                const prefixMatch=/^[ \t]{0,3}(?:>+[ \t]*|#{1,6}[ \t]+)/.exec(source.slice(i));
+                if(prefixMatch){i+=prefixMatch[0].length;lineStart=false;continue;}
+            }
+            const ch=source[i];
+            if(ch==='\n'||ch==='\r'){lineStart=true;i++;continue;}
+            if(!/[\s\u200b\u200c\u200d\ufeff]/.test(ch))lineStart=false;
+            if(ch==='<'){
+                const rest=source.slice(i);
+                if(rest.startsWith('<!--')){
+                    const close=rest.indexOf('-->');
+                    norm+='\u0000';starts.push(i);ends.push(close>=0?i+close+3:source.length);
+                    i=close>=0?i+close+3:source.length;continue;
+                }
+                const hiddenCoT=/^<(thinking|think|thought|cot|reasoning)\b[^>]*>[\s\S]*?<\/\1\s*>/i.exec(rest);
+                if(hiddenCoT){
+                    norm+='\u0000';starts.push(i);ends.push(i+hiddenCoT[0].length);
+                    i+=hiddenCoT[0].length;continue;
+                }
+                const danger=MM_DANGEROUS_BLOCK_RE.exec(rest);
+                if(danger){
+                    norm+='\u0000';starts.push(i);ends.push(i+danger[0].length);
+                    i+=danger[0].length;continue;
+                }
+                const safeTag=MM_SAFE_INLINE_TAG_RE.exec(rest);
+                if(safeTag){
+                    if(/^<br\b/i.test(safeTag[0]))lineStart=true;
+                    i+=safeTag[0].length;continue;
+                }
+                const otherTag=/^<\/?[a-zA-Z][a-zA-Z0-9:-]*\b[^>]*>/.exec(rest);
+                if(otherTag){
+                    norm+='\u0000';starts.push(i);ends.push(i+otherTag[0].length);
+                    i+=otherTag[0].length;continue;
+                }
+            }
+            if(ch==='&'){
+                const ent=/^&(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z]{2,10});/.exec(source.slice(i));
+                if(ent){
+                    emit(mmDecodeHtmlEntity(ent[0]),i,i+ent[0].length);
+                    i+=ent[0].length;continue;
+                }
+            }
+            if(ch==='\\'&&i+1<source.length&&/[\\`*_{}[\]()#+\-.!>~"']/.test(source[i+1])){
+                emit(source[i+1],i,i+2);
+                i+=2;continue;
+            }
+            if(mdSkip.has(i)){i++;continue;}
+            if(ch==='.'&&source.slice(i,i+3)==='...'){
+                let j=i+3;while(j<source.length&&source[j]==='.')j++;
+                norm+='…';starts.push(i);ends.push(j);i=j;continue;
+            }
+            if((ch==='-'||ch==='–'||ch==='—')&&i+1<source.length&&/[-–—]/.test(source[i+1])){
+                let j=i+2;while(j<source.length&&/[-–—]/.test(source[j]))j++;
+                norm+='—';starts.push(i);ends.push(j);i=j;continue;
+            }
+            if(!/[\s\u200b\u200c\u200d\ufeff]/.test(ch)){
+                emit(ch,i,i+1);
+            }
+            i++;
+        }
+        return {norm,starts,ends,mdPairs};
+    }
+    function mmExpandMdPairs(start,end,pairs){
+        let s=start,e=end;
+        for(const p of pairs){
+            if(s===p.start+p.n&&e>p.end-p.n)s=p.start;
+            if(e===p.end-p.n&&s<p.start+p.n)e=p.end;
+        }
+        return {start:s,end:e};
+    }
+    function mmMapInlineSelection(source,selected,before='',after='',diagnostics=null){
+        const diag=diagnostics||{};
+        diag.sourceLength=String(source||'').length;
+        diag.hasEnvelopeTags=/<(?:content|thinking|think|thought|cot|reasoning)\b/i.test(String(source||''));
+        diag.candidateCount=0;
+        const compact=t=>String(t||'').replace(/[\s\u200b\u200c\u200d\ufeff]/g,'');
+        const wanted=compact(selected);
+        if(!wanted){diag.reason='empty';return null;}
+        const exact=mmLocateSelection(source,selected,before,after,{diag});
+        if(exact){diag.reason='matched';diag.path='exact';return {...exact,path:'exact'};}
+        let rejectedUnsafe=false;
+        for(const markdown of [false,true]){
+            const {skip,pairs}=markdown?mmCollectMarkdownPairs(source):{skip:new Set(),pairs:[]};
+            let text='';const positions=[];
+            for(let i=0;i<source.length;i++)if(!skip.has(i)&&!/[\s\u200b\u200c\u200d\ufeff]/.test(source[i])){text+=source[i];positions.push(i);}
+            const found=mmLocateSelection(text,wanted,compact(before),compact(after),{normalizedStream:true,diag});
+            if(!found)continue;
+            const expanded=mmExpandMdPairs(positions[found.start],positions[found.end-1]+1,pairs);
+            const raw=source.slice(expanded.start,expanded.end);
+            if(!mmCheckBalancedInlineMarkup(source,expanded.start,expanded.end,pairs)||/[<>`\[\]]/.test(raw)){
+                rejectedUnsafe=true;continue;
+            }
+            const path=markdown?'markdown-whitespace':'whitespace';
+            diag.reason='matched';diag.path=path;
+            return {start:expanded.start,end:expanded.end,path};
+        }
+        for(const stripQuotes of [false,true]){
+            const wantedNorm=mmNormalizeCompareText(selected,stripQuotes);
+            if(!wantedNorm)continue;
+            if(stripQuotes&&wantedNorm.length<6)continue;
+            const stream=mmBuildProseStream(source,stripQuotes);
+            const found=mmLocateSelection(
+                stream.norm,
+                wantedNorm,
+                mmNormalizeCompareText(before,stripQuotes),
+                mmNormalizeCompareText(after,stripQuotes),
+                {normalizedStream:true,diag},
+            );
+            if(!found)continue;
+            let start=stream.starts[found.start],end=stream.ends[found.end-1];
+            ({start,end}=mmExpandMdPairs(start,end,stream.mdPairs));
+            if(stripQuotes){
+                const prev=start>0?source[start-1]:'',next=end<source.length?source[end]:'';
+                if((prev==='"'&&next==='"')||(prev==='“'&&next==='”')||(prev==="'"&&next==="'")||(prev==='‘'&&next==='’')){
+                    start--;end++;
+                }
+            }
+            if(!mmCheckBalancedInlineMarkup(source,start,end,stream.mdPairs)){
+                rejectedUnsafe=true;continue;
+            }
+            const path=stripQuotes?'prose-quote-relaxed':'prose-normalized';
+            diag.reason='matched';diag.path=path;
+            return {start,end,path};
+        }
+        diag.reason=diag.ambiguous?'ambiguous':(rejectedUnsafe?'unsafe-or-unbalanced-markup':'not-found');
         return null;
     }
+    hostWindow.__awmMapInlineSelection=mmMapInlineSelection;
     function mmInlineStyleSnapshot(element){
         const chain=[];let node=element;
         for(let i=0;node&&i<5;i++,node=node.parentElement){
@@ -6319,7 +6493,9 @@
         const bar=root.createElement('div');bar.id='awmInlineSelection';bar.dataset.selectionProviderName='鲜虾鱼板面';bar.hidden=true;
         bar.dataset.selectionToolbar='dock';bar.dataset.selectionEnabled=String(Boolean(mmFeatures().inlineEdit));
         bar.style.cssText='position:fixed;z-index:2147483646;padding:0;border:1px solid var(--SmartThemeBorderColor,#aaa);border-radius:7px;background:var(--SmartThemeBlurTintColor,#eee);color:var(--SmartThemeBodyColor,#333);box-shadow:0 3px 12px #0003';
-        const edit=root.createElement('button');edit.innerHTML='<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m16 3 5 5-12 12-6 1 1-6Z"/><path d="m14 5 5 5"/></svg>';edit.type='button';edit.dataset.selectionAction='edit';edit.title='编辑选中文字';edit.setAttribute('aria-label','编辑选中文字');edit.style.cssText='display:grid;place-items:center;background:transparent;border:0;color:inherit;width:40px;height:40px;padding:8px;touch-action:manipulation';bar.append(edit);root.body.append(bar);
+        const edit=root.createElement('button');edit.innerHTML='<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m16 3 5 5-12 12-6 1 1-6Z"/><path d="m14 5 5 5"/></svg>';edit.type='button';edit.dataset.selectionAction='edit';edit.title='编辑选中文字';edit.setAttribute('aria-label','编辑选中文字');edit.style.cssText='display:grid;place-items:center;background:transparent;border:0;color:inherit;width:40px;height:40px;padding:8px;touch-action:manipulation';
+        const quickDel=root.createElement('button');quickDel.innerHTML='<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>';quickDel.type='button';quickDel.dataset.selectionAction='quick-delete';quickDel.title='直接删减选中文字';quickDel.setAttribute('aria-label','删减选中文字');quickDel.style.cssText='display:grid;place-items:center;background:transparent;border:0;color:inherit;width:40px;height:40px;padding:8px;touch-action:manipulation';
+        bar.append(edit,quickDel);root.body.append(bar);
         const ctx=()=>hostWindow.SillyTavern?.getContext?.()||{};
         const key=()=>{const c=ctx();return [c.characterId,c.groupId,c.chatId,typeof c.getCurrentChatId==='function'?c.getCurrentChatId():''].join('|');};
         const rawRead=id=>mmApi('getChatMessages')(id)[0];
@@ -6354,17 +6530,34 @@
         async function refreshCurrent(){const ids=[...refreshPending];for(const id of ids){await mmApi('refreshOneMessage')(id);refreshPending.delete(id);}syncTray();}
         tray.querySelector('[data-refresh]').onclick=async()=>{if(active||writing||drafts.size)return;writing=true;try{await refreshCurrent();}catch(e){toast('刷新未完成：'+e.message,'warning');}finally{writing=false;}};
         function restorePatch(patch){if(!patch.nodes.length||patch.nodes.some(n=>!n.isConnected))throw Error('显示已变化，无法局部撤销');const first=patch.nodes[0];for(const n of patch.originals)first.before(n);patch.nodes.forEach(n=>n.remove());}
+        const BENIGN_PROSE_WRAPPERS=new Set(['CONTENT','DIV','SECTION','ARTICLE','BLOCKQUOTE','MAIN','OUTPUT','STORY','SPAN']);
+        function isBenignProseParent(parent,mesText){
+            if(!parent||!mesText||!mesText.contains(parent))return false;
+            if(parent===mesText)return true;
+            for(let cur=parent;cur&&cur!==mesText;cur=cur.parentElement){
+                if(!BENIGN_PROSE_WRAPPERS.has(cur.tagName))return false;
+                if(cur.matches('iframe,style,script,details,table,input,button,textarea,svg,video,audio,[contenteditable]'))return false;
+            }
+            return true;
+        }
         function renderPatch(s,next,replacement){
             const originals=s.originalBlocks.map(x=>x.node),elements=originals.filter(n=>n.nodeType===1);
             try{const format=mmApi('formatAsDisplayedMessage'),before=root.createElement('template'),after=root.createElement('template');before.innerHTML=format(s.source,{message_id:s.id});after.innerHTML=format(next,{message_id:s.id});
-                const a=[...before.content.children],b=[...after.content.children];
+                const parentTag=elements[0]?.parentElement?.tagName;
+                const findSiblings=(frag)=>{
+                    if(!parentTag||elements[0]?.parentElement===s.container)return [...frag.content.children];
+                    const wrappers=[...frag.content.querySelectorAll(parentTag.toLowerCase())];
+                    if(wrappers.length===1)return [...wrappers[0].children];
+                    return [...frag.content.children];
+                };
+                const a=findSiblings(before),b=findSiblings(after);
                 const matches=a.map((n,i)=>n.tagName==='P'&&n.textContent===elements[0].textContent?i:-1).filter(i=>i>=0);
                 if(matches.length!==1)throw Error('段落映射不唯一');const start=matches[0],end=start+elements.length;
                 if(a.slice(start,end).some((n,i)=>n.textContent!==elements[i].textContent))throw Error('段落结构变化');
                 const tail=a.length-end,newEnd=b.length-tail;
                 if(a.slice(0,start).some((n,i)=>n.outerHTML!==b[i]?.outerHTML)||a.slice(end).some((n,i)=>n.outerHTML!==b[newEnd+i]?.outerHTML))throw Error('正则影响其他段落');
                 if(newEnd<start)throw Error('段落边界变化');
-                const nodes=b.slice(start,newEnd);if(nodes.some(n=>n.tagName!=='P'||[n,...n.querySelectorAll('*')].some(el=>!['P','SPAN','BR','Q','EM','STRONG','B','I','U','S','DEL','MARK'].includes(el.tagName)||[...el.attributes].some(a=>/^on/i.test(a.name)||['id','style'].includes(a.name)))))throw Error('含特殊美化');
+                const nodes=b.slice(start,newEnd);if(nodes.some(n=>n.tagName!=='P'||[n,...n.querySelectorAll('*')].some(el=>!['P','SPAN','BR','Q','EM','STRONG','B','I','U','S','DEL','MARK','CONTENT'].includes(el.tagName)||[...el.attributes].some(a=>/^on/i.test(a.name)||['id','style'].includes(a.name)))))throw Error('含特殊美化');
                 // Preserve existing paragraph attributes, including theme classes and indentation.
                 nodes.forEach((n,i)=>{const old=elements[Math.min(i,elements.length-1)];copyParagraphAttributes(old,n);});
                 // A comment anchors deletion for undo without adding visible space.
@@ -6396,8 +6589,9 @@
             if(width<2&&height<2)return null;
             return {left,top,right,bottom,width,height};
         }
+        const isNativeEditing=()=>Boolean(root.querySelector('#curEditTextarea,#chat .edit_textarea,#chat .reasoning_edit_textarea'));
         hostWindow.__awmInlineAnchorRect=()=>{
-            if(bar.hidden||active||writing||!selection||!selection.container?.isConnected){
+            if(bar.hidden||active||writing||isNativeEditing()||!selection||!selection.container?.isConnected){
                 if(!active&&!pressed){bar.hidden=true;selection=null;}
                 return null;
             }
@@ -6426,7 +6620,7 @@
         }
         function check(s){const pending=[...drafts.values()][0];if(pending&&(pending.key!==s.key||pending.id!==s.id||pending.chat!==s.chat))throw Error('请先保存或撤销当前楼层的修改，再编辑其他楼层');if(key()!==s.key||ctx().chat!==s.chat||ctx().chat?.[s.id]!==s.ref)throw Error('聊天或楼层已变化，请取消后重选');if(generating())throw Error('请等生成结束再编辑');const now=read(s.id);if(!now||now.message!==s.source||(ctx().chat?.[s.id]?.swipe_id??0)!==s.swipe)throw Error('原消息已修改或切换版本，请取消后重选');}
         function capture(){
-            if(!mmFeatures().inlineEdit){bar.hidden=true;selection=null;return;}
+            if(!mmFeatures().inlineEdit||isNativeEditing()){bar.hidden=true;selection=null;return;}
             if(active||writing||pressed)return;
             const sel=hostWindow.getSelection();
             if(!sel||sel.isCollapsed||!sel.rangeCount){
@@ -6509,17 +6703,58 @@
             }catch(e){const pending=drafts.get(draftKey(s.id));if(pending&&!pending.patches.length&&pending.next===pending.base)drafts.delete(draftKey(s.id));syncTray();failedDraft={key:s.key,id:s.id,source:s.source,loc:s.loc,value:s.span.value};cleanup(s,'save-failed');trace('inlineSave','failed',s,e);toast('操作未完成，编辑稿保留在本页：'+e.message,'error');}finally{writing=false;}
         }
         function showUndo(id){const mes=root.querySelector('.mes[mesid="'+id+'"] .mes_text');if(!mes)return;root.getElementById('awmInlineUndo')?.remove();const b=root.createElement('button');b.id='awmInlineUndo';b.textContent='↺';b.title='撤回刚才保存的修改';b.setAttribute('aria-label',b.title);b.className='menu_button';b.style.cssText='min-width:44px;min-height:44px;font-size:26px;font-weight:800;line-height:1;margin:6px;touch-action:manipulation';b.onclick=async()=>{if(!undo||writing||active)return;try{check(undo);if(undo.patch.nodes.some(n=>!n.isConnected))throw Error('段落显示已更新，无法局部撤回');writing=true;await mmApi('setChatMessages')([{message_id:undo.id,message:undo.previous}],{refresh:'none'});if(read(undo.id)?.message!==undo.previous)throw Error('撤回后回读不一致');restorePatch(undo.patch);refreshPending.delete(undo.id);syncTray();mmLog('inlineUndo','chat','completed','',undefined,{messageId:undo.id});undo=null;b.remove();}catch(e){mmLog('inlineUndo','chat','failed',e);toast('无法撤销：'+e.message,'error');}finally{writing=false;}};mes.after(b);}
-        function activate(){if(!mmFeatures().inlineEdit||!selection||active||writing)return;const s=pinned||selection;pinned=null;pressed=false;trace('inlineActivate','started',s);try{check(s);s.loc=mmMapInlineSelection(s.source,s.text,s.before,s.after);if(!s.loc){trace('inlineMap','failed',s,'无法安全映射原文');throw Error('选文与原始正文无法安全对应，未修改消息；原因已记录');}trace('inlineMap','matched',s);
+        function resolveProseSelectionBlocks(s){
             if(!s.container?.isConnected||!s.container.contains(s.range.startContainer)||!s.container.contains(s.range.endContainer)||s.range.toString()!==s.text)throw Error('选区已被刷新或其他插件改变，请重新选择');
             const startNode=s.range.startContainer.nodeType===1?s.range.startContainer:s.range.startContainer.parentElement;
             const endNode=s.range.endContainer.nodeType===1?s.range.endContainer:s.range.endContainer.parentElement;
             const first=startNode.closest('p'),last=endNode.closest('p');
-            if(!first||!last||first.parentNode!==s.container||last.parentNode!==s.container)throw Error('这处不是独立正文段落，请用酒馆原有编辑，避免影响状态栏');
+            if(!first||!last||first.parentNode!==last.parentNode||!isBenignProseParent(first.parentNode,s.container))throw Error('这处不是独立正文段落，请用酒馆原有编辑，避免影响状态栏');
             const blocks=[];for(let n=first;n;n=n.nextSibling){blocks.push(n);if(n===last)break;}
-            if(blocks.at(-1)!==last||blocks.some(n=>n.nodeType===1&&(n.tagName!=='P'||n.querySelector('iframe,style,script,details,table,input,button,textarea,svg,img,video,audio,[contenteditable], [id]'))))throw Error('选区含状态栏或嵌入内容，未修改消息');
+            if(blocks.at(-1)!==last||blocks.some(n=>n.nodeType===1&&(n.tagName!=='P'||n.querySelector('iframe,style,script,details,table,input,button,textarea,svg,img,video,audio,[contenteditable],[id]'))))throw Error('选区含状态栏或嵌入内容，未修改消息');
             const prefix=s.range.cloneRange();prefix.selectNodeContents(first);prefix.setEnd(s.range.startContainer,s.range.startOffset);
             const suffix=s.range.cloneRange();suffix.selectNodeContents(last);suffix.setStart(s.range.endContainer,s.range.endOffset);
-            const leading=prefix.cloneContents(),trailing=suffix.cloneContents();
+            return {first,last,blocks,leading:prefix.cloneContents(),trailing:suffix.cloneContents()};
+        }
+        async function quickDeleteSelection(){
+            if(!mmFeatures().inlineEdit||!selection||active||writing)return;
+            const s=pinned||selection;pinned=null;pressed=false;
+            trace('inlineQuickDelete','started',s);
+            try{
+                check(s);
+                const mapDiag={};
+                s.loc=mmMapInlineSelection(s.source,s.text,s.before,s.after,mapDiag);
+                if(!s.loc){trace('inlineMap','failed',s,'无法安全映射原文',mapDiag);throw Error('选文与原始正文无法安全对应，未修改消息；原因已记录');}
+                trace('inlineMap','matched',s,'',mapDiag);
+                const {blocks,leading,trailing}=resolveProseSelectionBlocks(s);
+                s.leading=leading.cloneNode(true);s.trailing=trailing.cloneNode(true);
+                s.originalBlocks=blocks.map(node=>({node,marker:root.createComment('awm-quick-del')}));
+                let next=s.source.slice(0,s.loc.start)+s.source.slice(s.loc.end);
+                next=next.replace(/\n{3,}/g,'\n\n');
+                if(next===s.source){cleanup(s,'noop');return;}
+                const patch=renderPatch(s,next,'');
+                if(batch()&&patch.deferred)throw Error('这段美化暂不支持保留样式的局部预览，未替换原段落');
+                writing=true;
+                hostWindow.getSelection()?.removeAllRanges();
+                if(batch()){
+                    let d=drafts.get(draftKey(s.id));if(!d){d={key:s.key,chat:s.chat,ref:s.ref,swipe:s.swipe,id:s.id,base:s.source,next:s.source,patches:[]};drafts.set(draftKey(s.id),d);}
+                    ensureCurrent(d);trackRegions(patch);cleanup(s,'staged');applyPatch(patch);markPending(patch);d.next=next;d.patches.push(patch);undo=null;root.getElementById('awmInlineUndo')?.remove();trace('inlineQuickDelete','staged',s);
+                }else{
+                    await mmApi('setChatMessages')([{message_id:s.id,message:next}],{refresh:'none'});
+                    if(key()!==s.key||ctx().chat!==s.chat||rawRead(s.id)?.message!==next)throw Error('保存回读不一致或聊天已切换');
+                    cleanup(s,'deleted');applyPatch(patch);if(patch.deferred)refreshPending.add(s.id);
+                    undo={...s,source:next,previous:s.source,ref:ctx().chat?.[s.id],patch};showUndo(s.id);
+                    trace('inlineQuickDelete','completed',s,'',{removedChars:s.source.length-next.length,deferred:patch.deferred});
+                    toast('已删减 '+(s.source.length-next.length)+' 字（点 ↺ 可撤回）','info');
+                }
+                syncTray();
+            }catch(e){
+                cleanup(s,'quick-delete-failed');
+                trace('inlineQuickDelete','failed',s,e);
+                toast(e.message,'warning');
+            }finally{writing=false;}
+        }
+        function activate(){if(!mmFeatures().inlineEdit||!selection||active||writing)return;const s=pinned||selection;pinned=null;pressed=false;trace('inlineActivate','started',s);try{check(s);const mapDiag={};s.loc=mmMapInlineSelection(s.source,s.text,s.before,s.after,mapDiag);if(!s.loc){trace('inlineMap','failed',s,'无法安全映射原文',mapDiag);throw Error('选文与原始正文无法安全对应，未修改消息；原因已记录');}trace('inlineMap','matched',s,'',mapDiag);
+            const {first,blocks,leading,trailing}=resolveProseSelectionBlocks(s);
             if(s.paragraphTap){while(s.loc.start>0&&/[ \t\u3000]/.test(s.source[s.loc.start-1]))s.loc.start--;while(s.loc.end<s.source.length&&/[ \t\u3000]/.test(s.source[s.loc.end]))s.loc.end++;}
             s.rawText=s.source.slice(s.loc.start,s.loc.end);s.initialValue=s.rawText.replace(/\r\n?/g,'\n');s.leading=leading.cloneNode(true);s.trailing=trailing.cloneNode(true);
             s.originalBlocks=[];
@@ -6553,6 +6788,11 @@
         edit.addEventListener('pointercancel',()=>{pressed=false;pinned=null;trace('inlinePointer','cancelled',selection);});
         if(!hostWindow.PointerEvent){edit.addEventListener('touchstart',lock,{passive:false});edit.addEventListener('touchend',e=>{if(!pressed)return;e.preventDefault();e.stopPropagation();lastActivation=Date.now();activate();},{passive:false});}
         edit.onclick=e=>{e.preventDefault();e.stopPropagation();if(Date.now()-lastActivation<500)return;activate();};
+        quickDel.addEventListener('pointerdown',lock);
+        quickDel.addEventListener('pointerup',e=>{if(!pressed)return;e.preventDefault();e.stopPropagation();lastActivation=Date.now();void quickDeleteSelection();});
+        quickDel.addEventListener('pointercancel',()=>{pressed=false;pinned=null;trace('inlinePointer','cancelled',selection);});
+        if(!hostWindow.PointerEvent){quickDel.addEventListener('touchstart',lock,{passive:false});quickDel.addEventListener('touchend',e=>{if(!pressed)return;e.preventDefault();e.stopPropagation();lastActivation=Date.now();void quickDeleteSelection();},{passive:false});}
+        quickDel.onclick=e=>{e.preventDefault();e.stopPropagation();if(Date.now()-lastActivation<500)return;void quickDeleteSelection();};
         let tapStart=null;
         const tapDown=e=>{tapStart={x:e.clientX,y:e.clientY,time:Date.now()};if(e.pointerType==='mouse'&&e.button===0&&e.target?.closest?.('#chat .mes[mesid]')&&!e.target.closest('#awmInlineSelection,[data-awm-editor]')){mouseSelecting=true;clearTimeout(timer);}};
         const tapUp=e=>{if(mouseSelecting){mouseSelecting=false;queue(e);}};
@@ -6595,11 +6835,11 @@
         mmWatchPersonaTags();
         mmInitInlineEditing();
         mmPresetSearchWatch();
-        import('./vendor/selected-tools.js?v=13.1').then(module=>{module.bindExtraToolsSettings?.();}).catch(error=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败',error));
+        import('./vendor/selected-tools.js?v=13.2').then(module=>{module.bindExtraToolsSettings?.();}).catch(error=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败',error));
         mmInjectExtensionSettings();
         mmBackupIdleInit();
         mmBackupSchedule(true);
-        console.log('[鲜虾鱼板面] V13.1 loaded');
+        console.log('[鲜虾鱼板面] V13.2 loaded');
     }
 
     if(root.readyState==='loading')root.addEventListener('DOMContentLoaded',init,{once:true});

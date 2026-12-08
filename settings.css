@@ -326,18 +326,18 @@
 #chat .mes_buttons .awm-fav-star.awm-fav-busy{opacity:.35!important;pointer-events:none}
 #chat .mes_buttons .awm-fav-star:focus-visible{outline:1px solid var(--SmartThemeQuoteColor);outline-offset:2px;border-radius:4px}
 
-/* V12.9：预设全文搜索弹窗 — 双模式重构（搜索/插入）、左右分栏紧凑布局与无动画响应式样式 */
-#awmPresetSearchDialog .awm-preset-split{flex:1;min-height:0;display:grid;grid-template-columns:minmax(205px,248px) minmax(0,1fr);overflow:hidden}
-#awmPresetSearchDialog .awm-preset-pane-left{display:flex;flex-direction:column;min-height:0;overflow-y:auto;overflow-x:hidden;border-right:1px solid var(--SmartThemeBorderColor);padding-bottom:6px;overscroll-behavior:contain}
-#awmPresetSearchDialog .awm-preset-pane-right{display:flex;flex-direction:column;min-height:0;overflow:hidden;padding-top:var(--awm-tool-pad)}
+/* V13.2：预设全文搜索弹窗 — 搜索模式还原原版全宽单列、去「已插文风」块与双模式严格隔离 */
+#awmPresetSearchDialog .awm-preset-split{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+#awmPresetSearchDialog .awm-preset-pane-left{flex:none;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+#awmPresetSearchDialog .awm-preset-pane-right{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 #awmPresetSearchDialog .awm-preset-mode-bar{flex:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:var(--awm-tool-pad) var(--awm-tool-pad) 0}
 #awmPresetSearchDialog .awm-preset-mode-bar button{min-height:30px;height:30px;padding:3px 8px;font-size:.84em;font-weight:600;opacity:.76}
 #awmPresetSearchDialog .awm-preset-mode-bar button.active{opacity:1;border-color:var(--SmartThemeQuoteColor);background:color-mix(in srgb,var(--SmartThemeQuoteColor) 26%,var(--SmartThemeBlurTintColor))}
-#awmPresetSearchDialog .awm-preset-search-bar{padding:6px var(--awm-tool-pad);grid-template-columns:minmax(0,1fr) 74px}
+#awmPresetSearchDialog .awm-preset-search-bar{padding:6px var(--awm-tool-pad);grid-template-columns:minmax(0,1fr) 80px}
 #awmPresetSearchDialog .awm-preset-search-bar select:disabled{opacity:.65;cursor:not-allowed}
-#awmPresetSearchDialog .awm-preset-style-picker{flex:1 1 auto;min-height:92px;display:flex;flex-direction:column;gap:4px;padding:0 var(--awm-tool-pad) 6px;border-bottom:1px solid var(--SmartThemeBorderColor);margin-bottom:6px;overflow:hidden}
-#awmPresetSearchDialog .awm-preset-style-list{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;align-items:stretch;gap:4px;overflow-y:auto;overscroll-behavior:contain;padding:2px 0}
-#awmPresetSearchDialog .awm-preset-style-item{flex:none;width:100%;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;min-height:28px;max-width:100%;padding:4px 8px;font-size:.82em;text-align:left;line-height:1.25;border:1px solid var(--SmartThemeBorderColor);border-radius:6px;background:var(--SmartThemeBlurTintColor)}
+#awmPresetSearchDialog .awm-preset-style-picker{flex:none;display:flex;flex-direction:column;gap:4px;padding:0 var(--awm-tool-pad) 6px;border-bottom:1px solid var(--SmartThemeBorderColor);margin-bottom:4px;overflow:hidden}
+#awmPresetSearchDialog .awm-preset-style-list{display:flex;flex-direction:row;flex-wrap:wrap;align-items:flex-start;gap:4px;max-height:84px;overflow-y:auto;overscroll-behavior:contain;padding:2px 0}
+#awmPresetSearchDialog .awm-preset-style-item{flex:none;width:auto;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;min-height:28px;max-width:100%;padding:4px 8px;font-size:.82em;text-align:left;line-height:1.25;border:1px solid var(--SmartThemeBorderColor);border-radius:6px;background:var(--SmartThemeBlurTintColor)}
 #awmPresetSearchDialog .awm-preset-style-item.active{border-color:var(--SmartThemeQuoteColor);background:color-mix(in srgb,var(--SmartThemeQuoteColor) 28%,var(--SmartThemeBlurTintColor));box-shadow:inset 0 0 0 1px var(--SmartThemeQuoteColor);font-weight:600}
 #awmPresetSearchDialog .awm-preset-style-item-head{display:flex;align-items:center;gap:4px;width:100%;min-width:0}
 #awmPresetSearchDialog .awm-preset-style-item-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -346,12 +346,7 @@
 #awmPresetSearchDialog .awm-preset-style-item-snippet{width:100%;font-size:.82em;font-weight:400;opacity:.82;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #awmPresetSearchDialog .awm-preset-style-empty{margin:2px 0;font-size:.82em;opacity:.78}
 #awmPresetSearchDialog .awm-preset-style-hint{flex:none;margin:0;font-size:.76em;line-height:1.3;opacity:.82;overflow-wrap:anywhere}
-#awmPresetSearchDialog .awm-preset-style-meta{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;padding:0 var(--awm-tool-pad) 6px;max-height:76px;overflow-y:auto;font-size:.78em;line-height:1.25}
-#awmPresetSearchDialog .awm-preset-inserted-list{display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-width:0}
-#awmPresetSearchDialog .awm-preset-inserted-label{opacity:.76;white-space:nowrap}
-#awmPresetSearchDialog .awm-preset-inserted-chip{display:inline-flex;align-items:center;gap:3px;max-width:100%;padding:1px 3px 1px 6px;border:1px solid var(--SmartThemeQuoteColor);border-radius:5px;background:color-mix(in srgb,var(--SmartThemeQuoteColor) 14%,transparent)}
-#awmPresetSearchDialog .awm-preset-chip-name{min-height:0;padding:1px 2px;border:0;background:transparent;font-size:inherit;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#awmPresetSearchDialog .awm-preset-summary-row{padding:4px var(--awm-tool-pad) 6px;flex-wrap:wrap}
+#awmPresetSearchDialog .awm-preset-summary-row{padding:0 var(--awm-tool-pad) 8px;flex-wrap:wrap}
 #awmPresetSearchDialog .awm-preset-summary-row [data-save].awm-preset-dirty{border-color:var(--SmartThemeQuoteColor);background:color-mix(in srgb,var(--SmartThemeQuoteColor) 26%,var(--SmartThemeBlurTintColor));font-weight:600}
 #awmPresetSearchDialog .awm-preset-row-actions{display:inline-flex;align-items:center;gap:4px;flex:none}
 #awmPresetSearchDialog .awm-preset-style-badge{flex:none;padding:1px 5px;border:1px solid var(--SmartThemeQuoteColor);border-radius:4px;font-size:.72em;line-height:1.2;white-space:nowrap;background:color-mix(in srgb,var(--SmartThemeQuoteColor) 18%,transparent)}
@@ -359,7 +354,6 @@
 #awmPresetSearchDialog .awm-preset-style-eject-btn:hover{background:color-mix(in srgb,var(--SmartThemeQuoteColor) 30%,var(--SmartThemeBlurTintColor))}
 #awmPresetSearchDialog .awm-preset-style-delete-btn{min-height:24px;padding:2px 7px;font-size:.76em;white-space:nowrap;border-color:color-mix(in srgb,#e5484d 70%,var(--SmartThemeBorderColor));background:color-mix(in srgb,#e5484d 18%,var(--SmartThemeBlurTintColor));color:inherit;font-weight:600}
 #awmPresetSearchDialog .awm-preset-style-delete-btn:hover{background:color-mix(in srgb,#e5484d 38%,var(--SmartThemeBlurTintColor))}
-#awmPresetSearchDialog .awm-preset-inserted-chip :is(.awm-preset-style-eject-btn,.awm-preset-style-delete-btn){min-height:20px;padding:1px 5px;font-size:.92em}
 #awmPresetSearchDialog .awm-preset-result-awm-style{border-inline-start:3px solid var(--SmartThemeQuoteColor)}
 #awmPresetSearchDialog .awm-preset-result-recent{outline:1px solid var(--SmartThemeQuoteColor);outline-offset:-1px}
 #awmPresetSearchDialog.awm-preset-mode-insert .awm-preset-insert-target{cursor:pointer}
@@ -367,21 +361,19 @@
 #awmPresetSearchDialog.awm-preset-mode-insert .awm-preset-group-insertable{cursor:pointer;padding:3px 6px;border-radius:5px;border:1px dashed transparent}
 #awmPresetSearchDialog.awm-preset-mode-insert .awm-preset-group-insertable:hover{border-color:var(--SmartThemeQuoteColor);background:color-mix(in srgb,var(--SmartThemeQuoteColor) 14%,transparent)}
 #awmPresetSearchDialog .awm-preset-group-insert-hint{margin-left:auto;font-size:.8em;font-weight:500;opacity:.75}
-@media(min-width:601px){
- #awmPresetSearchDialog .awm-preset-split{grid-template-columns:minmax(210px,252px) minmax(0,1fr)}
- #awmPresetSearchDialog .awm-preset-style-list{max-height:none}
- #awmPresetSearchDialog .awm-preset-style-item-name{max-width:none}
-}
+/* 仅在插入模式且弹窗实际宽度 >= 620px 时启用左右分栏，彻底避免窄窗/平板挤压右侧条目列 */
+#awmPresetSearchDialog.awm-preset-mode-insert.awm-preset-split-wide .awm-preset-split{display:grid;grid-template-columns:minmax(220px,260px) minmax(0,1fr)}
+#awmPresetSearchDialog.awm-preset-mode-insert.awm-preset-split-wide .awm-preset-pane-left{overflow-y:auto;overflow-x:hidden;border-right:1px solid var(--SmartThemeBorderColor);padding-bottom:6px;overscroll-behavior:contain}
+#awmPresetSearchDialog.awm-preset-mode-insert.awm-preset-split-wide .awm-preset-pane-right{padding-top:var(--awm-tool-pad)}
+#awmPresetSearchDialog.awm-preset-mode-insert.awm-preset-split-wide .awm-preset-style-picker{flex:1 1 auto;min-height:92px}
+#awmPresetSearchDialog.awm-preset-mode-insert.awm-preset-split-wide .awm-preset-style-list{flex:1 1 auto;min-height:0;max-height:none;flex-direction:column;flex-wrap:nowrap;align-items:stretch}
+#awmPresetSearchDialog.awm-preset-mode-insert.awm-preset-split-wide .awm-preset-style-item{width:100%}
 @media(max-width:600px){
- #awmPresetSearchDialog .awm-preset-split{display:flex;flex-direction:column}
- #awmPresetSearchDialog .awm-preset-pane-left{flex:none;max-height:46%;border-right:0;border-bottom:1px solid var(--SmartThemeBorderColor);padding-bottom:4px}
- #awmPresetSearchDialog .awm-preset-pane-right{flex:1;min-height:0;padding-top:6px}
  #awmPresetSearchDialog .awm-preset-mode-bar{gap:4px}
  #awmPresetSearchDialog .awm-preset-mode-bar button{min-height:28px;height:28px;font-size:.82em}
- #awmPresetSearchDialog .awm-preset-style-picker{flex:none;min-height:0;padding-bottom:4px;margin-bottom:4px;gap:3px}
- #awmPresetSearchDialog .awm-preset-style-list{flex-direction:row;flex-wrap:wrap;max-height:78px;gap:4px}
- #awmPresetSearchDialog .awm-preset-style-item{width:auto;padding:3px 7px;font-size:.8em}
- #awmPresetSearchDialog .awm-preset-style-meta{max-height:48px;font-size:.75em}
+ #awmPresetSearchDialog .awm-preset-style-picker{padding-bottom:4px;margin-bottom:4px;gap:3px}
+ #awmPresetSearchDialog .awm-preset-style-list{max-height:74px;gap:4px}
+ #awmPresetSearchDialog .awm-preset-style-item{padding:3px 7px;font-size:.8em}
  #awmPresetSearchDialog .awm-preset-summary-row{padding-bottom:5px}
  #awmPresetSearchDialog .awm-preset-summary-row button{min-height:30px;padding:3px 8px;font-size:.84em}
  #awmPresetSearchDialog .awm-preset-result-head{gap:5px;padding:5px 7px}
