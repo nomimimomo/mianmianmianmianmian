@@ -104,6 +104,10 @@
 :is(#awmChatBackupDialog,#awmPresetSearchDialog) button{margin:0;min-height:34px;display:inline-flex;align-items:center;justify-content:center;gap:4px;padding:6px 10px;font:inherit;line-height:1.2;color:var(--SmartThemeBodyColor);background:var(--SmartThemeBlurTintColor);border:1px solid var(--SmartThemeBorderColor);border-radius:var(--mainBorderRadius,7px);cursor:pointer}
 :is(#awmChatBackupDialog,#awmPresetSearchDialog) button:hover{background:var(--SmartThemeQuoteColor)}
 :is(#awmChatBackupDialog,#awmPresetSearchDialog) button:disabled{opacity:.5;cursor:default}
+#awmChatBackupDialog.awm-tool-dialog{background-color:var(--SmartThemeBlurTintColor,#f7f4ed);background-image:linear-gradient(var(--SmartThemeBlurTintColor,#f7f4ed),var(--SmartThemeBlurTintColor,#f7f4ed)),linear-gradient(var(--SmartThemeBlurTintColor,#f7f4ed),var(--SmartThemeBlurTintColor,#f7f4ed)),linear-gradient(var(--SmartThemeBlurTintColor,#f7f4ed),var(--SmartThemeBlurTintColor,#f7f4ed)),linear-gradient(var(--SmartThemeBlurTintColor,#f7f4ed),var(--SmartThemeBlurTintColor,#f7f4ed));backdrop-filter:blur(18px) saturate(1.1);-webkit-backdrop-filter:blur(18px) saturate(1.1)}
+#awmChatBackupDialog.awm-tool-dialog::backdrop{background:rgba(0,0,0,.62);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
+#awmChatBackupDialog .awm-chat-backup-status{padding:8px var(--awm-tool-pad) 10px;font-size:.88em;line-height:1.45;font-weight:500;opacity:1;color:var(--SmartThemeBodyColor,#394735);border-top:1px solid color-mix(in srgb,var(--SmartThemeBorderColor,#d9d7cf) 60%,transparent);background:color-mix(in srgb,var(--SmartThemeBodyColor,#394735) 6%,var(--SmartThemeBlurTintColor,#f7f4ed))}
+#awmChatBackupDialog .awm-chat-backup-status.awm-chat-backup-status-error{border-left:3px solid #e5484d;background:color-mix(in srgb,#e5484d 14%,var(--SmartThemeBlurTintColor,#f7f4ed));font-weight:600}
 #awmChatBackupDialog :is(.awm-chat-backup-tools,.awm-chat-backup-list,.awm-chat-backup-detail,.awm-chat-backup-confirm,footer,.awm-chat-backup-status){padding-left:var(--awm-tool-pad);padding-right:var(--awm-tool-pad)}
 #awmChatBackupDialog .awm-chat-backup-list{flex:1;min-height:0;overflow:auto;overflow-x:hidden}
 #awmChatBackupDialog .awm-chat-backup-tools{flex:none;gap:8px}
@@ -322,47 +326,54 @@
 #chat .mes_buttons .awm-fav-star.awm-fav-busy{opacity:.35!important;pointer-events:none}
 #chat .mes_buttons .awm-fav-star:focus-visible{outline:1px solid var(--SmartThemeQuoteColor);outline-offset:2px;border-radius:4px}
 
-/* V12.7：预设全文搜索弹窗 — 鱼板面文风搜索、直插与撤出（即时无动画，兼顾桌面/平板/竖屏手机） */
-#awmPresetSearchDialog .awm-preset-style-bar{flex:none;display:flex;flex-direction:column;gap:4px;padding:0 var(--awm-tool-pad) 6px;border-bottom:1px solid var(--SmartThemeBorderColor);margin-bottom:6px}
-#awmPresetSearchDialog .awm-preset-style-row{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
-#awmPresetSearchDialog .awm-preset-style-row [data-style-search]{flex:1 1 130px;width:auto;min-width:0;height:32px;padding:4px 7px;font-size:.86em}
-#awmPresetSearchDialog .awm-preset-style-row [data-style-select]{flex:1 1 135px;width:auto;min-width:0;height:32px;padding:3px 6px;font-size:.84em;text-overflow:ellipsis}
-#awmPresetSearchDialog .awm-preset-style-row [data-style-insert],
-#awmPresetSearchDialog .awm-preset-style-row [data-style-update]{flex:0 0 auto;min-height:32px;height:32px;padding:4px 9px;font-size:.84em;white-space:nowrap}
-#awmPresetSearchDialog .awm-preset-style-row [data-style-update].awm-preset-dirty{border-color:var(--SmartThemeQuoteColor);background:color-mix(in srgb,var(--SmartThemeQuoteColor) 26%,var(--SmartThemeBlurTintColor));font-weight:600}
-#awmPresetSearchDialog .awm-preset-style-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;max-height:60px;overflow-y:auto;font-size:.78em;line-height:1.25}
-#awmPresetSearchDialog .awm-preset-anchor-chip{display:inline-flex;align-items:center;gap:3px;max-width:100%;padding:2px 6px;border:1px solid var(--SmartThemeBorderColor);border-radius:5px;background:var(--black30a)}
-#awmPresetSearchDialog .awm-preset-anchor-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:220px}
-#awmPresetSearchDialog .awm-preset-chip-clear{min-height:0;height:18px;min-width:18px;padding:0 3px;border:0;background:transparent;font-size:1em;line-height:1}
+/* V12.9：预设全文搜索弹窗 — 双模式重构（搜索/插入）、单框检索与无动画响应式样式 */
+#awmPresetSearchDialog .awm-preset-mode-bar{flex:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:var(--awm-tool-pad) var(--awm-tool-pad) 0}
+#awmPresetSearchDialog .awm-preset-mode-bar button{min-height:30px;height:30px;padding:3px 8px;font-size:.86em;font-weight:600;opacity:.76}
+#awmPresetSearchDialog .awm-preset-mode-bar button.active{opacity:1;border-color:var(--SmartThemeQuoteColor);background:color-mix(in srgb,var(--SmartThemeQuoteColor) 26%,var(--SmartThemeBlurTintColor))}
+#awmPresetSearchDialog .awm-preset-search-bar{padding-top:6px}
+#awmPresetSearchDialog .awm-preset-search-bar select:disabled{opacity:.65;cursor:not-allowed}
+#awmPresetSearchDialog .awm-preset-style-picker{flex:none;display:flex;flex-direction:column;gap:4px;padding:0 var(--awm-tool-pad) 6px;border-bottom:1px solid var(--SmartThemeBorderColor);margin-bottom:6px}
+#awmPresetSearchDialog .awm-preset-style-list{display:flex;flex-wrap:wrap;align-items:stretch;gap:5px;max-height:96px;overflow-y:auto;overscroll-behavior:contain;padding:2px 0}
+#awmPresetSearchDialog .awm-preset-style-item{flex:0 1 auto;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;min-height:28px;max-width:100%;padding:4px 8px;font-size:.82em;text-align:left;line-height:1.25;border:1px solid var(--SmartThemeBorderColor);border-radius:6px;background:var(--SmartThemeBlurTintColor)}
+#awmPresetSearchDialog .awm-preset-style-item.active{border-color:var(--SmartThemeQuoteColor);background:color-mix(in srgb,var(--SmartThemeQuoteColor) 28%,var(--SmartThemeBlurTintColor));box-shadow:inset 0 0 0 1px var(--SmartThemeQuoteColor);font-weight:600}
+#awmPresetSearchDialog .awm-preset-style-item-head{display:inline-flex;align-items:center;gap:4px;max-width:100%;min-width:0}
+#awmPresetSearchDialog .awm-preset-style-item-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:180px}
+#awmPresetSearchDialog .awm-preset-style-item-meta{font-size:.86em;opacity:.7;white-space:nowrap}
+#awmPresetSearchDialog .awm-preset-style-item-flag{flex:none;padding:0 4px;border:1px solid var(--SmartThemeQuoteColor);border-radius:4px;font-size:.8em;line-height:1.2;background:color-mix(in srgb,var(--SmartThemeQuoteColor) 18%,transparent)}
+#awmPresetSearchDialog .awm-preset-style-item-snippet{font-size:.84em;font-weight:400;opacity:.82;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#awmPresetSearchDialog .awm-preset-style-empty{margin:2px 0;font-size:.82em;opacity:.78}
+#awmPresetSearchDialog .awm-preset-style-hint{margin:0;font-size:.78em;line-height:1.3;opacity:.82;overflow-wrap:anywhere}
+#awmPresetSearchDialog .awm-preset-style-meta{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;padding:0 var(--awm-tool-pad) 6px;max-height:60px;overflow-y:auto;font-size:.78em;line-height:1.25}
 #awmPresetSearchDialog .awm-preset-inserted-list{display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-width:0}
-#awmPresetSearchDialog .awm-preset-inserted-label{opacity:.72;white-space:nowrap}
+#awmPresetSearchDialog .awm-preset-inserted-label{opacity:.76;white-space:nowrap}
 #awmPresetSearchDialog .awm-preset-inserted-chip{display:inline-flex;align-items:center;gap:3px;max-width:100%;padding:1px 3px 1px 6px;border:1px solid var(--SmartThemeQuoteColor);border-radius:5px;background:color-mix(in srgb,var(--SmartThemeQuoteColor) 14%,transparent)}
 #awmPresetSearchDialog .awm-preset-chip-name{min-height:0;padding:1px 2px;border:0;background:transparent;font-size:inherit;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#awmPresetSearchDialog .awm-preset-summary-row [data-save].awm-preset-dirty{border-color:var(--SmartThemeQuoteColor);background:color-mix(in srgb,var(--SmartThemeQuoteColor) 26%,var(--SmartThemeBlurTintColor));font-weight:600}
 #awmPresetSearchDialog .awm-preset-row-actions{display:inline-flex;align-items:center;gap:4px;flex:none}
 #awmPresetSearchDialog .awm-preset-style-badge{flex:none;padding:1px 5px;border:1px solid var(--SmartThemeQuoteColor);border-radius:4px;font-size:.72em;line-height:1.2;white-space:nowrap;background:color-mix(in srgb,var(--SmartThemeQuoteColor) 18%,transparent)}
-#awmPresetSearchDialog .awm-preset-anchor-btn{min-height:24px;padding:2px 6px;font-size:.76em;white-space:nowrap;opacity:.82}
-#awmPresetSearchDialog .awm-preset-anchor-btn.active{opacity:1;border-color:var(--SmartThemeBodyColor);background:var(--SmartThemeQuoteColor);font-weight:600}
 #awmPresetSearchDialog .awm-preset-style-eject-btn{min-height:24px;padding:2px 7px;font-size:.76em;white-space:nowrap;border-color:color-mix(in srgb,#e5484d 65%,var(--SmartThemeBorderColor));background:color-mix(in srgb,#e5484d 14%,var(--SmartThemeBlurTintColor));font-weight:600}
 #awmPresetSearchDialog .awm-preset-style-eject-btn:hover{background:color-mix(in srgb,#e5484d 32%,var(--SmartThemeBlurTintColor))}
 #awmPresetSearchDialog .awm-preset-inserted-chip .awm-preset-style-eject-btn{min-height:20px;padding:1px 5px;font-size:.92em}
 #awmPresetSearchDialog .awm-preset-result-awm-style{border-inline-start:3px solid var(--SmartThemeQuoteColor)}
-#awmPresetSearchDialog .awm-preset-result-anchor{border-color:var(--SmartThemeBodyColor);box-shadow:inset 0 0 0 1px var(--SmartThemeBodyColor)}
 #awmPresetSearchDialog .awm-preset-result-recent{outline:1px solid var(--SmartThemeQuoteColor);outline-offset:-1px}
+#awmPresetSearchDialog.awm-preset-mode-insert .awm-preset-insert-target{cursor:pointer}
+#awmPresetSearchDialog.awm-preset-mode-insert .awm-preset-insert-target:hover{border-color:var(--SmartThemeQuoteColor)}
+#awmPresetSearchDialog.awm-preset-mode-insert .awm-preset-group-insertable{cursor:pointer;padding:3px 6px;border-radius:5px;border:1px dashed transparent}
+#awmPresetSearchDialog.awm-preset-mode-insert .awm-preset-group-insertable:hover{border-color:var(--SmartThemeQuoteColor);background:color-mix(in srgb,var(--SmartThemeQuoteColor) 14%,transparent)}
+#awmPresetSearchDialog .awm-preset-group-insert-hint{margin-left:auto;font-size:.8em;font-weight:500;opacity:.75}
 @media(min-width:601px){
- #awmPresetSearchDialog .awm-preset-style-row [data-style-search]{flex:1.1 1 140px}
- #awmPresetSearchDialog .awm-preset-style-row [data-style-select]{flex:1.1 1 145px}
+ #awmPresetSearchDialog .awm-preset-style-list{max-height:108px}
+ #awmPresetSearchDialog .awm-preset-style-item-name{max-width:220px}
 }
 @media(max-width:600px){
- #awmPresetSearchDialog .awm-preset-style-bar{padding-bottom:4px;margin-bottom:4px;gap:3px}
- #awmPresetSearchDialog .awm-preset-style-row{gap:4px}
- #awmPresetSearchDialog .awm-preset-style-row [data-style-search],
- #awmPresetSearchDialog .awm-preset-style-row [data-style-select]{flex:1 1 calc(50% - 4px);height:30px;padding:3px 6px;font-size:.82em}
- #awmPresetSearchDialog .awm-preset-style-row [data-style-insert],
- #awmPresetSearchDialog .awm-preset-style-row [data-style-update]{flex:1 1 calc(50% - 4px);min-height:30px;height:30px;padding:3px 6px;font-size:.82em}
+ #awmPresetSearchDialog .awm-preset-mode-bar{gap:4px}
+ #awmPresetSearchDialog .awm-preset-mode-bar button{min-height:28px;height:28px;font-size:.82em}
+ #awmPresetSearchDialog .awm-preset-style-picker{padding-bottom:4px;margin-bottom:4px;gap:3px}
+ #awmPresetSearchDialog .awm-preset-style-list{max-height:82px;gap:4px}
+ #awmPresetSearchDialog .awm-preset-style-item{padding:3px 7px;font-size:.8em}
  #awmPresetSearchDialog .awm-preset-style-meta{max-height:48px;font-size:.75em}
  #awmPresetSearchDialog .awm-preset-summary-row{padding-bottom:5px}
  #awmPresetSearchDialog .awm-preset-summary-row button{min-height:30px;padding:3px 8px;font-size:.84em}
  #awmPresetSearchDialog .awm-preset-result-head{gap:5px;padding:5px 7px}
- #awmPresetSearchDialog .awm-preset-anchor-btn,
  #awmPresetSearchDialog .awm-preset-style-eject-btn{min-height:22px;padding:1px 5px;font-size:.74em}
 }

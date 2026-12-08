@@ -1632,8 +1632,26 @@
             }, 'awm-gs-danger'));
             confirmBox.append(row);
         };
+        const refreshRegionBtn = mkBtn('刷新地区', async () => {
+            refreshRegionBtn.disabled = true;
+            refreshRegionBtn.textContent = '检测中…';
+            try {
+                const res = await api().refreshRegion();
+                if (res && res.country && res.country !== '未知') {
+                    toast('当前出口地区：' + flag(res.countryCode) + ' ' + res.country, 'success', true);
+                } else {
+                    toast('地区探测失败（网络/代理暂不可达），请稍后重试', 'warning', true);
+                }
+                refresh(true);
+            } catch (error) {
+                toast(error.message || '地区检测失败', 'warning', true);
+            } finally {
+                refreshRegionBtn.disabled = false;
+                refreshRegionBtn.textContent = '刷新地区';
+            }
+        });
         actionBar.append(exportBtn('json'), exportBtn('csv'),
-            mkBtn('刷新地区', async () => { try { await api().refreshRegion(); refresh(true); } catch (error) { toast(error.message || '地区检测失败', 'warning'); } }),
+            refreshRegionBtn,
             mkBtn('清理筛选结果', () => showConfirm('filtered'), 'awm-gs-danger'),
             mkBtn('清空全部', () => showConfirm('all'), 'awm-gs-danger'));
 
@@ -1656,24 +1674,37 @@
         };
         const renderRegions = rows => {
             regionBox.textContent = '';
+            const currentRegion = api().getRegion?.() || null;
             const counts = new Map();
             rows.forEach(r => { const k = r.region || '未知'; const o = counts.get(k) || { n: 0, code: r.regionCode }; o.n++; counts.set(k, o); });
-            if (!counts.size) { regionBox.hidden = true; return; }
-            regionBox.hidden = false; regionBox.append(el('span', 'awm-gs-regions-title', '地区分布'));
-            [...counts.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, 8).forEach(([name, o]) => {
-                regionBox.append(el('span', 'awm-gs-chip', flag(o.code) + ' ' + name + ' · ' + o.n));
-            });
+            if (!counts.size && (!currentRegion || currentRegion.country === '未知')) { regionBox.hidden = true; return; }
+            regionBox.hidden = false;
+            if (currentRegion && currentRegion.country && currentRegion.country !== '未知') {
+                regionBox.append(el('span', 'awm-gs-chip awm-gs-chip-current', '当前：' + flag(currentRegion.countryCode) + ' ' + currentRegion.country));
+            }
+            if (counts.size) {
+                regionBox.append(el('span', 'awm-gs-regions-title', '地区分布'));
+                [...counts.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, 8).forEach(([name, o]) => {
+                    regionBox.append(el('span', 'awm-gs-chip', flag(o.code) + ' ' + name + ' · ' + o.n));
+                });
+            }
         };
         const renderList = rows => {
             list.textContent = '';
             if (!rows.length) { list.append(el('p', 'awm-gs-empty', '暂无符合条件的生成记录')); note.textContent = ''; return; }
             const sorted = rows.slice().sort((a, b) => b.startedAt - a.startedAt);
+            const cleanModel = name => api().normalizeModelName?.(name) || name || '未知模型';
             sorted.slice(0, shown).forEach(r => {
                 const item = el('article', 'awm-gs-item awm-gs-' + (r.status || 'unknown'));
                 const head = el('div', 'awm-gs-item-head');
-                head.append(el('b', 'awm-gs-model', r.model || '未知模型'), el('span', 'awm-gs-badge awm-gs-badge-' + (r.status || 'unknown'), STATUS[r.status] || r.status || '未知'));
+                head.append(el('b', 'awm-gs-model', cleanModel(r.model)), el('span', 'awm-gs-badge awm-gs-badge-' + (r.status || 'unknown'), STATUS[r.status] || r.status || '未知'));
                 const meta = el('div', 'awm-gs-item-meta');
-                meta.append(el('span', '', fmtTime(r.startedAt)), el('span', '', flag(r.regionCode) + ' ' + (r.region || '未知') + (r.channel && r.channel !== '未知' ? ' · ' + r.channel : '')), el('span', '', TYPE[r.type] || r.type || '未知类型'));
+                meta.append(
+                    el('span', '', fmtTime(r.startedAt)),
+                    el('span', '', flag(r.regionCode) + ' ' + (r.region || '未知')),
+                    el('span', 'awm-gs-channel', '渠道：' + (r.channel || '未知')),
+                    el('span', '', TYPE[r.type] || r.type || '未知类型')
+                );
                 const grid = el('div', 'awm-gs-item-grid');
                 [['预设', r.preset || '未知'], ['输入 Token', tokenText(r.inputTokens, r.inputSource)], ['输出 Token', tokenText(r.outputTokens, r.outputSource)], ['耗时', fmtSec(r.durationMs)]].forEach(([k, v]) => {
                     const cell = el('div', 'awm-gs-kv'); cell.append(el('small', '', k), el('span', '', v)); grid.append(cell);
@@ -1977,47 +2008,94 @@
         while (bytes >= 1024 && i < units.length - 1) { bytes /= 1024; i++; }
         return (i ? bytes.toFixed(1) : Math.round(bytes)) + ' ' + units[i];
     }
-    async function mmSettingsFetch(path, body) {
+    function mmSettingsFetchTimeout(path) {
+        if (path === '/api/backups/chat/get') return 90000;
+        if (path === '/api/data-maid/report') return 45000;
+        if (path === '/api/backups/chat/download') return 45000;
+        return 30000;
+    }
+    async function mmSettingsFetch(path, body, options = {}) {
         if(path==='/api/settings/save')throw Error('鱼板面禁止整体写入酒馆设置');
         const st = hostWindow.SillyTavern, context = st?.getContext?.();
         const provider = st?.getRequestHeaders || context?.getRequestHeaders || hostWindow.getRequestHeaders;
         if (typeof provider !== 'function') throw new Error('酒馆请求接口不可用');
         const headers = provider.call(st);
+        const timeoutMs = Number.isFinite(Number(options.timeoutMs)) && Number(options.timeoutMs) > 0
+            ? Number(options.timeoutMs)
+            : mmSettingsFetchTimeout(path);
+        const externalSignal = options.signal || null;
         const controller = new AbortController();
-        const timer = hostWindow.setTimeout(() => controller.abort(), 20000);
+        let timedOut = false;
+        const onExternalAbort = () => controller.abort();
+        if (externalSignal) {
+            if (externalSignal.aborted) {
+                const canceled = new Error('请求已取消');
+                canceled.mmCanceled = true;
+                throw canceled;
+            }
+            externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+        }
+        const timer = hostWindow.setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
         try {
             const candidates = [hostWindow.fetch, globalThis.fetch];
             const original = candidates.find(fn => typeof fn?.__baiBaiToolkitOriginalFetch === 'function');
             const request = original?.__baiBaiToolkitOriginalFetch || hostWindow.fetch;
             const response = await request.call(hostWindow, path, { method: 'POST', credentials: 'same-origin', headers, cache: path==='/api/backups/chat/download'?'no-store':'no-cache', signal: controller.signal, ...(body ? { body: JSON.stringify(body) } : {}) });
-            if (!response.ok) throw new Error('酒馆接口 HTTP '+response.status);
+            if (!response.ok) {
+                const isGatewayTimeout = response.status === 502 || response.status === 504 || response.status === 524;
+                const err = new Error(isGatewayTimeout
+                    ? ('酒馆/反代响应超时（HTTP '+response.status+'）：'+path)
+                    : ('酒馆接口 HTTP '+response.status));
+                err.status = response.status;
+                if (isGatewayTimeout) err.mmTimeout = true;
+                throw err;
+            }
             return response;
         } catch (error) {
-            if (controller.signal.aborted) throw new Error('酒馆请求超时：'+path);
+            if (controller.signal.aborted) {
+                if (!timedOut && externalSignal?.aborted) {
+                    const canceled = new Error('请求已取消');
+                    canceled.mmCanceled = true;
+                    throw canceled;
+                }
+                const timeoutErr = new Error('酒馆请求超时（已等待 '+Math.round(timeoutMs / 1000)+' 秒）：'+path);
+                timeoutErr.mmTimeout = true;
+                timeoutErr.timeoutMs = timeoutMs;
+                throw timeoutErr;
+            }
             throw error;
-        } finally { hostWindow.clearTimeout(timer); }
+        } finally {
+            hostWindow.clearTimeout(timer);
+            externalSignal?.removeEventListener?.('abort', onExternalAbort);
+        }
     }
-    let mmBackupReport=null, mmBackupNativeLimit=false;
-    async function mmBackupFetch(path,body) {
+    let mmBackupReport=null, mmBackupNativeLimit=false, mmDataMaidUnsupported=false;
+    async function mmBackupFetch(path, body, options = {}) {
         if(path==='/api/backups/chat/get'){
             if(mmBackupReport?.token)await mmSettingsFetch('/api/data-maid/finalize',{token:mmBackupReport.token}).catch(()=>{});
-            try{
-                const response=await mmSettingsFetch('/api/data-maid/report',{}),report=await response.json();
-                if(!report.token||!report.report)throw new Error('数据清理接口返回无效列表');
-                mmBackupReport={token:report.token,items:[...(report.report.chatBackups||[]).map(x=>({...x,kind:'chat'})),...(report.report.settingsBackups||[]).map(x=>({...x,kind:'settings'}))]};
-                mmBackupNativeLimit=false;
-                return new Response(JSON.stringify(mmBackupReport.items.map(x=>({file_name:x.name,file_size:x.size,mtime:x.mtime,time:x.mtime,kind:x.kind}))),{status:200,headers:{'Content-Type':'application/json'}});
-            }catch(error){
-                mmBackupReport=null;mmBackupNativeLimit=true;mmLog('backupCleaner','settings','settings-delete-unavailable',error);
-                return mmSettingsFetch(path,body); // Older ST still supports chat backups; don't claim settings were removed.
+            if(!mmDataMaidUnsupported){
+                try{
+                    const response=await mmSettingsFetch('/api/data-maid/report',{},options),report=await response.json();
+                    if(!report.token||!report.report)throw new Error('数据清理接口返回无效列表');
+                    mmBackupReport={token:report.token,items:[...(report.report.chatBackups||[]).map(x=>({...x,kind:'chat'})),...(report.report.settingsBackups||[]).map(x=>({...x,kind:'settings'}))]};
+                    mmBackupNativeLimit=false;
+                    return new Response(JSON.stringify(mmBackupReport.items.map(x=>({file_name:x.name,file_size:x.size,mtime:x.mtime,time:x.mtime,kind:x.kind}))),{status:200,headers:{'Content-Type':'application/json'}});
+                }catch(error){
+                    if(error?.mmCanceled)throw error;
+                    if(error?.status===404||error?.status===405||error?.status===501)mmDataMaidUnsupported=true;
+                    mmBackupReport=null;mmBackupNativeLimit=true;mmLog('backupCleaner','settings','settings-delete-unavailable',error);
+                    return mmSettingsFetch(path,body,options); // Older ST still supports chat backups; don't claim settings were removed.
+                }
             }
+            mmBackupReport=null;mmBackupNativeLimit=true;
+            return mmSettingsFetch(path,body,options);
         }
         if(path==='/api/backups/chat/delete'&&mmBackupReport){
             const item=mmBackupReport.items.find(x=>x.name===body.name);
             if(!item?.hash)throw new Error('该文件不在酒馆返回的备份清单中');
-            return mmSettingsFetch('/api/data-maid/delete',{token:mmBackupReport.token,hashes:[item.hash]});
+            return mmSettingsFetch('/api/data-maid/delete',{token:mmBackupReport.token,hashes:[item.hash]},options);
         }
-        return mmSettingsFetch(path,body);
+        return mmSettingsFetch(path,body,options);
     }
     let mmBackupLastActivity=Date.now();
     function mmBackupActivity(){mmBackupLastActivity=Date.now();}
@@ -2304,8 +2382,11 @@
     function mmBackupValidName(name) {
         return /^chat_[^/\\]+\.jsonl$/i.test(name) && !name.includes('..');
     }
-    async function mmBackupList() {
-        const list = await (await mmSettingsFetch('/api/backups/chat/get')).json();
+    async function mmBackupList(options = {}) {
+        const list = await (await mmSettingsFetch('/api/backups/chat/get', undefined, {
+            timeoutMs: 90000,
+            signal: options.signal,
+        })).json();
         if (!Array.isArray(list)) throw new Error('备份列表格式异常');
         return list.filter(item => mmBackupValidName(String(item?.file_name || '')))
             .map(item => ({ name: String(item.file_name), time: mmBackupTime(item), size: mmBackupSize(item) }))
@@ -2575,17 +2656,17 @@
         dialog.id='awmPresetSearchDialog';dialog.setAttribute('aria-labelledby','awmPresetSearchTitle');dialog.setAttribute('aria-modal','false');
         dialog.innerHTML=`<div class="awm-tool-shell">
             <header class="awm-tool-head"><h3 id="awmPresetSearchTitle">预设全文搜索</h3><button type="button" data-close aria-label="关闭搜索">×</button></header>
-            <div class="awm-preset-search-bar"><input type="search" data-search placeholder="搜索名称和正文" aria-label="搜索预设名称和正文" autocomplete="off"><select data-scope aria-label="搜索范围"><option value="enabled">已启用</option><option value="all">全部</option></select></div>
-            <div class="awm-preset-style-bar" data-style-bar hidden>
-                <div class="awm-preset-style-row">
-                    <input type="text" data-style-search placeholder="搜鱼板面文风（名称/标签/作者）" aria-label="搜索鱼板面文风" autocomplete="off">
-                    <select data-style-select aria-label="选择鱼板面文风"><option value="">加载文风…</option></select>
-                    <button type="button" data-style-insert disabled>插入</button>
-                    <button type="button" data-style-update disabled>更新预设</button>
-                </div>
-                <div class="awm-preset-style-meta" data-style-meta hidden></div>
+            <div class="awm-preset-mode-bar" data-mode-bar role="tablist" aria-label="弹窗模式">
+                <button type="button" role="tab" data-mode="search" aria-selected="true" class="active">搜索模式</button>
+                <button type="button" role="tab" data-mode="insert" aria-selected="false" hidden>插入模式</button>
             </div>
-            <div class="awm-preset-summary-row"><p class="awm-preset-summary" data-summary role="status" aria-live="polite">读取当前预设…</p><button type="button" data-save disabled>保存</button></div><span class="awm-preset-save-status" data-save-status role="status"></span>
+            <div class="awm-preset-search-bar"><input type="search" data-search placeholder="搜索名称和正文" aria-label="搜索预设名称和正文" autocomplete="off"><select data-scope aria-label="搜索范围"><option value="enabled">仅已启用</option><option value="all">全部</option></select></div>
+            <div class="awm-preset-style-picker" data-style-picker hidden>
+                <div class="awm-preset-style-list" data-style-list role="listbox" aria-label="鱼板面文风列表"></div>
+                <p class="awm-preset-style-hint" data-style-hint></p>
+            </div>
+            <div class="awm-preset-style-meta" data-style-meta hidden></div>
+            <div class="awm-preset-summary-row"><p class="awm-preset-summary" data-summary role="status" aria-live="polite">读取当前预设…</p><button type="button" data-save disabled>更新预设</button></div><span class="awm-preset-save-status" data-save-status role="status"></span>
             <div class="awm-preset-results" data-results tabindex="0"></div>
             <section class="awm-preset-view" data-view hidden><nav><button type="button" data-back>‹ 返回结果</button><button type="button" data-view-eject class="awm-preset-style-eject-btn" hidden>撤出文风</button><div class="awm-preset-navigation"><button type="button" data-prev>上一个</button><span data-position aria-live="polite"></span><button type="button" data-next>下一个</button></div></nav><div class="awm-preset-full" data-full tabindex="0" aria-label="条目完整正文"></div></section>
         </div>`;
@@ -2595,107 +2676,158 @@
         const q=key=>dialog.querySelector('[data-'+key+']');
         const el=(tag,className,text)=>{const node=root.createElement(tag);if(className)node.className=className;if(text!==undefined)node.textContent=text;return node;};
         const notify=(msg,type='info')=>{try{if(typeof toast==='function')toast(msg,type,true);}catch(_){}};
-        let native=null,readGroups=null,styleBridge=null,ready=false,timer=null,styleTimer=null,viewId=null,marks=[],position=0,resultScroll=0;
-        let saving=false,draftName='',presetDirty=false,anchorId='',lastFocusedId='';
+        let native=null,readGroups=null,styleBridge=null,ready=false,timer=null,viewId=null,marks=[],position=0,resultScroll=0;
+        let saving=false,draftName='',presetDirty=false,lastFocusedId='';
+        let mode='search',searchQuery='',insertQuery='',searchScope='enabled',selectedStyleId='',matchedStyles=[],scrollRestoreSeq=0;
         const drafts=new Map();
         const hasPending=()=>drafts.size>0||presetDirty;
         const currentName=()=>(native?.promptManager?.serviceSettings||native?.oai_settings)?.preset_settings_openai;
         const isStyleEntry=identifier=>Boolean(styleBridge?.isAwmStyleIdentifier?.(identifier));
         const syncDirtyBadge=()=>{
             const dirty=hasPending();
-            q('style-update')?.classList.toggle('awm-preset-dirty',dirty);
+            q('save')?.classList.toggle('awm-preset-dirty',dirty);
         };
-        const keyword=()=>q('search').value.trim(),entries=()=>{
+        const captureResultsScroll=()=>{
+            const scroller=q('results');
+            if(scroller&&!scroller.hidden)resultScroll=scroller.scrollTop;
+            return resultScroll;
+        };
+        const restoreResultsScroll=targetTop=>{
+            const scroller=q('results');
+            if(!scroller||scroller.hidden)return;
+            const clamp=top=>Math.max(0,Math.min(top,Math.max(0,scroller.scrollHeight-scroller.clientHeight)));
+            scroller.scrollTop=clamp(targetTop);
+            resultScroll=scroller.scrollTop;
+            const seq=++scrollRestoreSeq;
+            const raf=hostWindow.requestAnimationFrame||(fn=>hostWindow.setTimeout(fn,0));
+            raf(()=>{
+                if(seq!==scrollRestoreSeq||!alive()||scroller.hidden)return;
+                scroller.scrollTop=clamp(targetTop);
+                resultScroll=scroller.scrollTop;
+            });
+        };
+        q('results').addEventListener('scroll',()=>{
+            if(!q('results').hidden){
+                scrollRestoreSeq++;
+                resultScroll=q('results').scrollTop;
+            }
+        },{passive:true});
+
+        const activeSearchKeyword=()=>mode==='search'?q('search').value.trim():searchQuery.trim();
+        const activeStyleKeyword=()=>mode==='insert'?q('search').value.trim():insertQuery.trim();
+        const effectiveScope=()=>mode==='insert'?'all':searchScope;
+        const entries=(scopeOverride=null)=>{
             if(hasPending()&&draftName&&currentName()!==draftName)throw Error('预设已切换，请切回「'+draftName+'」保存未完成的修改');
-            return mmPresetEntries(native,q('scope').value,readGroups()).map(p=>({...p,...drafts.get(p.identifier)}));
+            return mmPresetEntries(native,scopeOverride||effectiveScope(),readGroups()).map(p=>({...p,...drafts.get(p.identifier)}));
         };
-        const allEntriesSafe=()=>{
-            try{return mmPresetEntries(native,'all',readGroups());}catch(_){return [];}
+        const getSelectedStyle=()=>matchedStyles.find(s=>s.id===selectedStyleId)||null;
+        const makeStyleContentSnippet=(style,query)=>{
+            if(!query||!style?.content)return '';
+            const tokens=query.trim().split(/\s+/).filter(Boolean);
+            for(const token of tokens){
+                const hits=mmPresetMatches(style.content,token);
+                if(hits.length)return {text:mmPresetSnippet(style.content,hits[0]),token};
+            }
+            return null;
         };
-        const getEffectiveAnchor=()=>{
-            const candidate=anchorId||viewId||'';
-            if(!candidate)return '';
-            const all=allEntriesSafe();
-            return all.some(item=>item.identifier===candidate)?candidate:'';
-        };
-        const refreshStylePicker=()=>{
-            if(!styleBridge||!ready)return;
-            const select=q('style-select'),insertBtn=q('style-insert');
-            if(!select||!insertBtn)return;
-            const prevValue=select.value;
-            const styleQuery=q('style-search')?.value.trim()||'';
-            let matched=[];
-            try{matched=styleBridge.searchStyles({query:styleQuery});}catch(_){matched=[];}
-            let insertedSet=new Set();
-            try{insertedSet=new Set(styleBridge.listInsertedStyles({native}).map(item=>item.identifier));}catch(_){}
-            select.replaceChildren();
-            if(!matched.length){
-                const opt=root.createElement('option');
-                opt.value='';
-                opt.textContent=styleQuery?'无匹配文风':'暂无鱼板面文风';
-                select.append(opt);
-                insertBtn.disabled=true;
+        const renderStylePicker=()=>{
+            const picker=q('style-picker'),listBox=q('style-list'),hint=q('style-hint');
+            if(!picker||!listBox||!hint)return;
+            if(!styleBridge||!ready||mode!=='insert'){
+                picker.hidden=true;
                 return;
             }
-            for(const style of matched){
-                const opt=root.createElement('option');
-                opt.value=style.id;
-                const tagHint=style.author||style.tags?.[0]||'';
-                const insertedMark=insertedSet.has(style.promptIdentifier)?' [已插]':'';
-                opt.textContent=style.name+(tagHint?' · '+tagHint:'')+insertedMark;
-                select.append(opt);
+            const styleQuery=activeStyleKeyword();
+            try{matchedStyles=styleBridge.searchStyles({query:styleQuery});}catch(_){matchedStyles=[];}
+            let insertedSet=new Set();
+            try{insertedSet=new Set(styleBridge.listInsertedStyles({native}).map(item=>item.identifier));}catch(_){}
+            if(selectedStyleId&&!matchedStyles.some(s=>s.id===selectedStyleId)){
+                selectedStyleId=matchedStyles[0]?.id||'';
+            }else if(!selectedStyleId&&matchedStyles.length){
+                selectedStyleId=matchedStyles[0].id;
             }
-            if(prevValue&&matched.some(s=>s.id===prevValue))select.value=prevValue;
-            else select.value=matched[0].id;
-            insertBtn.disabled=saving||!select.value;
+            const prevListScroll=listBox.scrollTop;
+            listBox.replaceChildren();
+            if(!matchedStyles.length){
+                listBox.append(el('p','awm-preset-style-empty',styleQuery?'未找到匹配的鱼板面文风（已检索名称与正文）':'暂无鱼板面文风，请先在主面板添加'));
+                hint.textContent='请先搜索或添加鱼板面文风后再点击下方条目插入';
+                picker.hidden=false;
+                return;
+            }
+            const frag=root.createDocumentFragment();
+            for(const style of matchedStyles){
+                const isSelected=style.id===selectedStyleId;
+                const isInserted=insertedSet.has(style.promptIdentifier);
+                const btn=el('button','awm-preset-style-item'+(isSelected?' active':'')+(isInserted?' inserted':''));
+                btn.type='button';
+                btn.setAttribute('role','option');
+                btn.setAttribute('aria-selected',String(isSelected));
+                btn.dataset.styleId=style.id;
+                const headLine=el('span','awm-preset-style-item-head');
+                const titleSpan=el('span','awm-preset-style-item-name');
+                if(styleQuery)mmPresetHighlight(titleSpan,style.name,styleQuery.split(/\s+/)[0]);
+                else titleSpan.textContent=style.name;
+                headLine.append(titleSpan);
+                const metaTag=style.author||style.tags?.[0]||'';
+                if(metaTag)headLine.append(el('span','awm-preset-style-item-meta',metaTag));
+                if(isInserted)headLine.append(el('span','awm-preset-style-item-flag','已插'));
+                btn.append(headLine);
+                const snippet=makeStyleContentSnippet(style,styleQuery);
+                if(snippet){
+                    const snipNode=el('span','awm-preset-style-item-snippet');
+                    mmPresetHighlight(snipNode,snippet.text,snippet.token);
+                    btn.append(snipNode);
+                }
+                btn.onclick=()=>{
+                    selectedStyleId=style.id;
+                    const scrollKeep=captureResultsScroll();
+                    renderStylePicker();
+                    restoreResultsScroll(scrollKeep);
+                };
+                frag.append(btn);
+            }
+            listBox.append(frag);
+            listBox.scrollTop=prevListScroll;
+            const currentStyle=getSelectedStyle();
+            hint.textContent=currentStyle
+                ?('已选「'+currentStyle.name+'」· 直接点击下方任意条目或分组即可插到其下方')
+                :'请选择一条文风后点击下方预设条目插入';
+            picker.hidden=false;
         };
         const renderStyleMeta=()=>{
             const metaBox=q('style-meta');
             if(!metaBox||!styleBridge||!ready){if(metaBox)metaBox.hidden=true;return;}
             let inserted=[];
             try{inserted=styleBridge.listInsertedStyles({native});}catch(_){inserted=[];}
-            const all=allEntriesSafe();
-            const effAnchor=getEffectiveAnchor();
-            if(anchorId&&!all.some(item=>item.identifier===anchorId))anchorId='';
-            if(!inserted.length&&!effAnchor){
+            if(!inserted.length){
                 metaBox.replaceChildren();
                 metaBox.hidden=true;
                 return;
             }
             metaBox.replaceChildren();
-            if(effAnchor){
-                const anchorItem=all.find(item=>item.identifier===effAnchor);
-                const anchorTag=el('span','awm-preset-anchor-chip');
-                anchorTag.append(el('span','awm-preset-anchor-text','插至「'+(anchorItem?.name||effAnchor)+'」后'));
-                if(anchorId){
-                    const clearBtn=el('button','awm-preset-chip-clear','×');
-                    clearBtn.type='button';clearBtn.title='取消锚点（恢复默认插到 chatHistory 前）';clearBtn.setAttribute('aria-label','取消插入锚点');
-                    clearBtn.onclick=()=>{anchorId='';renderStyleMeta();if(viewId===null)search();};
-                    anchorTag.append(clearBtn);
-                }
-                metaBox.append(anchorTag);
+            const wrap=el('div','awm-preset-inserted-list');
+            wrap.append(el('span','awm-preset-inserted-label','已插文风('+inserted.length+')'));
+            for(const item of inserted){
+                const chip=el('span','awm-preset-inserted-chip');
+                const goBtn=el('button','awm-preset-chip-name',item.name);
+                goBtn.type='button';
+                goBtn.title=mode==='insert'?'已在当前预设中':'查看该文风条目';
+                goBtn.onclick=()=>{
+                    if(mode==='search')showEntry(item.identifier);
+                };
+                const ejectBtn=el('button','awm-preset-style-eject-btn','撤出');
+                ejectBtn.type='button';ejectBtn.dataset.styleEject=item.identifier;
+                ejectBtn.setAttribute('aria-label','撤出文风 '+item.name);
+                ejectBtn.onclick=()=>ejectStyle(item.identifier);
+                chip.append(goBtn,ejectBtn);
+                wrap.append(chip);
             }
-            if(inserted.length){
-                const wrap=el('div','awm-preset-inserted-list');
-                wrap.append(el('span','awm-preset-inserted-label','已插文风('+inserted.length+')'));
-                for(const item of inserted){
-                    const chip=el('span','awm-preset-inserted-chip');
-                    const goBtn=el('button','awm-preset-chip-name',item.name);
-                    goBtn.type='button';goBtn.title='查看该文风条目';
-                    goBtn.onclick=()=>showEntry(item.identifier);
-                    const ejectBtn=el('button','awm-preset-style-eject-btn','撤出');
-                    ejectBtn.type='button';ejectBtn.dataset.styleEject=item.identifier;
-                    ejectBtn.setAttribute('aria-label','撤出文风 '+item.name);
-                    ejectBtn.onclick=()=>ejectStyle(item.identifier);
-                    chip.append(goBtn,ejectBtn);
-                    wrap.append(chip);
-                }
-                metaBox.append(wrap);
-            }
+            metaBox.append(wrap);
             metaBox.hidden=false;
         };
         const ejectStyle=identifier=>{
             if(saving||!ready||!styleBridge)return;
+            const scrollKeep=captureResultsScroll();
             try{
                 if(hasPending()&&draftName&&currentName()!==draftName){
                     throw Error('预设已切换，请切回「'+draftName+'」后再操作');
@@ -2704,56 +2836,62 @@
                 const res=styleBridge.removeInsertedStyle(identifier,{native,strictPrefix:true});
                 if(!res.removed){
                     notify('该文风条目已不在当前预设中','info');
-                    refreshStylePicker();renderStyleMeta();return;
+                    renderStylePicker();renderStyleMeta();restoreResultsScroll(scrollKeep);return;
                 }
                 drafts.delete(identifier);
-                if(anchorId===identifier)anchorId='';
                 if(!draftName)draftName=targetPreset;
                 presetDirty=true;
                 syncDirtyBadge();
                 q('save-status').textContent='已撤出文风「'+res.name+'」，点击「更新预设」写入保存';
                 notify('已撤出文风「'+res.name+'」','info');
                 if(viewId===identifier){viewId=null;marks=[];q('view').hidden=true;q('results').hidden=false;}
-                search();refreshStylePicker();renderStyleMeta();
+                renderStylePicker();renderStyleMeta();renderResults(scrollKeep);
             }catch(error){
                 q('save-status').textContent='撤出失败：'+error.message;
                 notify('撤出失败：'+error.message,'error');
+                restoreResultsScroll(scrollKeep);
             }
         };
-        const insertSelectedStyle=()=>{
-            if(saving||!ready||!styleBridge)return;
-            const styleId=q('style-select')?.value||'';
-            if(!styleId){notify('请先搜索并选择一条鱼板面文风','warning');return;}
+        const insertAtTarget=({anchorIdentifier,anchorTitle='',groupId=null,groupName='',insertBefore=false})=>{
+            if(saving||!ready||!styleBridge||mode!=='insert')return;
+            const scrollKeep=captureResultsScroll();
+            const chosen=getSelectedStyle();
+            if(!chosen){
+                notify('请先在上方搜索并选择一条鱼板面文风','warning');
+                restoreResultsScroll(scrollKeep);
+                return;
+            }
             try{
                 if(hasPending()&&draftName&&currentName()!==draftName){
                     throw Error('预设已切换，请切回「'+draftName+'」后再操作');
                 }
                 const targetPreset=currentName();
-                const effAnchor=getEffectiveAnchor();
-                const anchorTitle=effAnchor?(allEntriesSafe().find(item=>item.identifier===effAnchor)?.name||effAnchor):'';
-                const res=styleBridge.insertStyleToPreset(styleId,{
+                const res=styleBridge.insertStyleToPreset(chosen.id,{
                     native,
-                    anchorIdentifier:effAnchor||undefined,
+                    anchorIdentifier,
+                    insertBefore,
+                    groupId:groupId||null,
                 });
                 if(!draftName)draftName=targetPreset;
                 presetDirty=true;
                 lastFocusedId=res.identifier;
                 syncDirtyBadge();
                 const verb=res.action==='updated'?'已覆盖更新':'已插入';
-                const where=res.placement==='after-anchor'
-                    ?('（位于「'+(anchorTitle||res.anchorIdentifier)+'」后）')
-                    :res.placement==='before-chat-history'
-                        ?'（位于 chatHistory 前）'
-                        :res.placement==='in-place'?'（原位更新）':'（预设末尾）';
+                const groupTag=res.groupName?(' · 分组「'+res.groupName+'」'):(groupName&&res.groupId?(' · 分组「'+groupName+'」'):'');
+                const where=res.placement==='before-anchor'
+                    ?('（分组「'+(groupName||res.groupName||'目标分组')+'」开头）')
+                    :res.placement==='after-anchor'
+                        ?('（位于「'+(anchorTitle||res.anchorIdentifier)+'」下方'+groupTag+'）')
+                        :res.placement==='in-place'
+                            ?('（原位更新'+groupTag+'）')
+                            :('（预设末尾'+groupTag+'）');
                 q('save-status').textContent=verb+'「'+res.name+'」'+where+'，点击「更新预设」写入保存';
                 notify(verb+'文风「'+res.name+'」'+where,'success');
-                if(viewId!==null){viewId=null;marks=[];q('view').hidden=true;q('results').hidden=false;}
-                search();refreshStylePicker();renderStyleMeta();
-                const insertedRow=[...q('results').querySelectorAll('[data-entry-id]')].find(node=>node.dataset.entryId===res.identifier);
-                if(insertedRow)insertedRow.scrollIntoView({block:'nearest'});
+                renderStylePicker();renderStyleMeta();renderResults(scrollKeep);
             }catch(error){
                 q('save-status').textContent='插入失败：'+error.message;
                 notify('插入失败：'+error.message,'error');
+                restoreResultsScroll(scrollKeep);
             }
         };
         const editField=(node,prompt,key)=>{
@@ -2769,7 +2907,7 @@
                     if(!hasPending())draftName=fieldPreset;
                     drafts.set(prompt.identifier,{...drafts.get(prompt.identifier),[key]:input.value});
                     prompt[key]=input.value;
-                    q('save-status').textContent='';q('save').textContent='保存';
+                    q('save-status').textContent='';q('save').textContent='更新预设';
                     syncDirtyBadge();
                 };
                 node.replaceWith(input);input.focus();
@@ -2788,10 +2926,11 @@
             scroller.scrollTop+=a.top-b.top-Math.max(0,(scroller.clientHeight-a.height)/2);
         };
         const showEntry=(identifier,index=0,focusView=true)=>{
-            if(saving)return;
+            if(saving||mode==='insert')return;
             try{
                 const prompt=entries().find(x=>x.identifier===identifier);
-                if(!prompt){viewId=null;q('view').hidden=true;q('results').hidden=false;search();return;}
+                if(!prompt){viewId=null;q('view').hidden=true;q('results').hidden=false;renderResults(resultScroll);return;}
+                captureResultsScroll();
                 viewId=identifier;marks=[];position=0;q('full').replaceChildren();q('full').classList.remove('awm-preset-editing-content');
                 const viewEject=q('view-eject');
                 if(viewEject){
@@ -2799,75 +2938,177 @@
                     viewEject.hidden=!isAwm;
                     viewEject.onclick=isAwm?()=>ejectStyle(prompt.identifier):null;
                 }
-                const title=el('h4','awm-preset-full-title');if(prompt.name)mmPresetHighlight(title,prompt.name,keyword(),marks);else title.textContent='未命名条目';
-                const body=el('div','awm-preset-body');mmPresetHighlight(body,prompt.content,keyword(),marks);
+                const kw=activeSearchKeyword();
+                const title=el('h4','awm-preset-full-title');if(prompt.name)mmPresetHighlight(title,prompt.name,kw,marks);else title.textContent='未命名条目';
+                const body=el('div','awm-preset-body');mmPresetHighlight(body,prompt.content,kw,marks);
                 if(prompt.searchGroup)q('full').append(el('p','awm-preset-result-group-label',prompt.searchGroup.name));
-                q('full').append(title,body);editField(title,prompt,'name');editField(body,prompt,'content');if(!q('results').hidden)resultScroll=q('results').scrollTop;q('results').hidden=true;q('view').hidden=false;
+                q('full').append(title,body);editField(title,prompt,'name');editField(body,prompt,'content');
+                q('results').hidden=true;q('view').hidden=false;
                 jump(Math.min(index,Math.max(0,marks.length-1)));renderStyleMeta();if(focusView)q('full').focus({preventScroll:true});
             }catch(error){fail(error);}
         };
-        const search=()=>{
+        const renderResults=(preservedScroll=null)=>{
             if(!alive()||!ready||saving)return;
             hostWindow.clearTimeout(timer);
+            const targetScroll=typeof preservedScroll==='number'?preservedScroll:captureResultsScroll();
             try{
-                const text=keyword(),prompts=entries();
+                const isInsert=mode==='insert';
+                const text=isInsert?'':activeSearchKeyword();
+                const prompts=entries(isInsert?'all':searchScope);
                 viewId=null;marks=[];q('view').hidden=true;q('results').hidden=false;q('results').replaceChildren();
-                const fragment=root.createDocumentFragment();let count=0,items=0,groupId,groupSection;
+                const fragment=root.createDocumentFragment();let count=0,items=0,groupId,groupSection,groupSegmentEntries=[];
+                const finalizeGroupSection=()=>{
+                    if(!isInsert||!groupSection||!groupSegmentEntries.length)return;
+                    const firstEntry=groupSegmentEntries[0];
+                    const lastEntry=groupSegmentEntries[groupSegmentEntries.length-1];
+                    const grp=firstEntry.searchGroup;
+                    const heading=groupSection.querySelector('.awm-preset-result-group-label');
+                    if(heading&&grp){
+                        heading.classList.add('awm-preset-group-insertable');
+                        heading.tabIndex=0;
+                        heading.setAttribute('role','button');
+                        heading.title='点击将所选文风插入分组「'+grp.name+'」内开头';
+                        const triggerGroupHead=ev=>{
+                            ev.stopPropagation();
+                            insertAtTarget({
+                                anchorIdentifier:firstEntry.identifier,
+                                anchorTitle:firstEntry.name||firstEntry.identifier,
+                                groupId:grp.id,
+                                groupName:grp.name,
+                                insertBefore:true,
+                            });
+                        };
+                        heading.onclick=triggerGroupHead;
+                        heading.onkeydown=ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();triggerGroupHead(ev);}};
+                    }
+                    if(grp){
+                        groupSection.onclick=ev=>{
+                            if(ev.target!==groupSection)return;
+                            insertAtTarget({
+                                anchorIdentifier:lastEntry.identifier,
+                                anchorTitle:lastEntry.name||lastEntry.identifier,
+                                groupId:grp.id,
+                                groupName:grp.name,
+                                insertBefore:false,
+                            });
+                        };
+                    }
+                };
                 for(const prompt of prompts){
                     const group=prompt.searchGroup;
-                    if(groupId!==group?.id){groupId=group?.id;groupSection=null;}
+                    if(groupId!==group?.id){
+                        finalizeGroupSection();
+                        groupId=group?.id;groupSection=null;groupSegmentEntries=[];
+                    }
                     const hits=text?mmPresetHits(prompt,text):[];if(text&&!hits.length)continue;
                     count+=hits.length;items++;
                     const isAwm=isStyleEntry(prompt.identifier);
-                    const isAnchor=anchorId===prompt.identifier;
-                    const row=el('article','awm-preset-result'+(isAwm?' awm-preset-result-awm-style':'')+(isAnchor?' awm-preset-result-anchor':'')+(lastFocusedId===prompt.identifier?' awm-preset-result-recent':''));
+                    const row=el('article','awm-preset-result'+(isAwm?' awm-preset-result-awm-style':'')+(lastFocusedId===prompt.identifier?' awm-preset-result-recent':'')+(isInsert?' awm-preset-insert-target':''));
                     row.dataset.entryId=prompt.identifier;
+                    if(group?.id)row.dataset.groupId=group.id;
                     const head=el('div','awm-preset-result-head');
                     const name=el('button','awm-preset-entry-name');name.type='button';mmPresetHighlight(name,prompt.name||'未命名条目',text);
-                    name.onclick=()=>showEntry(prompt.identifier);head.append(name);
+                    if(isInsert){
+                        const doInsert=ev=>{
+                            ev.stopPropagation();
+                            insertAtTarget({
+                                anchorIdentifier:prompt.identifier,
+                                anchorTitle:prompt.name||prompt.identifier,
+                                groupId:group?.id||null,
+                                groupName:group?.name||'',
+                                insertBefore:false,
+                            });
+                        };
+                        name.title='点击将所选文风插入到此条目正下方'+(group?'（纳入分组「'+group.name+'」）':'');
+                        name.onclick=doInsert;
+                        row.onclick=ev=>{
+                            if(ev.target.closest('.awm-preset-style-eject-btn'))return;
+                            doInsert(ev);
+                        };
+                    }else{
+                        name.onclick=()=>showEntry(prompt.identifier);
+                    }
+                    head.append(name);
                     if(isAwm)head.append(el('span','awm-preset-style-badge','鱼板面'));
-                    if(text)head.append(el('span','awm-preset-hit-count',hits.length+' 处'));
-                    if(styleBridge){
+                    if(!isInsert&&text)head.append(el('span','awm-preset-hit-count',hits.length+' 处'));
+                    if(styleBridge&&isAwm){
                         const rowActions=el('div','awm-preset-row-actions');
-                        const anchorBtn=el('button','awm-preset-anchor-btn'+(isAnchor?' active':''),isAnchor?'插点✓':'插点');
-                        anchorBtn.type='button';anchorBtn.setAttribute('aria-pressed',String(isAnchor));
-                        anchorBtn.title=isAnchor?'取消作为文风插入锚点':'设为文风插入锚点（插到该条目后）';
-                        anchorBtn.onclick=ev=>{ev.stopPropagation();anchorId=anchorId===prompt.identifier?'':prompt.identifier;search();renderStyleMeta();};
-                        rowActions.append(anchorBtn);
-                        if(isAwm){
-                            const ejectBtn=el('button','awm-preset-style-eject-btn','撤出');
-                            ejectBtn.type='button';ejectBtn.dataset.rowEject=prompt.identifier;
-                            ejectBtn.setAttribute('aria-label','撤出文风 '+(prompt.name||prompt.identifier));
-                            ejectBtn.onclick=ev=>{ev.stopPropagation();ejectStyle(prompt.identifier);};
-                            rowActions.append(ejectBtn);
-                        }
+                        const ejectBtn=el('button','awm-preset-style-eject-btn','撤出');
+                        ejectBtn.type='button';ejectBtn.dataset.rowEject=prompt.identifier;
+                        ejectBtn.setAttribute('aria-label','撤出文风 '+(prompt.name||prompt.identifier));
+                        ejectBtn.onclick=ev=>{ev.stopPropagation();ejectStyle(prompt.identifier);};
+                        rowActions.append(ejectBtn);
                         head.append(rowActions);
                     }
                     row.append(head);
-                    mmPresetHitGroups(prompt,hits).forEach(({hit,index})=>{
-                        const link=el('button','awm-preset-hit');link.type='button';link.setAttribute('aria-label',(hit.source==='name'?'名称':'正文')+'第 '+(index+1)+' 处命中，查看完整正文');
-                        if(hit.source==='name')link.append(el('span','awm-preset-name-label','名称 · '));
-                        mmPresetHighlight(link,mmPresetSnippet(prompt[hit.source],hit),text);
-                        link.onclick=()=>showEntry(prompt.identifier,index);row.append(link);
-                    });
+                    if(!isInsert){
+                        mmPresetHitGroups(prompt,hits).forEach(({hit,index})=>{
+                            const link=el('button','awm-preset-hit');link.type='button';link.setAttribute('aria-label',(hit.source==='name'?'名称':'正文')+'第 '+(index+1)+' 处命中，查看完整正文');
+                            if(hit.source==='name')link.append(el('span','awm-preset-name-label','名称 · '));
+                            mmPresetHighlight(link,mmPresetSnippet(prompt[hit.source],hit),text);
+                            link.onclick=()=>showEntry(prompt.identifier,index);row.append(link);
+                        });
+                    }
                     if(group&&!groupSection){
                         groupSection=el('section','awm-preset-result-group');
+                        groupSection.dataset.groupId=group.id;
                         const heading=el('h4','awm-preset-result-group-label',group.name);
                         if(group.enabled===false)heading.append(el('span','awm-preset-group-disabled','分组已关闭'));
+                        if(isInsert)heading.append(el('span','awm-preset-group-insert-hint','点击插到组内'));
                         groupSection.append(heading);
                         fragment.append(groupSection);
                     }
+                    if(groupSection)groupSegmentEntries.push(prompt);
                     (groupSection||fragment).append(row);
                 }
-                q('summary').textContent=text?items+' 个条目 · '+count+' 处命中':'当前预设 · '+items+' 个条目';
+                finalizeGroupSection();
+                q('summary').textContent=isInsert
+                    ?('插入模式 · 全部 '+items+' 个条目（点击任意条目直接在其下方插入）')
+                    :(text?items+' 个条目 · '+count+' 处命中':'当前预设 · '+items+' 个条目');
                 if(!items)fragment.append(el('p','awm-preset-empty',text?'没有匹配的条目。':'当前范围没有条目。'));
-                q('results').append(fragment);q('results').scrollTop=0;
+                q('results').append(fragment);
                 renderStyleMeta();
+                restoreResultsScroll(targetScroll);
             }catch(error){fail(error);}
         };
+        const setMode=nextMode=>{
+            if(saving)return;
+            const targetMode=nextMode==='insert'&&styleBridge?'insert':'search';
+            if(targetMode===mode)return;
+            const scrollKeep=captureResultsScroll();
+            if(mode==='search')searchQuery=q('search').value;
+            else insertQuery=q('search').value;
+            mode=targetMode;
+            dialog.classList.toggle('awm-preset-mode-insert',mode==='insert');
+            dialog.querySelectorAll('[data-mode]').forEach(btn=>{
+                const active=btn.dataset.mode===mode;
+                btn.classList.toggle('active',active);
+                btn.setAttribute('aria-selected',String(active));
+            });
+            const searchInput=q('search'),scopeSelect=q('scope');
+            if(mode==='insert'){
+                if(viewId!==null){viewId=null;marks=[];q('view').hidden=true;q('results').hidden=false;}
+                searchInput.value=insertQuery;
+                searchInput.placeholder='搜索鱼板面文风（名称或正文关键词）';
+                searchInput.setAttribute('aria-label','搜索鱼板面文风名称和正文');
+                scopeSelect.value='all';
+                scopeSelect.disabled=true;
+                scopeSelect.title='插入模式固定展示全部预设条目';
+            }else{
+                searchInput.value=searchQuery;
+                searchInput.placeholder='搜索名称和正文';
+                searchInput.setAttribute('aria-label','搜索预设名称和正文');
+                scopeSelect.value=searchScope;
+                scopeSelect.disabled=false;
+                scopeSelect.title='切换预设搜索范围';
+            }
+            renderStylePicker();
+            renderResults(scrollKeep);
+        };
 
-        const saveAllChanges=async(fromStyleUpdate=false)=>{
+        const saveAllChanges=async()=>{
             if(saving||!ready)return;
+            const scrollKeep=captureResultsScroll();
             const id=viewId,name=hasPending()&&draftName?draftName:currentName();
             saving=true;
             const controls=[...dialog.querySelectorAll('button,input,select,textarea')];
@@ -2875,8 +3116,7 @@
             try{
                 const onStatus=text=>{
                     const done=text==='已保存';
-                    q('save').textContent=done?'保存':'保存中…';
-                    if(q('style-update'))q('style-update').textContent=done?'更新预设':'更新中…';
+                    q('save').textContent=done?'更新预设':'更新中…';
                 };
                 if(styleBridge){
                     await styleBridge.updateActivePreset({
@@ -2893,47 +3133,61 @@
                 drafts.clear();presetDirty=false;draftName='';lastFocusedId='';
                 q('save-status').textContent='';
                 syncDirtyBadge();
-                saving=false;search();refreshStylePicker();renderStyleMeta();
-                if(id!==null)showEntry(id);
-                if(fromStyleUpdate||styleBridge)notify('已更新预设「'+name+'」','success');
+                saving=false;
+                renderStylePicker();renderStyleMeta();renderResults(scrollKeep);
+                if(id!==null&&mode==='search')showEntry(id);
+                notify('已更新预设「'+name+'」','success');
             }catch(error){
                 q('save-status').textContent='保存未完成：'+error.message;
                 notify('更新预设失败：'+error.message,'error');
                 mmLog('presetEdit','preset','failed',error.message);
             }finally{
                 saving=false;
-                q('save').textContent='保存';
-                if(q('style-update'))q('style-update').textContent='更新预设';
+                q('save').textContent='更新预设';
                 controls.forEach((node,i)=>node.disabled=disabled[i]);
-                refreshStylePicker();
+                if(mode==='insert')q('scope').disabled=true;
+                renderStylePicker();
                 syncDirtyBadge();
+                if(viewId===null)restoreResultsScroll(scrollKeep);
             }
         };
 
-        q('save').onclick=()=>saveAllChanges(false);
-        if(q('style-update'))q('style-update').onclick=()=>saveAllChanges(true);
-        if(q('style-insert'))q('style-insert').onclick=insertSelectedStyle;
-        if(q('style-search')){
-            q('style-search').oninput=()=>{
-                hostWindow.clearTimeout(styleTimer);
-                if(!q('style-search').value.trim())refreshStylePicker();
-                else styleTimer=hostWindow.setTimeout(refreshStylePicker,80);
-            };
-            q('style-search').onkeydown=event=>{
-                if(event.key==='Enter'){event.preventDefault();insertSelectedStyle();}
-            };
-        }
-        if(q('style-select'))q('style-select').onchange=()=>{if(q('style-insert'))q('style-insert').disabled=saving||!q('style-select').value;};
-
-        q('search').oninput=()=>{hostWindow.clearTimeout(timer);if(!keyword())search();else timer=hostWindow.setTimeout(search,100);};
-        q('scope').onchange=search;
-        q('back').onclick=()=>{viewId=null;marks=[];q('view').hidden=true;q('results').hidden=false;q('results').scrollTop=resultScroll;renderStyleMeta();q('results').focus({preventScroll:true});};
+        q('save').onclick=()=>saveAllChanges();
+        dialog.querySelectorAll('[data-mode]').forEach(btn=>{
+            btn.onclick=()=>setMode(btn.dataset.mode);
+        });
+        q('search').oninput=()=>{
+            hostWindow.clearTimeout(timer);
+            if(mode==='insert'){
+                insertQuery=q('search').value;
+                const scrollKeep=captureResultsScroll();
+                const run=()=>{renderStylePicker();restoreResultsScroll(scrollKeep);};
+                if(!insertQuery.trim())run();
+                else timer=hostWindow.setTimeout(run,80);
+            }else{
+                searchQuery=q('search').value;
+                if(!searchQuery.trim())renderResults();
+                else timer=hostWindow.setTimeout(()=>renderResults(),100);
+            }
+        };
+        q('scope').onchange=()=>{
+            if(mode==='insert'){q('scope').value='all';return;}
+            searchScope=q('scope').value;
+            renderResults();
+        };
+        q('back').onclick=()=>{viewId=null;marks=[];q('view').hidden=true;q('results').hidden=false;renderStyleMeta();restoreResultsScroll(resultScroll);q('results').focus({preventScroll:true});};
         q('prev').onclick=()=>jump(position-1);q('next').onclick=()=>jump(position+1);
         const closeSearch=()=>{if(saving)return;if(hasPending()&&!hostWindow.confirm('当前预设有未保存的修改（含文风插入/撤出或编辑），确定关闭并放弃吗？'))return;restoreOnClose=dialog.contains(root.activeElement);dialog.close();};
         q('close').onclick=closeSearch;
         dialog.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();closeSearch();}});
         const context=hostWindow.SillyTavern?.getContext?.(),event=context?.eventTypes?.OAI_PRESET_CHANGED_AFTER||context?.event_types?.OAI_PRESET_CHANGED_AFTER;
-        const changed=()=>{if(!alive()||saving||dialog.querySelector('.awm-preset-inline-editor'))return;refreshStylePicker();if(viewId!==null)showEntry(viewId,position,false);else search();};
+        const changed=()=>{
+            if(!alive()||saving||dialog.querySelector('.awm-preset-inline-editor'))return;
+            const scrollKeep=captureResultsScroll();
+            renderStylePicker();
+            if(viewId!==null&&mode==='search')showEntry(viewId,position,false);
+            else renderResults(scrollKeep);
+        };
         if(event)context.eventSource?.on?.(event,changed);
         let editTimer=null;
         const edited=event=>{
@@ -2950,7 +3204,6 @@
         for(const type of ['blur','focusout'])root.addEventListener(type,handoff,true);
         dialog.addEventListener('close',()=>{
             hostWindow.clearTimeout(editTimer);
-            hostWindow.clearTimeout(styleTimer);
             for(const type of ['input','change','click'])root.removeEventListener(type,edited,true);
             for(const type of ['blur','focusout'])root.removeEventListener(type,handoff,true);
             hostWindow.clearTimeout(timer);
@@ -2964,17 +3217,16 @@
         },{once:true});
         mmPresetWithoutBlur(focus,()=>{dialog.show();mmToolDialogBind(dialog);q('search').focus({preventScroll:true});});
         try{
-            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=12.8')]);
+            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=13.0')]);
             if(!alive())return;
             native=host;readGroups=tools.getPresetPromptGroupState;
             styleBridge=tools.presetStyleBridge||hostWindow.__awmPresetStyleBridge||null;
             ready=true;q('save').disabled=false;
             if(styleBridge){
-                q('style-bar').hidden=false;
-                if(q('style-update'))q('style-update').disabled=false;
-                refreshStylePicker();
+                const insertTab=dialog.querySelector('[data-mode="insert"]');
+                if(insertTab)insertTab.hidden=false;
             }
-            search();
+            renderResults(0);
         }catch(error){
             if(!alive())return;
             fail(Error('预设搜索初始化失败，请重新打开'));
@@ -3037,7 +3289,7 @@
         </div>`;
         (root.documentElement || root.body).appendChild(dialog);
         const q = key => dialog.querySelector('[data-' + key + ']');
-        let files = [], busy = false, scanSeq = 0, emptyScanning=false;
+        let files = [], busy = false, scanSeq = 0, emptyScanning=false, readScanning=false, scanController=null;
         const picks = new Set(), cache = new Map(), pending = new Map(), searchErrors = new Map();
         let searchTimer = null, searchSeq = 0, searching = false, searchHits = [];
         const keyword = () => q('search').value.trim().toLocaleLowerCase();
@@ -3128,7 +3380,33 @@
             finally { if (pending.get(item.name) === task) pending.delete(item.name); }
         };
         const alive = () => dialog.isConnected && dialog.open;
-        const status = text => { if (alive()) q('status').textContent = text; };
+        const status = (text, isError = null) => {
+            if (!alive()) return;
+            const node = q('status');
+            node.textContent = text;
+            const errFlag = isError !== null ? Boolean(isError) : /^(?:扫描失败|扫描未完成|删除失败|恢复未完成)/.test(String(text || ''));
+            node.classList.toggle('awm-chat-backup-status-error', errFlag);
+        };
+        const listWithProgress = async (seq, initialText) => {
+            scanController?.abort();
+            const controller = new AbortController();
+            scanController = controller;
+            const startedAt = Date.now();
+            status(initialText, false);
+            const waitTicker = hostWindow.setInterval(() => {
+                if (!alive() || seq !== scanSeq || controller.signal.aborted) return;
+                const elapsed = Math.floor((Date.now() - startedAt) / 1000);
+                if (elapsed >= 5) {
+                    status('备份较多或磁盘/代理响应较慢，仍在等待酒馆返回列表（已等待 ' + elapsed + ' 秒）…', false);
+                }
+            }, 1000);
+            try {
+                return await mmBackupList({ signal: controller.signal });
+            } finally {
+                hostWindow.clearInterval(waitTicker);
+                if (scanController === controller) scanController = null;
+            }
+        };
         const el = (tag, className, text) => {
             const node = root.createElement(tag); if (className) node.className = className;
             if (text !== undefined) node.textContent = text; return node;
@@ -3144,7 +3422,7 @@
         const setBusy = value => {
             busy = value;
             dialog.querySelectorAll('button,input').forEach(node => { node.disabled = value; });
-            if(emptyScanning)q('close').disabled=false;
+            if(emptyScanning||readScanning)q('close').disabled=false;
             if (!value) update();
         };
         const renderSearchHits = queryLower => {
@@ -3222,7 +3500,7 @@
                 restore.onclick=async()=>{
                     if(busy)return;setBusy(true);status('正在读取备份…');
                     try{
-                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=12.8');
+                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=13.0');
                         if(typeof hostWindow.__awmBackupRestore!=='function')throw Error('备份恢复尚未加载，请重试');
                         const result=await hostWindow.__awmBackupRestore({name:item.name,parentDialog:dialog,readText:async()=>await(await mmBackupFetch('/api/backups/chat/download',{name:item.name})).text()});
                         if(result)status('已恢复为聊天文件：'+(result.name||result.fileName||'新聊天')+'。原备份保留。');else status('已取消恢复');
@@ -3304,15 +3582,24 @@
         };
         const scan = async () => {
             if (busy) return;
-            const seq = ++scanSeq; ++searchSeq; hostWindow.clearTimeout(searchTimer); searching = false; setBusy(true); status('扫描中…');
+            const seq = ++scanSeq; ++searchSeq; hostWindow.clearTimeout(searchTimer); searching = false; readScanning = true; setBusy(true);
             try {
-                const next = await mmBackupList();
+                const next = await listWithProgress(seq, '正在读取聊天备份列表…');
                 if (!alive() || seq !== scanSeq) return;
                 files = next; picks.clear(); cache.clear(); pending.clear(); searchErrors.clear(); render();
-                status('共 ' + files.length + ' 个聊天备份。点击一行展开消息；删除仅影响备份副本。');
+                status('共 ' + files.length + ' 个聊天备份。点击一行展开消息；删除仅影响备份副本。', false);
                 mmLog('backupBrowser', 'chat', 'listed', '', undefined, { count: files.length });
-            } catch (error) { status('扫描失败：' + error.message); mmLog('backupBrowser', 'chat', 'failed', error); }
-            finally { if (alive() && seq === scanSeq) { setBusy(false); if (keyword()) await searchContents(); } }
+            } catch (error) {
+                if (error?.mmCanceled || !alive() || seq !== scanSeq) return;
+                const hint = error?.mmTimeout
+                    ? '。可能是备份数量较多、磁盘较慢或反代超时偏短，可点击「重新扫描」重试。'
+                    : '。可点击「重新扫描」重试。';
+                status('扫描失败：' + error.message + hint, true);
+                mmLog('backupBrowser', 'chat', 'failed', error);
+            } finally {
+                readScanning = false;
+                if (alive() && seq === scanSeq) { setBusy(false); if (keyword()) await searchContents(); }
+            }
         };
         const scanEmpty=async()=>{
             if(busy)return;
@@ -3320,15 +3607,19 @@
             q('search').value='';picks.clear();cache.clear();searchErrors.clear();setBusy(true);
             let checked=0,failed=0;
             try{
-                const next=await mmBackupList();if(!alive()||seq!==scanSeq)return;files=next;
+                const next=await listWithProgress(seq,'正在读取备份列表以扫描空备份…');if(!alive()||seq!==scanSeq)return;files=next;
                 for(const item of files){
                     if(!alive()||seq!==scanSeq)return;
                     try{const response=await mmBackupFetch('/api/backups/chat/download',{name:item.name});const message=mmBackupLastMessage(await response.text());if(!alive()||seq!==scanSeq)return;if(message.emptyConfirmed)picks.add(item.name);}
                     catch(_){failed++;}
-                    checked++;status('扫描空备份：'+checked+' / '+files.length+' · 找到 '+picks.size+' 个');
+                    checked++;status('扫描空备份：'+checked+' / '+files.length+' · 找到 '+picks.size+' 个',false);
                 }
-                render();status((picks.size?'已选中全部 '+picks.size+' 个空备份，可自行取消勾选或删除。':'未发现空备份。')+(failed?' '+failed+' 个读取失败，未选中。':''));
-            }catch(error){status('扫描未完成：'+error.message);}
+                render();status((picks.size?'已选中全部 '+picks.size+' 个空备份，可自行取消勾选或删除。':'未发现空备份。')+(failed?' '+failed+' 个读取失败，未选中。':''),false);
+            }catch(error){
+                if(error?.mmCanceled||!alive()||seq!==scanSeq)return;
+                const hint=error?.mmTimeout?'。可点击「扫描空备份」或「重新扫描」重试。':'';
+                status('扫描未完成：'+error.message+hint,true);
+            }
             finally{emptyScanning=false;if(alive()&&seq===scanSeq){render();setBusy(false);}}
         };
         q('empty').onclick=scanEmpty;
@@ -3364,10 +3655,10 @@
             } catch (error) { status('删除失败：' + error.message); mmLog('backupManualDelete', 'chat', 'failed', error); }
             finally { mmBackupDeleteBusy = false; mmBackupSetBusy(false); if (alive()) { q('accept').textContent = '确认删除'; setBusy(false); } }
         };
-        const close = () => { if (!busy||emptyScanning) dialog.close(); };
+        const close = () => { if (!busy||emptyScanning||readScanning) dialog.close(); };
         q('close').onclick = close;
-        dialog.addEventListener('cancel', event => { if (busy&&!emptyScanning) event.preventDefault(); });
-        dialog.addEventListener('close', () => { scanSeq++; searchSeq++; hostWindow.clearTimeout(searchTimer); cache.clear(); pending.clear(); searchErrors.clear(); picks.clear(); dialog.remove(); }, { once: true });
+        dialog.addEventListener('cancel', event => { if (busy&&!emptyScanning&&!readScanning) event.preventDefault(); });
+        dialog.addEventListener('close', () => { scanSeq++; searchSeq++; scanController?.abort(); scanController = null; hostWindow.clearTimeout(searchTimer); cache.clear(); pending.clear(); searchErrors.clear(); picks.clear(); dialog.remove(); }, { once: true });
         dialog.showModal(); mmToolDialogBind(dialog);if(scanEmptyOnOpen)await scanEmpty();else await scan();
     }
 
@@ -3906,7 +4197,7 @@
     }
     function mmExportDiagnostics() {
         mmLog('ui', 'settings', 'export-log');
-        const blob = new Blob([JSON.stringify({ version: '12.8', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
+        const blob = new Blob([JSON.stringify({ version: '13.0', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
         const link = root.createElement('a'); link.href = URL.createObjectURL(blob);
         link.download = mmNextLogName(); link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     }
@@ -5593,7 +5884,7 @@
     }
     async function mmToggleMaskFromLauncher(){
         try{
-            if(typeof hostWindow.__awmMaskToggle!=='function')await import('./vendor/selected-tools.js?v=12.8');
+            if(typeof hostWindow.__awmMaskToggle!=='function')await import('./vendor/selected-tools.js?v=13.0');
             if(typeof hostWindow.__awmMaskToggle!=='function')throw Error('打码功能尚未加载，请重新打开鱼板面');
             await hostWindow.__awmMaskToggle();
         }catch(error){toast(error.message||'打码启动失败','error');}
@@ -6228,11 +6519,11 @@
         mmWatchPersonaTags();
         mmInitInlineEditing();
         mmPresetSearchWatch();
-        import('./vendor/selected-tools.js?v=12.8').then(module=>{module.bindExtraToolsSettings?.();}).catch(error=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败',error));
+        import('./vendor/selected-tools.js?v=13.0').then(module=>{module.bindExtraToolsSettings?.();}).catch(error=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败',error));
         mmInjectExtensionSettings();
         mmBackupIdleInit();
         mmBackupSchedule(true);
-        console.log('[鲜虾鱼板面] V12.8 loaded');
+        console.log('[鲜虾鱼板面] V13.0 loaded');
     }
 
     if(root.readyState==='loading')root.addEventListener('DOMContentLoaded',init,{once:true});
