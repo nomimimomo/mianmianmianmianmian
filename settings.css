@@ -39,11 +39,11 @@
 :is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-backup-confirm .awm-extension-actions{justify-content:flex-end;margin-top:8px}
 
 :is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-backup-actions{justify-content:flex-start!important}
-#awmChatBackupDialog{box-sizing:border-box;width:min(1050px,calc(100vw - 24px));max-height:calc(100dvh - 32px);padding:0;border:1px solid var(--SmartThemeBorderColor,#d9d7cf);border-radius:var(--mainBorderRadius,12px);background:var(--SmartThemeBlurTintColor,#f7f4ed);color:var(--SmartThemeBodyColor,#394735);font-family:var(--mainFontFamily,inherit);box-shadow:0 15px 60px #0005;overflow:hidden}
+#awmChatBackupDialog{box-sizing:border-box;width:min(1050px,calc(100vw - 24px));padding:0;border:1px solid var(--SmartThemeBorderColor,#d9d7cf);border-radius:var(--mainBorderRadius,12px);background:var(--SmartThemeBlurTintColor,#f7f4ed);color:var(--SmartThemeBodyColor,#394735);font-family:var(--mainFontFamily,inherit);box-shadow:0 15px 60px #0005;overflow:hidden}
 #awmChatBackupDialog::backdrop{background:#0006}
 #awmChatBackupDialog *{box-sizing:border-box}
 #awmChatBackupDialog [hidden]{display:none!important}
-#awmChatBackupDialog .awm-chat-backup-shell{display:flex;flex-direction:column;max-height:calc(100dvh - 34px)}
+#awmChatBackupDialog .awm-chat-backup-shell{display:flex;flex-direction:column}
 #awmChatBackupDialog header,#awmChatBackupDialog footer{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px}
 #awmChatBackupDialog header{border-bottom:1px solid var(--SmartThemeBorderColor,#d9d7cf)}
 #awmChatBackupDialog h3,#awmChatBackupDialog p{margin:0}
@@ -361,3 +361,22 @@
  #awmPresetSearchDialog .awm-preset-result-head{gap:5px;padding:5px 7px}
  #awmPresetSearchDialog :is(.awm-preset-style-eject-btn,.awm-preset-style-delete-btn){min-height:22px;padding:1px 5px;font-size:.74em}
 }
+
+/* V13.4 #15: preset search dialog — narrow (<640px container) keeps the V13.3 single column; wide container splits into two panes. */
+#awmPresetSearchDialog .awm-tool-shell{container-type:inline-size;container-name:awm-preset-dialog}
+#awmPresetSearchDialog :is(.awm-preset-workspace,.awm-preset-pane-controls,.awm-preset-pane-stage){display:contents}
+@container awm-preset-dialog (min-width: 640px){
+  #awmPresetSearchDialog .awm-preset-workspace{display:grid;grid-template-columns:clamp(260px,36%,340px) minmax(360px,1fr);flex:1;min-height:0;overflow:hidden}
+  #awmPresetSearchDialog .awm-preset-pane-controls{display:flex;flex-direction:column;min-height:0;min-width:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;border-right:1px solid var(--SmartThemeBorderColor)}
+  #awmPresetSearchDialog .awm-preset-pane-stage{display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden;padding-top:var(--awm-tool-pad)}
+  #awmPresetSearchDialog .awm-preset-pane-stage>:is(.awm-preset-results,.awm-preset-view){flex:1;min-height:0}
+}
+
+/* V13.4 #9: mobile long-press selection isolation — only message prose and inputs are selectable. */
+#chat,#chat .mes,#chat .mes_block,
+#chat .mes :is(.mes_buttons,.extraMesButtons,.swipe_left,.swipe_right,.swipes-counter,.mes_swipe_picker,.mes_edit_buttons,.mes_avatar,.ch_name,.timestamp,.mesIDDisplay,.tokenCounterDisplay,.awm-chat-model,.awm-fav-star,.awm-bulk-trim-btn),
+#awm-greeting-entry,
+#send_form :is(button,.menu_button,.fa-solid,.fa-regular,#leftSendForm,#rightSendForm,#options_button,#send_but,#extensionsMenuButton){user-select:none;-webkit-user-select:none}
+#chat .mes .mes_text,#chat .mes .mes_reasoning,
+#chat .mes :is(textarea,input,[contenteditable="true"],[contenteditable=""],.edit_textarea,.reasoning_edit_textarea,.awm-inline-editor,.awm-inline-text),
+#send_textarea{user-select:text;-webkit-user-select:text}

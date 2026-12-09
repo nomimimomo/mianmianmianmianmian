@@ -44,12 +44,23 @@ export function createMaskHelper(env) {
    if(fragment){fragment.append(doc.createTextNode(text.slice(last)));node.replaceWith(fragment);}
   }
  }
+ let hasMasked=false;
  function render(roots){
   if(disposed||!chat||rendering)return;
+  if(!active&&!hasMasked)return;
   rendering=true;
   try{
    const list=active?targets():[],pattern=list.map(item=>item.word.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|');
-   for(const root of roots){if(!root?.isConnected)continue;if(!active)clear(root);else for(const el of containers(root))paint(el,list,pattern);}
+   for(const root of roots){
+    if(!root?.isConnected)continue;
+    if(!active){
+     if(root.querySelector?.('.mh-mask,[data-mh-masked]'))clear(root);
+     if(root===chat)hasMasked=false;
+    }else{
+     for(const el of containers(root))paint(el,list,pattern);
+     if(list.length)hasMasked=true;
+    }
+   }
   }finally{
    // Drain only our synchronous DOM edits. Later real edits must always be observed.
    observer.takeRecords();rendering=false;
@@ -70,7 +81,8 @@ export function createMaskHelper(env) {
  function connect(){
   const next=doc.getElementById('chat');
   if(next===chat)return;
-  observer.disconnect();if(chat)clear(chat);chat=next;
+  observer.disconnect();if(chat&&hasMasked)clear(chat);chat=next;
+  hasMasked=Boolean(chat?.querySelector?.('.mh-mask,[data-mh-masked]'));
   if(chat)observer.observe(chat,{childList:true,subtree:true,characterData:true});
   schedule();
  }
