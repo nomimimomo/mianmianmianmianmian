@@ -380,3 +380,46 @@
 #chat .mes .mes_text,#chat .mes .mes_reasoning,
 #chat .mes :is(textarea,input,[contenteditable="true"],[contenteditable=""],.edit_textarea,.reasoning_edit_textarea,.awm-inline-editor,.awm-inline-text),
 #send_textarea{user-select:text;-webkit-user-select:text}
+
+/* V13.5-B-UI: 预设绑定 API / 模型 / 流式 */
+.awm-preset-api-bind-btn{flex:0 0 auto;min-width:0;padding:4px 8px;margin-left:4px;color:var(--SmartThemeBodyColor);cursor:pointer}
+.awm-preset-api-bind-btn.is-bound{color:var(--SmartThemeQuoteColor);border-color:var(--SmartThemeQuoteColor)}
+#awmPresetApiBindingDialog{box-sizing:border-box;padding:0;border:1px solid var(--SmartThemeBorderColor);border-radius:10px;background:var(--SmartThemeBlurTintColor);color:var(--SmartThemeBodyColor);width:min(520px,calc(100vw - 16px));max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow:hidden;flex-direction:column}
+#awmPresetApiBindingDialog[open]{display:flex}
+#awmPresetApiBindingDialog::backdrop{background:rgba(0,0,0,.45)}
+#awmPresetApiBindingDialog .awm-pab-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-bottom:1px solid var(--SmartThemeBorderColor);flex:0 0 auto}
+#awmPresetApiBindingDialog .awm-pab-close{padding:2px 10px}
+#awmPresetApiBindingDialog .awm-pab-body{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:10px 12px;display:flex;flex-direction:column;gap:10px}
+#awmPresetApiBindingDialog .awm-pab-section{display:flex;flex-direction:column;gap:8px;padding:8px;border:1px solid var(--SmartThemeBorderColor);border-radius:8px;background:var(--SmartThemeBlurTintColor)}
+#awmPresetApiBindingDialog .awm-pab-global{flex-direction:row;flex-wrap:wrap;gap:6px 16px}
+#awmPresetApiBindingDialog .awm-pab-check{display:flex;align-items:center;gap:6px;cursor:pointer}
+#awmPresetApiBindingDialog .awm-pab-field{display:flex;flex-direction:column;gap:3px;min-width:0}
+#awmPresetApiBindingDialog .awm-pab-label{font-weight:600;color:var(--SmartThemeEmColor)}
+#awmPresetApiBindingDialog .awm-pab-hint{opacity:.75;color:var(--SmartThemeEmColor);line-height:1.35}
+#awmPresetApiBindingDialog .awm-pab-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#awmPresetApiBindingDialog .awm-pab-row[hidden],#awmPresetApiBindingDialog .awm-pab-field[hidden]{display:none}
+#awmPresetApiBindingDialog .text_pole{width:100%;box-sizing:border-box;margin:0;color:var(--SmartThemeBodyColor);background:var(--SmartThemeShadowColor);border:1px solid var(--SmartThemeBorderColor)}
+#awmPresetApiBindingDialog .awm-pab-actions{display:flex;flex-wrap:wrap;gap:6px}
+#awmPresetApiBindingDialog .awm-pab-actions .menu_button{width:auto;margin:0}
+#awmPresetApiBindingDialog .awm-pab-primary{border-color:var(--SmartThemeQuoteColor);color:var(--SmartThemeQuoteColor)}
+#awmPresetApiBindingDialog .awm-pab-status{min-height:1em;color:var(--SmartThemeEmColor)}
+#awmPresetApiBindingDialog .awm-pab-status[data-kind="ok"]{color:var(--SmartThemeQuoteColor)}
+#awmPresetApiBindingDialog .awm-pab-status[data-kind="warn"],#awmPresetApiBindingDialog .awm-pab-status[data-kind="error"]{color:var(--SmartThemeUnderlineColor)}
+#awmPresetApiBindingDialog .awm-pab-subhead{display:flex;justify-content:space-between;font-weight:600;color:var(--SmartThemeEmColor)}
+#awmPresetApiBindingDialog .awm-pab-list{display:flex;flex-direction:column;gap:6px}
+#awmPresetApiBindingDialog .awm-pab-empty{opacity:.7;text-align:center;padding:6px}
+#awmPresetApiBindingDialog .awm-pab-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border:1px solid var(--SmartThemeBorderColor);border-radius:6px}
+#awmPresetApiBindingDialog .awm-pab-item.is-current{border-color:var(--SmartThemeQuoteColor)}
+#awmPresetApiBindingDialog .awm-pab-item.is-off{opacity:.6}
+#awmPresetApiBindingDialog .awm-pab-item-main{flex:1 1 auto;min-width:0}
+#awmPresetApiBindingDialog .awm-pab-item-name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#awmPresetApiBindingDialog .awm-pab-item-sum{font-size:.85em;opacity:.8;overflow-wrap:anywhere}
+#awmPresetApiBindingDialog .awm-pab-item-actions{display:flex;gap:4px;flex:0 0 auto}
+#awmPresetApiBindingDialog .awm-pab-item-actions .menu_button{margin:0;padding:3px 8px;width:auto}
+@media (max-width:600px){
+#awmPresetApiBindingDialog{width:calc(100vw - 16px);border-radius:8px}
+#awmPresetApiBindingDialog .awm-pab-row{grid-template-columns:1fr}
+#awmPresetApiBindingDialog .awm-pab-item{flex-direction:column;align-items:stretch}
+#awmPresetApiBindingDialog .awm-pab-item-actions{justify-content:flex-end}
+#awmPresetApiBindingDialog .text_pole{font-size:16px}
+}
