@@ -374,8 +374,7 @@
 
 /* V13.4 #9: mobile long-press selection isolation — only message prose and inputs are selectable. */
 #chat,#chat .mes,#chat .mes_block,
-#chat .mes :is(.mes_buttons,.extraMesButtons,.swipe_left,.swipe_right,.swipes-counter,.mes_swipe_picker,.mes_edit_buttons,.mes_avatar,.ch_name,.timestamp,.mesIDDisplay,.tokenCounterDisplay,.awm-chat-model,.awm-fav-star,.awm-bulk-trim-btn),
-#awm-greeting-entry,
+#chat .mes :is(.mes_buttons,.extraMesButtons,.swipe_left,.swipe_right,.swipes-counter,.mes_swipe_picker,.mes_edit_buttons,.mes_avatar,.ch_name,.timestamp,.mesIDDisplay,.tokenCounterDisplay,.awm-chat-model,.awm-fav-star),
 #send_form :is(button,.menu_button,.fa-solid,.fa-regular,#leftSendForm,#rightSendForm,#options_button,#send_but,#extensionsMenuButton){user-select:none;-webkit-user-select:none}
 #chat .mes .mes_text,#chat .mes .mes_reasoning,
 #chat .mes :is(textarea,input,[contenteditable="true"],[contenteditable=""],.edit_textarea,.reasoning_edit_textarea,.awm-inline-editor,.awm-inline-text),
@@ -386,6 +385,16 @@
 .awm-preset-api-bind-btn.is-bound{color:var(--SmartThemeQuoteColor);border-color:var(--SmartThemeQuoteColor)}
 #awmPresetApiBindingDialog{box-sizing:border-box;padding:0;border:1px solid var(--SmartThemeBorderColor);border-radius:10px;background:var(--SmartThemeBlurTintColor);color:var(--SmartThemeBodyColor);width:min(520px,calc(100vw - 16px));max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow:hidden;flex-direction:column}
 #awmPresetApiBindingDialog[open]{display:flex}
+#awmPresetApiBindingDialog [role="tabpanel"][hidden]{display:none!important}
+#awmPresetApiBindingDialog .awm-pab-tabs{display:flex;gap:6px;padding:6px 12px;flex:0 0 auto;border-bottom:1px solid var(--SmartThemeBorderColor)}
+#awmPresetApiBindingDialog .awm-pab-tabs .menu_button{flex:1;margin:0;font-size:.95em;font-weight:400}
+#awmPresetApiBindingDialog .awm-pab-tabs [aria-selected="true"]{color:var(--SmartThemeQuoteColor);border-color:var(--SmartThemeQuoteColor)}
+#awmPresetApiBindingDialog .awm-combo-prompts{display:flex;flex-direction:column;gap:5px;max-height:220px;overflow:auto;overscroll-behavior:contain}
+#awmPresetApiBindingDialog .awm-combo-prompt{display:grid;grid-template-columns:minmax(0,1fr) 82px;align-items:center;gap:8px}
+#awmPresetApiBindingDialog .awm-combo-prompt>span{overflow-wrap:anywhere;font-size:.9em;text-align:left}
+.awm-combo-ring{position:fixed;z-index:2147483100;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;background:color-mix(in srgb,var(--SmartThemeShadowColor,#000) 12%,transparent)}
+.awm-combo-orbit{position:absolute;box-sizing:border-box;display:flex;align-items:center;justify-content:center;white-space:pre-line;overflow:hidden;overflow-wrap:anywhere;padding:3px;border-radius:50%;border:1px solid var(--SmartThemeBorderColor,#888);background:var(--SmartThemeBlurTintColor,#333);color:var(--SmartThemeBodyColor,#fff);font:inherit;font-size:11px;line-height:1.2;text-align:center;box-shadow:0 2px 8px #0005;cursor:pointer;touch-action:none}
+.awm-combo-orbit:is(.is-selected,:focus-visible),.awm-combo-orbit[data-mask-active="true"]{outline:2px solid var(--SmartThemeQuoteColor,#bbb);outline-offset:-2px;background:color-mix(in srgb,var(--SmartThemeQuoteColor,#bbb) 25%,var(--SmartThemeBlurTintColor,#333))}
 #awmPresetApiBindingDialog::backdrop{background:rgba(0,0,0,.45)}
 #awmPresetApiBindingDialog .awm-pab-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-bottom:1px solid var(--SmartThemeBorderColor);flex:0 0 auto}
 #awmPresetApiBindingDialog .awm-pab-close{padding:2px 10px}
@@ -476,7 +485,7 @@
 
 /* 末楼按钮跟随输入区上沿；倒计时在聊天前占位，避免覆盖顶栏/键盘。 */
 #form_sheld:has(> #awm-jump-last-floor-btn){position:relative;overflow:visible}
-#awm-jump-last-floor-btn{position:absolute;left:50%;right:auto;top:auto;bottom:calc(100% + 6px);transform:translateX(-50%);display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:36px;height:36px;min-width:36px;min-height:36px;margin:0;padding:0;border:1px solid var(--SmartThemeBorderColor);border-radius:50%;background:var(--SmartThemeBlurTintColor);color:var(--SmartThemeBodyColor);box-shadow:none;outline:none;z-index:20;touch-action:manipulation;cursor:pointer}
+#awm-jump-last-floor-btn{position:absolute;left:50%;right:auto;top:auto;bottom:calc(100% + 6px);transform:translateX(-50%);display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:36px;height:36px;min-width:36px;min-height:36px;margin:0;padding:0;border:1px solid var(--SmartThemeBorderColor);border-radius:50%;background:var(--SmartThemeBlurTintColor);color:var(--SmartThemeBodyColor);box-shadow:none;outline:none;z-index:20;touch-action:manipulation;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:pointer}
 #awm-jump-last-floor-btn:focus-visible{outline:2px solid var(--SmartThemeQuoteColor);outline-offset:2px}
 #awm-jump-last-floor-btn[hidden],#awm-reroll-status-bar[hidden]{display:none}
 #awm-reroll-status-bar{position:relative;display:flex;flex:0 0 auto;align-items:center;flex-wrap:wrap;gap:6px;box-sizing:border-box;width:100%;max-width:100%;min-width:0;padding:6px 10px;border-bottom:1px solid var(--SmartThemeBorderColor);background:var(--SmartThemeBlurTintColor);color:var(--SmartThemeBodyColor);font-size:.85em;line-height:1.4}
@@ -515,3 +524,7 @@
 #awmMain .awm-gs-recipe-actions>button,#awmMain .awm-gs-recipe-actions .awm-btn{width:100%;min-height:34px}
 #awmMain .awm-gs-partial pre,#awmMain .awm-gs-partial p{max-height:40vh}
 }
+
+/* 只屏蔽第三方消息头书摘按钮，保留姓名、状态、模型与其他操作。 */
+#chat .mes .mes_buttons .gaga-reply-badge,
+#chat .mes .mes_buttons span:has(> .gaga-reply-badge){display:none!important}
