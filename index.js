@@ -1875,7 +1875,7 @@
         const fmtTime = ts => { const d = new Date(ts), p = x => String(x).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()); };
         const fmtSec = ms => Number.isFinite(ms) ? (ms / 1000).toFixed(1) + ' 秒' : '未知';
         const flag = code => /^[A-Za-z]{2}$/.test(code || '') ? String.fromCodePoint(...[...code.toUpperCase()].map(c => 127397 + c.charCodeAt(0))) : '🌐';
-        const TYPE = { normal: '正常生成', reroll: '重 R', continue: '续写' };
+        const TYPE = { normal: '普通生成', reroll: '重 R', continue: '续写' };
         const STATUS = { success: '成功', failed: '失败', aborted: '中断' };
         const statsBar = el('div', 'awm-gs-cards');
         const filterBar = el('div', 'awm-gs-filters');
@@ -1919,6 +1919,92 @@
             a.href = url; a.download = name; root.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1500);
         };
         const mkBtn = (text, fn, cls = '') => { const b = el('button', 'awm-btn ' + cls, text); b.type = 'button'; b.onclick = fn; return b; };
+        const recipes = () => {
+            const value = hostWindow.__awmRecipeFavorites;
+            if (!value) throw Error('收藏配方模块尚未就绪');
+            return value;
+        };
+        const binding = () => {
+            const value = hostWindow.__awmPresetApiBinding;
+            if (!value) throw Error('API 预设模块尚未就绪');
+            return value;
+        };
+        const openApiPreset = preset => {
+            const open = hostWindow.__awmOpenPresetApiBindingDialog;
+            if (typeof open !== 'function') return toast('API 预设面板尚未就绪', 'warning');
+            try { if(open(typeof preset==='string'?preset:undefined)===false)toast('API 预设面板尚未就绪', 'warning'); } catch (_) { toast('API 预设面板打开失败', 'warning'); }
+        };
+        const copyPartial = async text => {
+            try {
+                if (hostWindow.navigator?.clipboard?.writeText) await hostWindow.navigator.clipboard.writeText(text);
+                else {
+                    const field = el('textarea', 'awm-gs-copy'); field.value = text;
+                    field.style.cssText = 'position:fixed;opacity:0'; wrap.append(field);
+                    const previous = root.activeElement;
+                    try { field.focus(); field.select(); if (!root.execCommand('copy')) throw Error('copy-failed'); }
+                    finally { field.remove(); previous?.focus?.({preventScroll:true}); }
+                }
+                toast('已复制半成品', 'success');
+            } catch (_) { toast('复制失败，请展开后手动复制', 'warning'); }
+        };
+        const mkAsyncBtn = (label, action, operation) => {
+            const button = mkBtn(label, async () => {
+                if (button.disabled) return;
+                button.disabled = true;
+                try {
+                    const result = await action();
+                    if (operation === 'apply' && !result?.applied) {
+                        mmLog('recipeUi', 'preset', 'failed', '', undefined, {operation, reason: result?.reason || 'not-applied'});
+                        toast('配方未完整应用，请打开 API 预设核对（' + (result?.reason || '未就绪') + '）', 'warning');
+                    } else {
+                        mmLog('recipeUi', 'preset', 'completed', '', undefined, {operation});
+                        toast(operation === 'apply' ? '已调用配方' : '已保存', 'success');
+                    }
+                    await renderRecipes();
+                } catch (error) {
+                    mmLog('recipeUi', 'preset', 'failed', '', undefined, {operation});
+                    toast(error.message || '操作失败', 'warning');
+                } finally { button.disabled = false; }
+            });
+            return button;
+        };
+        const recipeBox = el('details', 'awm-gs-recipes');
+        const recipeList = el('div', 'awm-gs-recipe-list');
+        const recipeActions = el('div', 'awm-gs-recipe-actions');
+        recipeBox.append(el('summary', '', '收藏配方'), recipeActions, recipeList);
+        recipeActions.append(mkAsyncBtn('收藏当前配置', () => {
+            const current = binding();
+            return recipes().save({...current.captureCurrentAsBinding(), preset: current.getCurrentPresetName()});
+        }, 'save'), mkBtn('打开 API 预设绑定', openApiPreset));
+        actionBar.after(recipeBox);
+        let recipeSeq = 0;
+        const renderRecipes = async () => {
+            const mine = ++recipeSeq;
+            try {
+                const saved = await recipes().list();
+                if (mine !== recipeSeq || !wrap.isConnected) return;
+                recipeList.textContent = '';
+                if (!saved.length) recipeList.append(el('p', 'awm-gs-empty', '暂无收藏配方'));
+                for (const recipe of saved) {
+                    const item = el('article', 'awm-gs-recipe');
+                    const channel = recipe.chatCompletionSource || recipe.profileName || '沿用当前渠道';
+                    item.append(el('b', '', recipe.model || '沿用当前模型'), el('p', '', '预设：' + (recipe.preset || '沿用当前') + ' · 渠道：' + channel), el('p', 'awm-gs-recipe-note', recipe.note || '暂无备注'));
+                    const actions = el('div', 'awm-gs-recipe-actions');
+                    actions.append(mkAsyncBtn('一键调用', () => recipes().apply(recipe.id), 'apply'), mkBtn('编辑备注', () => {
+                        if (item.querySelector('.awm-gs-recipe-note-editor')) return;
+                        const editor = el('div', 'awm-gs-recipe-note-editor');
+                        const input = el('textarea', 'awm-gs-recipe-note-input');
+                        input.value = recipe.note || ''; input.maxLength = 2000; input.setAttribute('aria-label', '配方备注');
+                        editor.append(input, mkAsyncBtn('保存备注', () => recipes().updateNote(recipe.id, input.value), 'note'), mkBtn('取消', () => editor.remove()));
+                        item.append(editor); input.focus();
+                    }), mkAsyncBtn('删除', () => recipes().remove(recipe.id), 'remove'), mkBtn('API 预设', () => openApiPreset(recipe.preset)));
+                    item.append(actions); recipeList.append(item);
+                }
+            } catch (_) {
+                if (mine !== recipeSeq || !wrap.isConnected) return;
+                recipeList.textContent = '收藏配方读取失败，请稍后重新打开';
+            }
+        };
         const stamp = () => fmtTime(Date.now()).replace(/[: ]/g, '-');
         const exportBtn = format => mkBtn('导出 ' + format.toUpperCase(), () => {
             try {
@@ -1989,7 +2075,9 @@
             if (!counts.size && (!currentRegion || currentRegion.country === '未知')) { regionBox.hidden = true; return; }
             regionBox.hidden = false;
             if (currentRegion && currentRegion.country && currentRegion.country !== '未知') {
-                regionBox.append(el('span', 'awm-gs-chip awm-gs-chip-current', '当前：' + flag(currentRegion.countryCode) + ' ' + currentRegion.country));
+                const chip = el('span', 'awm-gs-chip awm-gs-chip-current', '当前：' + flag(currentRegion.countryCode) + ' ' + currentRegion.country);
+                chip.title = '来源：' + (currentRegion.provider || '未知') + ' · 浏览器出口（不代表酒馆后端/反代节点）';
+                regionBox.append(chip);
             }
             if (counts.size) {
                 regionBox.append(el('span', 'awm-gs-regions-title', '地区分布'));
@@ -2019,9 +2107,26 @@
                     const cell = el('div', 'awm-gs-kv'); cell.append(el('small', '', k), el('span', '', v)); grid.append(cell);
                 });
                 item.append(head, meta, grid);
-                if (r.status !== 'success' && r.error) {
-                    const d = el('details', 'awm-gs-error'); d.append(el('summary', '', '查看错误信息'), el('p', '', r.error)); item.append(d);
+                if (r.status !== 'success' && (r.localizedError || r.error || r.errorCode)) {
+                    const message = r.localizedError || '生成未完成';
+                    item.append(el('p', 'awm-gs-error-message', message + (r.errorCode ? '（错误码：' + r.errorCode + '）' : '')));
+                    if (r.error) {
+                        const d = el('details', 'awm-gs-error');
+                        d.append(el('summary', '', '查看原始错误'), el('pre', '', r.error)); item.append(d);
+                    }
                 }
+                if (r.status !== 'success' && r.partialText) {
+                    const d = el('details', 'awm-gs-partial');
+                    d.append(el('summary', '', '查看已生成半成品（' + [...r.partialText].length + ' 字）'), el('pre', '', r.partialText),
+                        mkBtn('复制半成品', () => copyPartial(r.partialText)));
+                    item.append(d);
+                }
+                const actions = el('div', 'awm-gs-recipe-actions');
+                const saveRecipe = mkAsyncBtn('收藏配方', () => recipes().save({ recipeSnapshot: r.recipeSnapshot }), 'save');
+                const useRecipe = mkAsyncBtn('快速调用', () => binding().applyRecipe(r.recipeSnapshot), 'apply');
+                saveRecipe.disabled = useRecipe.disabled = !r.recipeSnapshot;
+                actions.append(saveRecipe, useRecipe, mkBtn('API 预设', () => openApiPreset(r.recipeSnapshot?.preset || r.preset)));
+                item.append(actions);
                 list.append(item);
             });
             if (sorted.length > shown) {
@@ -2044,6 +2149,21 @@
             clearTimeout(updateTimer); updateTimer = setTimeout(() => refresh(true), 200);
         };
         hostWindow.addEventListener('awm-generation-stats-updated', onUpdate);
+        const onRecipesChanged = () => {
+            if (!wrap.isConnected) { hostWindow.removeEventListener('awm-recipe-favorites-changed', onRecipesChanged); return; }
+            void renderRecipes();
+        };
+        hostWindow.addEventListener('awm-recipe-favorites-changed', onRecipesChanged);
+        // Dispose both listeners when navigation replaces this page.
+        const dispose = new hostWindow.MutationObserver(() => {
+            if (wrap.isConnected) return;
+            clearTimeout(updateTimer); ++seq; ++recipeSeq;
+            hostWindow.removeEventListener('awm-generation-stats-updated', onUpdate);
+            hostWindow.removeEventListener('awm-recipe-favorites-changed', onRecipesChanged);
+            dispose.disconnect();
+        });
+        dispose.observe(main, {childList:true});
+        void renderRecipes();
         refresh(true);
     }
 
@@ -2962,6 +3082,13 @@
         status('已保存');
     }
 
+    async function mmPresetVerifySource(native, reason, bridge=hostWindow.__awmPresetStyleBridge) {
+        if (!bridge?.syncInsertedStylesFromSource) return;
+        try {
+            await bridge.syncInsertedStylesFromSource({native, reason});
+            mmLog('presetSourceCheck', 'preset', 'completed', '', undefined, {reason});
+        } catch (_) { mmLog('presetSourceCheck', 'preset', 'failed', '', undefined, {reason}); }
+    }
     async function mmPresetSearchOpen() {
         if(!mmFeatures().search)return;
         const existing=root.getElementById('awmPresetSearchDialog');
@@ -2978,7 +3105,7 @@
             </div>
             <div class="awm-preset-search-bar"><input type="search" data-search placeholder="搜索名称和正文" aria-label="搜索预设名称和正文" autocomplete="off"><select data-scope aria-label="搜索范围"><option value="enabled">仅已启用</option><option value="all">全部</option></select></div>
             <div class="awm-preset-insert-grid" data-insert-panel hidden>
-                <select data-style-category aria-label="文风分类筛选"></select>
+                <select data-style-category aria-label="文风作者筛选"></select>
                 <select data-style-select aria-label="选择文风条目"></select>
                 <button type="button" data-style-insert>插入</button>
                 <button type="button" data-style-update>更新预设</button>
@@ -3043,7 +3170,7 @@
 
         const activeSearchKeyword=()=>mode==='search'?q('search').value.trim():searchQuery.trim();
         const activeStyleKeyword=()=>mode==='insert'?q('search').value.trim():insertQuery.trim();
-        const effectiveScope=()=>mode==='insert'?'all':searchScope;
+        const effectiveScope=()=>searchScope;
         const entries=(scopeOverride=null)=>{
             if(hasPending()&&draftName&&currentName()!==draftName)throw Error('预设已切换，请切回「'+draftName+'」保存未完成的修改');
             return mmPresetEntries(native,scopeOverride||effectiveScope(),readGroups()).map(p=>({...p,...drafts.get(p.identifier)}));
@@ -3058,19 +3185,18 @@
             }
             let allStyles=[];
             try{allStyles=styleBridge.searchStyles({});}catch(_){allStyles=[];}
-            let catInfo={authors:[],tags:[],categories:[]};
-            try{catInfo=styleBridge.listStyleCategories()||{authors:[],tags:[],categories:[]};}catch(_){}
+            let catInfo={authors:[]};
+            try{catInfo=styleBridge.listStyleCategories()||{authors:[]};}catch(_){}
             const catOptions=[];
             const seenCat=new Set();
             const pushCat=val=>{const v=String(val||'').trim();if(v&&!seenCat.has(v)){seenCat.add(v);catOptions.push(v);}};
-            for(const t of catInfo.tags||[])pushCat(t);
             for(const a of catInfo.authors||[])pushCat(a);
             if(allStyles.some(s=>!s.author))pushCat('未署名');
             if(selectedCategory&&!catOptions.includes(selectedCategory))selectedCategory='';
 
             catSelect.replaceChildren();
             const allOpt=root.createElement('option');
-            allOpt.value='';allOpt.textContent='全部分类';
+            allOpt.value='';allOpt.textContent='全部作者';
             catSelect.append(allOpt);
             for(const cat of catOptions){
                 const opt=root.createElement('option');
@@ -3080,7 +3206,7 @@
             catSelect.value=selectedCategory;
 
             const styleQuery=activeStyleKeyword();
-            try{matchedStyles=styleBridge.searchStyles({query:styleQuery,category:selectedCategory});}catch(_){matchedStyles=[];}
+            try{matchedStyles=styleBridge.searchStyles({query:styleQuery,author:selectedCategory,exactAuthor:true});}catch(_){matchedStyles=[];}
             let insertedSet=new Set();
             try{insertedSet=new Set(styleBridge.listInsertedStyles({native}).map(item=>item.identifier));}catch(_){}
             if(selectedStyleId&&!matchedStyles.some(s=>s.id===selectedStyleId)){
@@ -3182,7 +3308,6 @@
                 }finally{
                     saving=false;
                     controls.forEach((node,i)=>node.disabled=disabled[i]);
-                    if(mode==='insert')q('scope').disabled=true;
                     syncDirtyBadge();
                     renderResults(scrollKeep);
                 }
@@ -3431,9 +3556,9 @@
                 searchInput.value=insertQuery;
                 searchInput.placeholder='搜索鱼板面文风（名称或正文关键词）';
                 searchInput.setAttribute('aria-label','搜索鱼板面文风名称和正文');
-                scopeSelect.value='all';
-                scopeSelect.disabled=true;
-                scopeSelect.title='插入模式固定展示全部预设条目';
+                scopeSelect.value=searchScope;
+                scopeSelect.disabled=false;
+                scopeSelect.title='切换可插入的预设条目范围';
             }else{
                 searchInput.value=searchQuery;
                 searchInput.placeholder='搜索名称和正文';
@@ -3491,7 +3616,6 @@
             }finally{
                 saving=false;
                 controls.forEach((node,i)=>node.disabled=disabled[i]);
-                if(mode==='insert')q('scope').disabled=true;
                 renderStylePicker();
                 syncDirtyBadge();
                 if(viewId===null)restoreResultsScroll(scrollKeep);
@@ -3550,7 +3674,6 @@
             },
         });
         q('scope').onchange=()=>{
-            if(mode==='insert'){q('scope').value='all';return;}
             searchScope=q('scope').value;
             renderResults();
         };
@@ -3561,13 +3684,14 @@
         dialog.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();closeSearch();}});
         const context=hostWindow.SillyTavern?.getContext?.(),event=context?.eventTypes?.OAI_PRESET_CHANGED_AFTER||context?.event_types?.OAI_PRESET_CHANGED_AFTER;
         const changed=()=>{
-            if(!alive()||saving||dialog.querySelector('.awm-preset-inline-editor'))return;
+            if(!ready||!alive()||saving||dialog.querySelector('.awm-preset-inline-editor'))return;
             const scrollKeep=captureResultsScroll();
             renderStylePicker();
             if(viewId!==null&&mode==='search')showEntry(viewId,position,false);
             else renderResults(scrollKeep);
         };
         if(event)context.eventSource?.on?.(event,changed);
+        hostWindow.addEventListener('awm-preset-styles-changed',changed);
         let editTimer=null;
         const edited=event=>{
             const target=event.target;
@@ -3583,6 +3707,7 @@
         for(const type of ['blur','focusout'])root.addEventListener(type,handoff,true);
         dialog.addEventListener('close',()=>{
             hostWindow.clearTimeout(editTimer);
+            hostWindow.removeEventListener('awm-preset-styles-changed',changed);
             for(const type of ['input','change','click'])root.removeEventListener(type,edited,true);
             for(const type of ['blur','focusout'])root.removeEventListener(type,handoff,true);
             hostWindow.clearTimeout(timer);
@@ -3596,10 +3721,12 @@
         },{once:true});
         mmPresetWithoutBlur(focus,()=>{dialog.show();mmToolDialogBind(dialog);{const coarse=!!hostWindow.matchMedia?.('(pointer: coarse)')?.matches;if(!coarse&&!(hostWindow.innerWidth<=600))q('search').focus({preventScroll:true});}});
         try{
-            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=13.5')]);
+            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=13.6')]);
             if(!alive())return;
             native=host;readGroups=tools.getPresetPromptGroupState;
             styleBridge=tools.presetStyleBridge||hostWindow.__awmPresetStyleBridge||null;
+            await mmPresetVerifySource(native,'preset-dialog-open',styleBridge);
+            if(!alive())return;
             ready=true;q('save').disabled=false;
             if(styleBridge){
                 const insertTab=dialog.querySelector('[data-mode="insert"]');
@@ -3649,6 +3776,24 @@
             queued=true;hostWindow.queueMicrotask(()=>{queued=false;mmPresetSearchAttach();});
         });
         mmPresetSearchObserver.observe(root.body,{childList:true,subtree:true});
+        let visible=false,scheduled=false;
+        const checkPanel=()=>{
+            const panel=root.getElementById('completion_prompt_manager');
+            const now=Boolean(panel?.isConnected&&panel.getClientRects().length&&hostWindow.getComputedStyle(panel).visibility!=='hidden');
+            const opened=now&&!visible;visible=now;
+            if(opened)void mmPresetNative().then(native=>mmPresetVerifySource(native,'native-preset-panel-open')).catch(()=>mmLog('presetSourceCheck','preset','failed'));
+        };
+        const panelObserver=new hostWindow.MutationObserver(records=>{
+            const panel=root.getElementById('completion_prompt_manager');
+            if(scheduled||!records.some(record=>{
+                const target=record.target;
+                if(record.type==='attributes')return target===panel||target.contains?.(panel);
+                return [...record.addedNodes,...record.removedNodes].some(node=>node.nodeType===1&&(node.id==='completion_prompt_manager'||node.querySelector?.('#completion_prompt_manager')));
+            }))return;
+            scheduled=true;hostWindow.queueMicrotask(()=>{scheduled=false;checkPanel();});
+        });
+        panelObserver.observe(root.body,{childList:true,subtree:true,attributes:true,attributeFilter:['class','style','hidden','open','aria-expanded']});
+        checkPanel();
     }
 
     async function mmBackupOpen(scanEmptyOnOpen = false) {
@@ -3879,7 +4024,7 @@
                 restore.onclick=async()=>{
                     if(busy)return;setBusy(true);status('正在读取备份…');
                     try{
-                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=13.5');
+                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=13.6');
                         if(typeof hostWindow.__awmBackupRestore!=='function')throw Error('备份恢复尚未加载，请重试');
                         const result=await hostWindow.__awmBackupRestore({name:item.name,parentDialog:dialog,readText:async()=>await(await mmBackupFetch('/api/backups/chat/download',{name:item.name})).text()});
                         if(result)status('已恢复为聊天文件：'+(result.name||result.fileName||'新聊天')+'。原备份保留。');else status('已取消恢复');
@@ -4579,7 +4724,7 @@
     }
     function mmExportDiagnostics() {
         mmLog('ui', 'settings', 'export-log');
-        const blob = new Blob([JSON.stringify({ version: '13.5', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
+        const blob = new Blob([JSON.stringify({ version: '13.6', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
         const link = root.createElement('a'); link.href = URL.createObjectURL(blob);
         link.download = mmNextLogName(); link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     }
@@ -6458,7 +6603,7 @@
     }
     async function mmToggleMaskFromLauncher(){
         try{
-            if(typeof hostWindow.__awmMaskToggle!=='function')await import('./vendor/selected-tools.js?v=13.5');
+            if(typeof hostWindow.__awmMaskToggle!=='function')await import('./vendor/selected-tools.js?v=13.6');
             if(typeof hostWindow.__awmMaskToggle!=='function')throw Error('打码功能尚未加载，请重新打开鱼板面');
             await hostWindow.__awmMaskToggle();
         }catch(error){toast(error.message||'打码启动失败','error');}
@@ -6785,7 +6930,7 @@
     const MM_HIDDEN_ENVELOPE_RE=/<(thinking|think|thought|cot|reasoning)\b[^>]*>[\s\S]*?<\/\1\s*>/gi;
     const MM_DANGEROUS_BLOCK_RE=/^<(script|style|iframe|svg|details|table|pre|code|textarea|button|select|form)\b[^>]*>[\s\S]*?<\/\1\s*>/i;
     const MM_DANGEROUS_TAG_RE=/<\/?(?:script|style|iframe|svg|details|table|pre|code|textarea|input|button|select|form)\b/i;
-    const MM_SAFE_INLINE_TAG_RE=/^<\/?(?:content|p|q|span|em|strong|b|i|u|s|del|ins|mark|small|sub|sup|br|wbr|font|div|section|article|blockquote|main|output|story)\b[^>]*\/?>/i;
+    const MM_SAFE_INLINE_TAG_RE=/^<\/?(?:content|p|q|span|em|strong|b|i|u|s|del|ins|mark|ruby|rb|rt|rp|rtc|cite|abbr|time|data|small|sub|sup|br|wbr|font|div|section|article|blockquote|main|output|story)\b[^>]*\/?>/i;
     const MM_VOID_TAGS=new Set(['br','hr','img','wbr','input','meta','link']);
     const MM_HTML_ENTITIES={nbsp:' ',quot:'"',apos:"'",amp:'&',lt:'<',gt:'>',mdash:'—',ndash:'–',hellip:'…',ldquo:'“',rdquo:'”',lsquo:'‘',rsquo:'’'};
     function mmDecodeHtmlEntity(raw){
@@ -6825,6 +6970,17 @@
             for(let n=1;n<=Math.min(cb.length,sb.length);n++)if(sb.slice(-n)===cb.slice(-n))score=n*0.5;else break;
             for(let n=1;n<=Math.min(ca.length,sa.length);n++)if(sa.slice(0,n)===ca.slice(0,n))score+=0.5;else break;
         }
+        if(score===0&&(b||a)){
+            const clean=text=>mmNormalizeCompareText(String(text).replace(/<[^>]*>/g,''));
+            const left=text=>clean(text).replace(/[\p{P}\p{S}]+$/gu,'').slice(-40);
+            const right=text=>clean(text).replace(/^[\p{P}\p{S}]+/gu,'').slice(0,40);
+            const cb=left(b),sb=left(source.slice(Math.max(0,start-200),start).split('\u0000').at(-1));
+            const ca=right(a),sa=right(source.slice(end,end+200).split('\u0000')[0]);
+            let l=0,r=0;
+            while(l<Math.min(cb.length,sb.length)&&cb.at(-l-1)===sb.at(-l-1))l++;
+            while(r<Math.min(ca.length,sa.length)&&ca[r]===sa[r])r++;
+            score=(l>=2?l:0)+(r>=2?r:0);
+        }
         return score;
     }
     function mmLocateSelection(source, selected, before='', after='', opts=null) {
@@ -6853,7 +7009,7 @@
         return {start:pool[0].start,end:pool[0].end,score:pool[0].score};
     }
     function mmNormalizeCompareText(text,stripQuotes=false){
-        let out=String(text||'')
+        let out=String(text||'').normalize('NFKC')
             .replace(/[\s\u200b\u200c\u200d\ufeff]/g,'')
             .replace(/[“”„‟]/g,'"')
             .replace(/[‘’‚‛]/g,"'")
@@ -6888,7 +7044,7 @@
     function mmCollectMarkdownPairs(source){
         const skip=new Set(),pairs=[];
         const occupied=new Set();
-        for(const m of source.matchAll(/(\*\*\*|___|~~|\*\*|__|\*|_)(?=\S)([^]*?\S)\1/g)){
+        for(const m of source.matchAll(/(\*\*\*|___|~~|\*\*|__|\*|_)(?=\S)((?:(?!\r?\n[ \t]*\r?\n|<\/?(?:p|div|section|article|blockquote|main|content|output|story)\b)[\s\S])*?\S)\1/g)){
             const start=m.index,end=start+m[0].length,n=m[1].length;
             let overlap=false;
             for(let j=0;j<n;j++)if(occupied.has(start+j)||occupied.has(end-n+j)){overlap=true;break;}
@@ -6968,7 +7124,9 @@
                 norm+='—';starts.push(i);ends.push(j);i=j;continue;
             }
             if(!/[\s\u200b\u200c\u200d\ufeff]/.test(ch)){
-                emit(ch,i,i+1);
+                let end=i+String.fromCodePoint(source.codePointAt(i)).length;
+                while(end<source.length&&/[\p{M}\uff9e\uff9f]/u.test(String.fromCodePoint(source.codePointAt(end))))end+=String.fromCodePoint(source.codePointAt(end)).length;
+                emit(source.slice(i,end),i,end);i=end;continue;
             }
             i++;
         }
@@ -6982,6 +7140,27 @@
         }
         return {start:s,end:e};
     }
+    function mmExpandRubySelection(source,start,end){
+        const stack=[],ranges=[];
+        for(const m of source.matchAll(/<(\/?)ruby\b[^>]*>/gi)){
+            if(!m[1])stack.push(m.index);
+            else if(stack.length)ranges.push({start:stack.pop(),end:m.index+m[0].length});
+        }
+        for(const range of ranges)if(start<range.end&&end>range.start){start=Math.min(start,range.start);end=Math.max(end,range.end);}
+        // Include only tags immediately bordering the selected contents. Never
+        // consume additional prose merely to balance an inline wrapper.
+        const inlineStack=[],inlinePairs=[];
+        for(const m of source.matchAll(/<(\/?)(q|span|em|strong|b|i|u|s|del|ins|mark|small|sub|sup|rb|rt|rp|rtc|cite|abbr|time|data)\b[^>]*>/gi)){
+            const tag=m[2].toLowerCase();
+            if(!m[1])inlineStack.push({tag,start:m.index,contentStart:m.index+m[0].length});
+            else if(inlineStack.at(-1)?.tag===tag){const open=inlineStack.pop();inlinePairs.push({...open,contentEnd:m.index,end:m.index+m[0].length});}
+        }
+        for(const pair of inlinePairs){
+            if(start===pair.contentStart&&end>=pair.end)start=pair.start;
+            if(end===pair.contentEnd&&start<=pair.start)end=pair.end;
+        }
+        return {start,end};
+    }
     function mmMapInlineSelection(source,selected,before='',after='',diagnostics=null){
         const diag=diagnostics||{};
         diag.sourceLength=String(source||'').length;
@@ -6991,7 +7170,7 @@
         const wanted=compact(selected);
         if(!wanted){diag.reason='empty';return null;}
         const exact=mmLocateSelection(source,selected,before,after,{diag});
-        if(exact){diag.reason='matched';diag.path='exact';return {...exact,path:'exact'};}
+        if(exact){diag.reason='matched';diag.path='exact';return {...exact,...mmExpandRubySelection(source,exact.start,exact.end),path:'exact'};}
         let rejectedUnsafe=false;
         for(const markdown of [false,true]){
             const {skip,pairs}=markdown?mmCollectMarkdownPairs(source):{skip:new Set(),pairs:[]};
@@ -6999,7 +7178,8 @@
             for(let i=0;i<source.length;i++)if(!skip.has(i)&&!/[\s\u200b\u200c\u200d\ufeff]/.test(source[i])){text+=source[i];positions.push(i);}
             const found=mmLocateSelection(text,wanted,compact(before),compact(after),{normalizedStream:true,diag});
             if(!found)continue;
-            const expanded=mmExpandMdPairs(positions[found.start],positions[found.end-1]+1,pairs);
+            const mdExpanded=mmExpandMdPairs(positions[found.start],positions[found.end-1]+1,pairs);
+            const expanded=mmExpandRubySelection(source,mdExpanded.start,mdExpanded.end);
             const raw=source.slice(expanded.start,expanded.end);
             if(!mmCheckBalancedInlineMarkup(source,expanded.start,expanded.end,pairs)||/[<>`\[\]]/.test(raw)){
                 rejectedUnsafe=true;continue;
@@ -7011,7 +7191,7 @@
         for(const stripQuotes of [false,true]){
             const wantedNorm=mmNormalizeCompareText(selected,stripQuotes);
             if(!wantedNorm)continue;
-            if(stripQuotes&&wantedNorm.length<6)continue;
+            if(stripQuotes&&wantedNorm.length<2)continue;
             const stream=mmBuildProseStream(source,stripQuotes);
             const found=mmLocateSelection(
                 stream.norm,
@@ -7021,6 +7201,7 @@
                 {normalizedStream:true,diag},
             );
             if(!found)continue;
+            if((found.start>0&&stream.starts[found.start]===stream.starts[found.start-1])||(found.end<stream.ends.length&&stream.ends[found.end-1]===stream.ends[found.end]))continue;
             let start=stream.starts[found.start],end=stream.ends[found.end-1];
             ({start,end}=mmExpandMdPairs(start,end,stream.mdPairs));
             if(stripQuotes){
@@ -7029,6 +7210,7 @@
                     start--;end++;
                 }
             }
+            ({start,end}=mmExpandRubySelection(source,start,end));
             if(!mmCheckBalancedInlineMarkup(source,start,end,stream.mdPairs)){
                 rejectedUnsafe=true;continue;
             }
@@ -7105,7 +7287,7 @@
         }
         function renderPatch(s,next,replacement){
             const originals=s.originalBlocks.map(x=>x.node),elements=originals.filter(n=>n.nodeType===1);
-            try{const format=mmApi('formatAsDisplayedMessage'),before=root.createElement('template'),after=root.createElement('template');before.innerHTML=format(s.source,{message_id:s.id});after.innerHTML=format(next,{message_id:s.id});
+            try{if(s.fullRefresh)throw Error('正文跨良性包裹块，保存后单楼刷新');const format=mmApi('formatAsDisplayedMessage'),before=root.createElement('template'),after=root.createElement('template');before.innerHTML=format(s.source,{message_id:s.id});after.innerHTML=format(next,{message_id:s.id});
                 const parentTag=elements[0]?.parentElement?.tagName;
                 const findSiblings=(frag)=>{
                     if(!parentTag||elements[0]?.parentElement===s.container)return [...frag.content.children];
@@ -7120,13 +7302,19 @@
                 const tail=a.length-end,newEnd=b.length-tail;
                 if(a.slice(0,start).some((n,i)=>n.outerHTML!==b[i]?.outerHTML)||a.slice(end).some((n,i)=>n.outerHTML!==b[newEnd+i]?.outerHTML))throw Error('正则影响其他段落');
                 if(newEnd<start)throw Error('段落边界变化');
-                const nodes=b.slice(start,newEnd);if(nodes.some(n=>n.tagName!=='P'||[n,...n.querySelectorAll('*')].some(el=>!['P','SPAN','BR','Q','EM','STRONG','B','I','U','S','DEL','MARK','CONTENT'].includes(el.tagName)||[...el.attributes].some(a=>/^on/i.test(a.name)||['id','style'].includes(a.name)))))throw Error('含特殊美化');
+                const nodes=b.slice(start,newEnd);if(nodes.some(n=>n.tagName!=='P'||[n,...n.querySelectorAll('*')].some(el=>!['P','SPAN','BR','Q','EM','STRONG','B','I','U','S','DEL','INS','MARK','RUBY','RB','RT','RP','RTC','CITE','ABBR','TIME','DATA','SMALL','SUB','SUP','WBR','CONTENT'].includes(el.tagName)||[...el.attributes].some(a=>/^on/i.test(a.name)||['id','style'].includes(a.name)))))throw Error('含特殊美化');
                 // Preserve existing paragraph attributes, including theme classes and indentation.
                 nodes.forEach((n,i)=>{const old=elements[Math.min(i,elements.length-1)];copyParagraphAttributes(old,n);});
                 // A comment anchors deletion for undo without adding visible space.
                 if(!nodes.length)nodes.push(root.createComment('awm-inline-deleted'));
                 return {originals,nodes,deferred:false};
-            }catch(error){const preview=elements[0].cloneNode(false),text=root.createElement('span');text.style.whiteSpace='pre-wrap';text.textContent=replacement;preview.append(s.leading.cloneNode(true),text,s.trailing.cloneNode(true));trace('inlineRender','deferred',s,error);return {originals,nodes:[preview],deferred:true};}
+            }catch(error){const preview=s.fullRefresh?root.createElement('div'):elements[0].cloneNode(false),text=root.createElement('span');text.style.whiteSpace='pre-wrap';text.textContent=replacement;preview.append(s.leading.cloneNode(true),text,s.trailing.cloneNode(true));trace('inlineRender','deferred',s,error);return {originals,nodes:[preview],deferred:true};}
+        }
+        async function refreshDeferredPatch(s,patch){
+            if(!patch.deferred)return;
+            refreshPending.add(s.id);
+            try{await mmApi('refreshOneMessage')(s.id);patch.refreshed=true;refreshPending.delete(s.id);trace('inlineRender','refreshed',s);}
+            catch(_){trace('inlineRender','refresh-failed',s);toast('正文已保存，单楼显示刷新未完成，可点击刷新重试','warning');}
         }
         function applyPatch(patch){if(patch.originals.some(n=>!n.isConnected))throw Error('段落已被其他插件替换');const first=patch.originals[0];patch.nodes.forEach(n=>first.before(n));patch.originals.forEach(n=>n.remove());}
 
@@ -7204,7 +7392,9 @@
             }
             if(endSide>0||endExcluded){
                 walker.currentNode=endSide>0?body:endExcluded;
-                const last=endSide>0?walker.lastChild():walker.previousNode();
+                let last=null;
+                if(endSide>0){let node;while((node=walker.nextNode()))last=node;}
+                else last=walker.previousNode();
                 if(!last||!body.contains(last)||range.comparePoint(last,last.length)<0)return null;
                 range.setEnd(last,last.length);
             }
@@ -7301,7 +7491,7 @@
                 let b=0;while(b<old.length-a&&b<value.length-a&&old[old.length-1-b]===value[value.length-1-b])b++;
                 const offsets=[0];for(let i=0;i<s.rawText.length;i++){if(s.rawText[i]==='\r'&&s.rawText[i+1]==='\n')i++;offsets.push(i+1);}
                 const replacement=s.rawText.slice(0,offsets[a])+value.slice(a,value.length-b)+s.rawText.slice(offsets[old.length-b]);
-                const next=s.source.slice(0,s.loc.start)+replacement+s.source.slice(s.loc.end),patch=renderPatch(s,next,replacement);if(batch()&&patch.deferred)throw Error('这段美化暂不支持保留样式的局部预览，未替换原段落');writing=true;
+                const next=s.source.slice(0,s.loc.start)+replacement+s.source.slice(s.loc.end),patch=renderPatch(s,next,replacement);writing=true;
                 if(batch()){
                     let d=drafts.get(draftKey(s.id));if(!d){d={key:s.key,chat:s.chat,ref:s.ref,swipe:s.swipe,id:s.id,base:s.source,next:s.source,patches:[]};drafts.set(draftKey(s.id),d);}
                     ensureCurrent(d);trackRegions(patch);cleanup(s,'staged');applyPatch(patch);markPending(patch);d.next=next;d.patches.push(patch);undo=null;root.getElementById('awmInlineUndo')?.remove();trace('inlineSave','staged',s);
@@ -7309,20 +7499,30 @@
                     await mmApi('setChatMessages')([{message_id:s.id,message:next}],{refresh:'none'});
                     if(key()!==s.key||ctx().chat!==s.chat||rawRead(s.id)?.message!==next)throw Error('保存回读不一致或聊天已切换');
                     cleanup(s,'saved');applyPatch(patch);if(patch.deferred)refreshPending.add(s.id);
-                    undo={...s,source:next,previous:s.source,ref:ctx().chat?.[s.id],patch};showUndo(s.id);trace('inlineSave','completed',s,'',{refresh:'none',deferred:patch.deferred});
+                    undo={...s,source:next,previous:s.source,ref:ctx().chat?.[s.id],patch};await refreshDeferredPatch(s,patch);showUndo(s.id);trace('inlineSave','completed',s,'',{refresh:'none',deferred:patch.deferred});
                 }failedDraft=null;syncTray();
             }catch(e){const pending=drafts.get(draftKey(s.id));if(pending&&!pending.patches.length&&pending.next===pending.base)drafts.delete(draftKey(s.id));syncTray();failedDraft={key:s.key,id:s.id,source:s.source,loc:s.loc,value:s.span.value};cleanup(s,'save-failed');trace('inlineSave','failed',s,e);toast('操作未完成，编辑稿保留在本页：'+e.message,'error');}finally{writing=false;}
         }
-        function showUndo(id){const mes=root.querySelector('.mes[mesid="'+id+'"] .mes_text');if(!mes)return;root.getElementById('awmInlineUndo')?.remove();const b=root.createElement('button');b.id='awmInlineUndo';b.textContent='↺';b.title='撤回刚才保存的修改';b.setAttribute('aria-label',b.title);b.className='menu_button';b.style.cssText='min-width:44px;min-height:44px;font-size:26px;font-weight:800;line-height:1;margin:6px;touch-action:manipulation';b.onclick=async()=>{if(!undo||writing||active)return;try{check(undo);if(undo.patch.nodes.some(n=>!n.isConnected))throw Error('段落显示已更新，无法局部撤回');writing=true;await mmApi('setChatMessages')([{message_id:undo.id,message:undo.previous}],{refresh:'none'});if(read(undo.id)?.message!==undo.previous)throw Error('撤回后回读不一致');restorePatch(undo.patch);refreshPending.delete(undo.id);syncTray();mmLog('inlineUndo','chat','completed','',undefined,{messageId:undo.id});undo=null;b.remove();}catch(e){mmLog('inlineUndo','chat','failed',e);toast('无法撤销：'+e.message,'error');}finally{writing=false;}};mes.after(b);}
+        function showUndo(id){const mes=root.querySelector('.mes[mesid="'+id+'"] .mes_text');if(!mes)return;root.getElementById('awmInlineUndo')?.remove();const b=root.createElement('button');b.id='awmInlineUndo';b.textContent='↺';b.title='撤回刚才保存的修改';b.setAttribute('aria-label',b.title);b.className='menu_button';b.style.cssText='min-width:44px;min-height:44px;font-size:26px;font-weight:800;line-height:1;margin:6px;touch-action:manipulation';b.onclick=async()=>{if(!undo||writing||active)return;try{check(undo);if(!undo.patch.refreshed&&undo.patch.nodes.some(n=>!n.isConnected))throw Error('段落显示已更新，无法局部撤回');writing=true;await mmApi('setChatMessages')([{message_id:undo.id,message:undo.previous}],{refresh:'none'});if(read(undo.id)?.message!==undo.previous)throw Error('撤回后回读不一致');if(undo.patch.refreshed)await mmApi('refreshOneMessage')(undo.id);else restorePatch(undo.patch);refreshPending.delete(undo.id);syncTray();mmLog('inlineUndo','chat','completed','',undefined,{messageId:undo.id});undo=null;b.remove();}catch(e){mmLog('inlineUndo','chat','failed',e);toast('无法撤销：'+e.message,'error');}finally{writing=false;}};mes.after(b);}
         function resolveProseSelectionBlocks(s){
             if(!s.container?.isConnected||!s.container.contains(s.range.startContainer)||!s.container.contains(s.range.endContainer)||s.range.toString()!==s.text)throw Error('选区已被刷新或其他插件改变，请重新选择');
             const edgeNode=(node,offset,isEnd)=>{if(node.nodeType!==1)return node.parentElement;const kids=node.childNodes;if(!kids.length)return node;const child=kids[isEnd?Math.max(0,offset-1):Math.min(offset,kids.length-1)];return child?(child.nodeType===1?child:child.parentElement):node;};
             const startNode=edgeNode(s.range.startContainer,s.range.startOffset,false);
             const endNode=edgeNode(s.range.endContainer,s.range.endOffset,true);
-            const first=startNode.closest('p'),last=endNode.closest('p');
-            if(!first||!last||first.parentNode!==last.parentNode||!isBenignProseParent(first.parentNode,s.container))throw Error('这处不是独立正文段落，请用酒馆原有编辑，避免影响状态栏');
+            let first=startNode.closest('p'),last=endNode.closest('p');
+            if(!first||!last||!isBenignProseParent(first.parentNode,s.container)||!isBenignProseParent(last.parentNode,s.container))throw Error('这处不是独立正文段落，请用酒馆原有编辑，避免影响状态栏');
+            s.fullRefresh=first.parentNode!==last.parentNode;
+            if(s.fullRefresh){
+                let common=first.parentElement;
+                while(common&&!common.contains(last))common=common.parentElement;
+                if(!isBenignProseParent(common,s.container))throw Error('选区含非正文结构，未修改消息');
+                while(first.parentElement!==common)first=first.parentElement;
+                while(last.parentElement!==common)last=last.parentElement;
+            }
             const blocks=[];for(let n=first;n;n=n.nextSibling){blocks.push(n);if(n===last)break;}
-            if(blocks.at(-1)!==last||blocks.some(n=>n.nodeType===1&&(n.tagName!=='P'||n.querySelector('iframe,style,script,details,table,input,button,textarea,svg,img,video,audio,[contenteditable],[id]'))))throw Error('选区含状态栏或嵌入内容，未修改消息');
+            const safeTags=new Set(['P','Q','EM','STRONG','B','I','U','S','DEL','INS','MARK','SMALL','SUB','SUP','BR','WBR','RUBY','RB','RT','RP','RTC','CITE','ABBR','TIME','DATA',...BENIGN_PROSE_WRAPPERS]);
+            const unsafe=blocks.some(n=>n.nodeType===1&&[n,...n.querySelectorAll('*')].some(el=>!safeTags.has(el.tagName)||el.matches('[contenteditable],[id]')));
+            if(blocks.at(-1)!==last||unsafe)throw Error('选区含状态栏或嵌入内容，未修改消息');
             const prefix=s.range.cloneRange();prefix.selectNodeContents(first);if(first.contains(s.range.startContainer))prefix.setEnd(s.range.startContainer,s.range.startOffset);else prefix.collapse(true);
             const suffix=s.range.cloneRange();suffix.selectNodeContents(last);if(last.contains(s.range.endContainer))suffix.setStart(s.range.endContainer,s.range.endOffset);else suffix.collapse(false);
             return {first,last,blocks,leading:prefix.cloneContents(),trailing:suffix.cloneContents()};
@@ -7344,7 +7544,6 @@
                 next=next.replace(/\n{3,}/g,'\n\n');
                 if(next===s.source){cleanup(s,'noop');return;}
                 const patch=renderPatch(s,next,'');
-                if(batch()&&patch.deferred)throw Error('这段美化暂不支持保留样式的局部预览，未替换原段落');
                 writing=true;
                 hostWindow.getSelection()?.removeAllRanges();
                 if(batch()){
@@ -7354,7 +7553,7 @@
                     await mmApi('setChatMessages')([{message_id:s.id,message:next}],{refresh:'none'});
                     if(key()!==s.key||ctx().chat!==s.chat||rawRead(s.id)?.message!==next)throw Error('保存回读不一致或聊天已切换');
                     cleanup(s,'deleted');applyPatch(patch);if(patch.deferred)refreshPending.add(s.id);
-                    undo={...s,source:next,previous:s.source,ref:ctx().chat?.[s.id],patch};showUndo(s.id);
+                    undo={...s,source:next,previous:s.source,ref:ctx().chat?.[s.id],patch};await refreshDeferredPatch(s,patch);showUndo(s.id);
                     trace('inlineQuickDelete','completed',s,'',{removedChars:s.source.length-next.length,deferred:patch.deferred});
                     toast('已删减 '+(s.source.length-next.length)+' 字（点 ↺ 可撤回）','info');
                 }
@@ -7447,11 +7646,11 @@
         mmWatchPersonaTags();
         mmInitInlineEditing();
         mmPresetSearchWatch();
-        import('./vendor/selected-tools.js?v=13.5').then(module=>{module.bindExtraToolsSettings?.();}).catch(error=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败',error));
+        import('./vendor/selected-tools.js?v=13.6').then(module=>{module.bindExtraToolsSettings?.();}).catch(error=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败',error));
         mmInjectExtensionSettings();
         mmBackupIdleInit();
         mmBackupSchedule(true);
-        console.log('[鲜虾鱼板面] V13.5 loaded');
+        console.log('[鲜虾鱼板面] V13.6 loaded');
     }
 
     if(root.readyState==='loading')root.addEventListener('DOMContentLoaded',init,{once:true});
