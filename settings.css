@@ -449,12 +449,19 @@
 #awmPresetApiBindingDialog .menu_button:focus-visible{outline:2px solid var(--SmartThemeQuoteColor);outline-offset:-2px}
 #awmPresetApiBindingDialog .menu_button:disabled{opacity:.45;cursor:default}
 #awmPresetApiBindingDialog .awm-pab-actions .menu_button{white-space:normal;overflow-wrap:anywhere}
+#awm-combo-panel .awm-combo-add-group{display:flex;flex-direction:column;gap:8px;min-width:0;max-width:100%}
+#awm-combo-panel .awm-combo-add-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;min-width:0;max-width:100%}
+#awm-combo-panel .awm-pab-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;max-width:100%}
+#awm-combo-panel .awm-pab-actions .menu_button,#awm-combo-panel .awm-pab-item-actions .menu_button{flex:0 0 auto;width:auto;min-width:max-content;max-width:100%;margin:0;padding:4px 10px;white-space:nowrap;overflow-wrap:normal;word-break:keep-all}
+#awm-combo-panel .text_pole{min-width:0;width:100%;max-width:100%;box-sizing:border-box}
+#awm-combo-panel .text_pole::placeholder{color:color-mix(in srgb,var(--SmartThemeBodyColor) 62%,transparent);opacity:1}
 #awmPresetApiBindingDialog .awm-pab-status{overflow-wrap:anywhere;line-height:1.4}
 @media (max-width:600px){
- #awmPresetApiBindingDialog .awm-pab-row.awm-pab-row-always{grid-template-columns:minmax(0,1fr)}
+ #awmPresetApiBindingDialog .awm-pab-row.awm-pab-row-always,#awm-combo-panel .awm-combo-add-row{grid-template-columns:minmax(0,1fr)}
  #awmPresetApiBindingDialog .awm-pab-body{padding:8px;gap:8px}
  #awmPresetApiBindingDialog .awm-pab-item-actions{flex-wrap:wrap}
  #awmPresetApiBindingDialog .awm-pab-item-actions .menu_button{flex:1 1 0}
+ #awm-combo-panel .awm-pab-item-actions .menu_button{flex:0 1 auto}
  .recentChatList,.recentChatList [data-awm-home-group],[data-awm-home-group]{max-width:100%;min-width:0;box-sizing:border-box}
  .recentChatList .recentChat{max-width:100%;min-width:0;box-sizing:border-box}
 }
@@ -492,18 +499,16 @@
 #awm-reroll-status-bar .awm-reroll-label{flex:1 1 160px;min-width:0;overflow-wrap:anywhere}
 #awm-reroll-status-bar :is(.awm-reroll-now,.awm-reroll-stop){flex:0 0 auto;min-height:32px;width:auto;max-width:100%;margin:0;padding:4px 8px;font:inherit;white-space:nowrap;touch-action:manipulation}
 #awm-reroll-status-bar .awm-reroll-stop{border-color:var(--SmartThemeUnderlineColor)}
-#awmMain .awm-auto-reroll-options{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0;max-width:100%}
-#awmMain .awm-auto-reroll-options>label{display:flex;align-items:center;gap:5px;min-width:0;font-size:.88em}
-#awmMain .awm-auto-reroll-options input[type="number"]{width:75px;min-width:0;max-width:100%;margin:0}
-#awmMain .awm-auto-reroll-options>input[type="text"]{flex:1 1 160px;min-width:0;max-width:100%;margin:0;box-sizing:border-box}
+:is(#awmMain,#awm-extension-settings) .awm-auto-reroll-options{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0;max-width:100%}
+:is(#awmMain,#awm-extension-settings) .awm-auto-reroll-options>label{display:flex;flex-direction:row;white-space:nowrap;align-items:center;gap:5px;min-width:0;font-size:.88em}
+:is(#awmMain,#awm-extension-settings) .awm-auto-reroll-options input[type="number"]{flex:0 0 4.4em;width:4.4em;min-width:0;max-width:100%;margin:0}
 @media (max-width:600px){
  #awm-jump-last-floor-btn{width:38px;height:38px;min-width:38px;min-height:38px}
  #awm-reroll-status-bar{padding:5px 8px;gap:4px 6px}
  #awm-reroll-status-bar .awm-reroll-label{flex-basis:100%;font-size:.95em}
  #awm-reroll-status-bar :is(.awm-reroll-now,.awm-reroll-stop){margin-left:auto}
  #awm-reroll-status-bar .awm-reroll-stop{margin-left:0}
- #awmMain .awm-auto-reroll-options{gap:6px}
- #awmMain .awm-auto-reroll-options>input[type="text"]{flex-basis:100%}
+ :is(#awmMain,#awm-extension-settings) .awm-auto-reroll-options{gap:6px}
 }
 /* V13.6-T9: 记录面板 中断半成品 / 收藏配方 */
 #awmMain .awm-gs-partial,#awmMain .awm-gs-recipes{margin-top:6px;border:1px solid var(--SmartThemeBorderColor);border-radius:var(--mainBorderRadius,7px);padding:4px 8px;background:color-mix(in srgb,var(--SmartThemeBodyColor) 4%,transparent)}
