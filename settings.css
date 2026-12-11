@@ -424,27 +424,61 @@
 #awmPresetApiBindingDialog .text_pole{font-size:16px}
 }
 
-/* V13.6-T9: 思考强度 / 规则分区 */
-#awmPresetApiBindingDialog .awm-pab-row.awm-pab-row-always{display:grid;grid-template-columns:1fr 1fr}
+/* 预设多方案：紧凑切换条，保持 visualViewport 控制弹窗尺寸。 */
+#awmPresetApiBindingDialog :is(.awm-pab-head,.awm-pab-body,.awm-pab-section,.awm-pab-schemes){min-width:0;max-width:100%;box-sizing:border-box}
+#awmPresetApiBindingDialog .awm-pab-body{overflow-x:hidden}
+#awmPresetApiBindingDialog .awm-pab-head strong{min-width:0;overflow-wrap:anywhere}
+#awmPresetApiBindingDialog .awm-pab-close{flex:0 0 auto}
+#awmPresetApiBindingDialog .awm-pab-row.awm-pab-row-always{grid-template-columns:repeat(2,minmax(0,1fr))}
 #awmPresetApiBindingDialog .awm-pab-field{align-items:stretch}
-#awmPresetApiBindingDialog .awm-pab-rules-box>summary{cursor:pointer;list-style:none;min-height:28px;align-items:center}
-#awmPresetApiBindingDialog .awm-pab-rules-box>summary::-webkit-details-marker{display:none}
-#awmPresetApiBindingDialog .awm-pab-rules-box>summary::before{content:"\25B8";margin-right:6px}
-#awmPresetApiBindingDialog .awm-pab-rules-box[open]>summary::before{transform:rotate(90deg)}
-#awmPresetApiBindingDialog .awm-pab-rule-form{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) auto;gap:6px;align-items:center}
-#awmPresetApiBindingDialog .awm-pab-rule-form .menu_button{margin:0;width:auto;white-space:nowrap}
-#awmPresetApiBindingDialog .awm-pab-rules{display:flex;flex-direction:column;gap:4px}
-#awmPresetApiBindingDialog .awm-pab-rule{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 8px;border:1px dashed var(--SmartThemeBorderColor);border-radius:6px}
-#awmPresetApiBindingDialog .awm-pab-rule-text{flex:1 1 auto;min-width:0;font-size:.88em;overflow-wrap:anywhere}
-#awmPresetApiBindingDialog .awm-pab-rule .menu_button{margin:0;padding:2px 8px;width:auto;flex:0 0 auto}
+#awmPresetApiBindingDialog .text_pole{min-width:0;max-width:100%}
+#awmPresetApiBindingDialog .awm-pab-schemes{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+#awmPresetApiBindingDialog .menu_button{min-height:32px;box-sizing:border-box;max-width:100%;touch-action:manipulation}
+#awmPresetApiBindingDialog .awm-pab-scheme{flex:0 1 auto;min-width:0;margin:0;padding:5px 10px;border-radius:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.9em}
+#awmPresetApiBindingDialog .awm-pab-scheme.is-active{border-color:var(--SmartThemeQuoteColor);background:color-mix(in srgb,var(--SmartThemeQuoteColor) 15%,var(--SmartThemeBlurTintColor))}
+#awmPresetApiBindingDialog .awm-pab-scheme.is-editing{outline:2px solid var(--SmartThemeQuoteColor);outline-offset:-2px}
+#awmPresetApiBindingDialog .menu_button:focus-visible{outline:2px solid var(--SmartThemeQuoteColor);outline-offset:-2px}
+#awmPresetApiBindingDialog .menu_button:disabled{opacity:.45;cursor:default}
+#awmPresetApiBindingDialog .awm-pab-actions .menu_button{white-space:normal;overflow-wrap:anywhere}
 #awmPresetApiBindingDialog .awm-pab-status{overflow-wrap:anywhere;line-height:1.4}
 @media (max-width:600px){
-#awmPresetApiBindingDialog .awm-pab-row.awm-pab-row-always{grid-template-columns:1fr}
-#awmPresetApiBindingDialog .awm-pab-rule-form{grid-template-columns:1fr 1fr}
-#awmPresetApiBindingDialog .awm-pab-rule-form .menu_button{grid-column:1/-1;min-height:34px}
-#awmPresetApiBindingDialog .awm-pab-item-actions .menu_button{min-height:32px;flex:1 1 0}
+ #awmPresetApiBindingDialog .awm-pab-row.awm-pab-row-always{grid-template-columns:minmax(0,1fr)}
+ #awmPresetApiBindingDialog .awm-pab-body{padding:8px;gap:8px}
+ #awmPresetApiBindingDialog .awm-pab-item-actions{flex-wrap:wrap}
+ #awmPresetApiBindingDialog .awm-pab-item-actions .menu_button{flex:1 1 0}
+ .recentChatList,.recentChatList [data-awm-home-group],[data-awm-home-group]{max-width:100%;min-width:0;box-sizing:border-box}
+ .recentChatList .recentChat{max-width:100%;min-width:0;box-sizing:border-box;overflow-wrap:anywhere}
 }
 
+/* 划词发言者名字不挤占操作按钮。 */
+#awmSelectionToolbar .awm-selection-speaker{display:inline-block;flex:0 1 auto;min-width:0;max-width:110px;box-sizing:border-box;padding:2px 7px;margin:0 3px 0 0;border:1px solid var(--SmartThemeBorderColor);border-radius:999px;background:color-mix(in srgb,var(--SmartThemeBodyColor) 8%,transparent);color:var(--SmartThemeBodyColor);font-size:11px;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+#awmSelectionToolbar .awm-selection-speaker[hidden]{display:none}
+
+/* 角色栏入口沿用原生 menu_button 外观及紧凑尺寸。 */
+#rm_button_bar #awm_fanpaizi_btn{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;box-sizing:border-box;width:24px;height:24px;min-width:24px;min-height:24px;margin:0;padding:0;font-size:inherit;line-height:1;vertical-align:middle;touch-action:manipulation}
+.awm-prompt-cond-badge{display:inline-block;flex:0 1 auto;box-sizing:border-box;max-width:90px;min-width:0;margin-inline:4px;padding:1px 5px;border:1px solid currentColor;border-radius:4px;background:var(--SmartThemeBlurTintColor);color:var(--SmartThemeBodyColor);font-size:10px;font-weight:600;line-height:1.3;vertical-align:middle;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* 末楼按钮跟随输入区上沿；倒计时在聊天前占位，避免覆盖顶栏/键盘。 */
+#form_sheld:has(> #awm-jump-last-floor-btn){position:relative}
+#awm-jump-last-floor-btn{position:absolute;inset:auto max(12px,env(safe-area-inset-right)) calc(100% + 8px) auto;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:36px;height:36px;min-width:36px;min-height:36px;margin:0;padding:0;border:1px solid var(--SmartThemeBorderColor);border-radius:50%;background:var(--SmartThemeBlurTintColor);color:var(--SmartThemeBodyColor);box-shadow:0 2px 8px #0003;z-index:20;touch-action:manipulation}
+#awm-jump-last-floor-btn[hidden],#awm-reroll-status-bar[hidden]{display:none}
+#awm-reroll-status-bar{position:relative;display:flex;flex:0 0 auto;align-items:center;flex-wrap:wrap;gap:6px;box-sizing:border-box;width:100%;max-width:100%;min-width:0;padding:6px 10px;border-bottom:1px solid var(--SmartThemeBorderColor);background:var(--SmartThemeBlurTintColor);color:var(--SmartThemeBodyColor);font-size:.85em;line-height:1.4}
+#awm-reroll-status-bar .awm-reroll-label{flex:1 1 160px;min-width:0;overflow-wrap:anywhere}
+#awm-reroll-status-bar :is(.awm-reroll-now,.awm-reroll-stop){flex:0 0 auto;min-height:32px;width:auto;max-width:100%;margin:0;padding:4px 8px;font:inherit;white-space:nowrap;touch-action:manipulation}
+#awm-reroll-status-bar .awm-reroll-stop{border-color:var(--SmartThemeUnderlineColor)}
+#awmMain .awm-auto-reroll-options{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0;max-width:100%}
+#awmMain .awm-auto-reroll-options>label{display:flex;align-items:center;gap:5px;min-width:0;font-size:.88em}
+#awmMain .awm-auto-reroll-options input[type="number"]{width:75px;min-width:0;max-width:100%;margin:0}
+#awmMain .awm-auto-reroll-options>input[type="text"]{flex:1 1 160px;min-width:0;max-width:100%;margin:0;box-sizing:border-box}
+@media (max-width:600px){
+ #awm-jump-last-floor-btn{width:38px;height:38px;min-width:38px;min-height:38px}
+ #awm-reroll-status-bar{padding:5px 8px;gap:4px 6px}
+ #awm-reroll-status-bar .awm-reroll-label{flex-basis:100%;font-size:.95em}
+ #awm-reroll-status-bar :is(.awm-reroll-now,.awm-reroll-stop){margin-left:auto}
+ #awm-reroll-status-bar .awm-reroll-stop{margin-left:0}
+ #awmMain .awm-auto-reroll-options{gap:6px}
+ #awmMain .awm-auto-reroll-options>input[type="text"]{flex-basis:100%}
+}
 /* V13.6-T9: 记录面板 中断半成品 / 收藏配方 */
 #awmMain .awm-gs-partial,#awmMain .awm-gs-recipes{margin-top:6px;border:1px solid var(--SmartThemeBorderColor);border-radius:var(--mainBorderRadius,7px);padding:4px 8px;background:color-mix(in srgb,var(--SmartThemeBodyColor) 4%,transparent)}
 #awmMain .awm-gs-partial>summary,#awmMain .awm-gs-recipes>summary{cursor:pointer;min-height:28px;display:flex;align-items:center;font-size:.88em;opacity:.9}
