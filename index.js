@@ -1929,10 +1929,11 @@
             if (!value) throw Error('API 预设模块尚未就绪');
             return value;
         };
-        const openApiPreset = preset => {
-            const open = hostWindow.__awmOpenPresetApiBindingDialog;
-            if (typeof open !== 'function') return toast('API 预设面板尚未就绪', 'warning');
-            try { if(open(typeof preset==='string'?preset:undefined)===false)toast('API 预设面板尚未就绪', 'warning'); } catch (_) { toast('API 预设面板打开失败', 'warning'); }
+        const openApiPreset = async preset => {
+            const save = hostWindow.__awmOpenPresetApiBindingDialog;
+            if (typeof save !== 'function') return toast('快捷套餐尚未就绪', 'warning');
+            try { await save(typeof preset === 'string' ? preset : undefined); }
+            catch (_) { toast('套餐保存框打开失败', 'warning'); }
         };
         const copyPartial = async text => {
             try {
@@ -1975,7 +1976,7 @@
         recipeActions.append(mkAsyncBtn('收藏当前配置', () => {
             const current = binding();
             return recipes().save({...current.captureCurrentAsBinding(), preset: current.getCurrentPresetName()});
-        }, 'save'), mkBtn('打开 API 预设绑定', openApiPreset));
+        }, 'save'), mkBtn('保存套餐', openApiPreset));
         actionBar.after(recipeBox);
         let recipeSeq = 0;
         const renderRecipes = async () => {
@@ -1997,7 +1998,7 @@
                         input.value = recipe.note || ''; input.maxLength = 2000; input.setAttribute('aria-label', '配方备注');
                         editor.append(input, mkAsyncBtn('保存备注', () => recipes().updateNote(recipe.id, input.value), 'note'), mkBtn('取消', () => editor.remove()));
                         item.append(editor); input.focus();
-                    }), mkAsyncBtn('删除', () => recipes().remove(recipe.id), 'remove'), mkBtn('API 预设', () => openApiPreset(recipe.preset)));
+                    }), mkAsyncBtn('删除', () => recipes().remove(recipe.id), 'remove'), mkBtn('保存套餐', () => openApiPreset(recipe.preset)));
                     item.append(actions); recipeList.append(item);
                 }
             } catch (_) {
@@ -2125,7 +2126,7 @@
                 const saveRecipe = mkAsyncBtn('收藏配方', () => recipes().save({ recipeSnapshot: r.recipeSnapshot }), 'save');
                 const useRecipe = mkAsyncBtn('快速调用', () => binding().applyRecipe(r.recipeSnapshot), 'apply');
                 saveRecipe.disabled = useRecipe.disabled = !r.recipeSnapshot;
-                actions.append(saveRecipe, useRecipe, mkBtn('API 预设', () => openApiPreset(r.recipeSnapshot?.preset || r.preset)));
+                actions.append(saveRecipe, useRecipe, mkBtn('保存套餐', () => openApiPreset(r.recipeSnapshot?.preset || r.preset)));
                 item.append(actions);
                 list.append(item);
             });
@@ -3721,7 +3722,7 @@
         },{once:true});
         mmPresetWithoutBlur(focus,()=>{dialog.show();mmToolDialogBind(dialog);{const coarse=!!hostWindow.matchMedia?.('(pointer: coarse)')?.matches;if(!coarse&&!(hostWindow.innerWidth<=600))q('search').focus({preventScroll:true});}});
         try{
-            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=14.0')]);
+            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=14.2')]);
             if(!alive())return;
             native=host;readGroups=tools.getPresetPromptGroupState;
             styleBridge=tools.presetStyleBridge||hostWindow.__awmPresetStyleBridge||null;
@@ -4024,7 +4025,7 @@
                 restore.onclick=async()=>{
                     if(busy)return;setBusy(true);status('正在读取备份…');
                     try{
-                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=14.0');
+                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=14.2');
                         if(typeof hostWindow.__awmBackupRestore!=='function')throw Error('备份恢复尚未加载，请重试');
                         const result=await hostWindow.__awmBackupRestore({name:item.name,parentDialog:dialog,readText:async()=>await(await mmBackupFetch('/api/backups/chat/download',{name:item.name})).text()});
                         if(result)status('已恢复为聊天文件：'+(result.name||result.fileName||'新聊天')+'。原备份保留。');else status('已取消恢复');
@@ -4724,7 +4725,7 @@
     }
     function mmExportDiagnostics() {
         mmLog('ui', 'settings', 'export-log');
-        const blob = new Blob([JSON.stringify({ version: '14.0', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
+        const blob = new Blob([JSON.stringify({ version: '14.2', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
         const link = root.createElement('a'); link.href = URL.createObjectURL(blob);
         link.download = mmNextLogName(); link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     }
@@ -6567,7 +6568,7 @@
     }
     function mmApplyLauncherVisibility(visible) {
         const button=root.getElementById('awm-launcher-v54');
-        if(button){button.hidden=!visible;button.style.display=visible?'':'none';if(visible)hostWindow.requestAnimationFrame(()=>mmLauncherClamp(button));}
+        if(button){if(!visible)button.dispatchEvent(new hostWindow.Event('awm-launcher-hidden'));button.hidden=!visible;button.style.display=visible?'':'none';if(visible)hostWindow.requestAnimationFrame(()=>mmLauncherClamp(button));}
         root.querySelectorAll('#awmLauncherVisible').forEach(input=>input.checked=visible);
     }
     function mmSetLauncherVisible(visible) {
@@ -6603,7 +6604,7 @@
     }
     async function mmToggleMaskFromLauncher(){
         try{
-            if(typeof hostWindow.__awmMaskToggle!=='function')await import('./vendor/selected-tools.js?v=14.0');
+            if(typeof hostWindow.__awmMaskToggle!=='function')await import('./vendor/selected-tools.js?v=14.2');
             if(typeof hostWindow.__awmMaskToggle!=='function')throw Error('打码功能尚未加载，请重新打开鱼板面');
             await hostWindow.__awmMaskToggle();
         }catch(error){toast(error.message||'打码启动失败','error');}
@@ -6611,7 +6612,7 @@
     function mmCreateLauncher() {
         if (root.getElementById('awm-launcher-v54')) return;
         const button = root.createElement('button'); button.id = 'awm-launcher-v54'; button.type = 'button';
-        button.title = '点击打开鱼板面，长按快捷套餐'; button.setAttribute('aria-label', '鱼板面，长按快捷套餐');button.dataset.awmLauncher='';button.setAttribute('aria-pressed','false');
+        button.title = '点击打开鱼板面，按住 3 秒松手打码，按住 8 秒切套餐'; button.setAttribute('aria-label', button.title);button.dataset.awmLauncher='';button.setAttribute('aria-pressed','false');
         button.style.cssText = 'position:fixed;z-index:2147483000;right:18px;bottom:95px;padding:0;border:0;background:transparent;box-shadow:none;cursor:grab;touch-action:none;overflow:visible;display:block';
         const picture = root.createElement('img'); picture.src = hostWindow.__awmMaskIcons?.[0]||MM_LAUNCHER_IMAGE; picture.alt = ''; picture.draggable = false;
         picture.style.cssText = 'width:100%;height:100%;object-fit:contain;pointer-events:none'; button.appendChild(picture);
@@ -6623,12 +6624,82 @@
         } catch (_) {}
         awmBindSharedViewport();
         awmQueueViewportLayout();
-        let drag=null,longTimer=null;
-        button.addEventListener('pointerdown',e=>{drag={id:e.pointerId,x:e.clientX,y:e.clientY,left:button.getBoundingClientRect().left,top:button.getBoundingClientRect().top,moved:false,long:false};if(e.button!==undefined&&e.button!==0){drag=null;return;}e.preventDefault();try{button.setPointerCapture(e.pointerId);}catch(_){}longTimer=hostWindow.setTimeout(()=>{if(drag&&!drag.moved){drag.long=true;if(typeof hostWindow.__awmLauncherLongPress==='function')hostWindow.__awmLauncherLongPress(button,e);else mmToggleMaskFromLauncher();}},480);});
-        button.addEventListener('pointermove',e=>{if(!drag||drag.id!==e.pointerId||drag.long)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.abs(dx)+Math.abs(dy)>6){drag.moved=true;hostWindow.clearTimeout(longTimer);}if(!drag.moved)return;button.style.left=drag.left+dx+'px';button.style.top=drag.top+dy+'px';button.style.right=button.style.bottom='auto';mmLauncherClamp(button,undefined,true);});
-        button.addEventListener('pointerup',e=>{if(!drag||drag.id!==e.pointerId)return;hostWindow.clearTimeout(longTimer);if(drag.moved){try{hostWindow.localStorage.setItem(MM_LAUNCHER_KEY+'.position',JSON.stringify({x:button.offsetLeft,y:button.offsetTop}));}catch(_){}}else if(!drag.long){open();}drag=null;});
-        button.addEventListener('pointercancel',()=>{hostWindow.clearTimeout(longTimer);drag=null;});
-        button.addEventListener('contextmenu',e=>e.preventDefault());
+        let press = null, timer, blockUntil = 0;
+        const now = () => hostWindow.performance.now();
+        const elapsed = p => now() - p.start;
+        function clearPress() {
+            hostWindow.clearTimeout(timer);
+            press = null;
+            blockUntil = now() + 600;
+        }
+        function cancel() {
+            if (press) clearPress();
+        }
+        function showCombos(p, held) {
+            p.menu = true;
+            const bridge = hostWindow.__awmLauncherLongPress;
+            if (typeof bridge === 'function') bridge(button, held ? p.event : undefined);
+            else toast('快捷套餐尚未就绪', 'warning');
+        }
+        function advance(p) {
+            if (press !== p || p.moved || p.menu) return;
+            if (root.hidden || button.hidden || !button.isConnected) return cancel();
+            const ms = elapsed(p);
+            if (ms >= 8000) return showCombos(p, true);
+            if (ms >= 3000 && !p.hinted) {
+                p.hinted = true;
+                toast('松手打码，继续按到 8 秒切套餐', 'info', true);
+            }
+            timer = hostWindow.setTimeout(() => advance(p), (p.hinted ? 8000 : 3000) - ms);
+        }
+        root.addEventListener('pointerdown', e => {
+            if (press && e.pointerId !== press.id) cancel();
+        }, true);
+        button.addEventListener('pointerdown', e => {
+            if (press || e.isPrimary === false || e.button !== 0) return cancel();
+            e.preventDefault();
+            const { left, top } = button.getBoundingClientRect();
+            const p = press = { id: e.pointerId, start: now(), event: e, left, top };
+            try { button.setPointerCapture(e.pointerId); } catch (_) {}
+            advance(p);
+        });
+        function move(e) {
+            const p = press;
+            if (!p || p.id !== e.pointerId || p.menu) return;
+            const dx = e.clientX - p.event.clientX, dy = e.clientY - p.event.clientY;
+            if (!p.moved && !(Math.hypot(dx, dy) > 6)) return;
+            p.moved = true;
+            hostWindow.clearTimeout(timer);
+            button.style.left = p.left + dx + 'px'; button.style.top = p.top + dy + 'px';
+            button.style.right = button.style.bottom = 'auto';
+            mmLauncherClamp(button, undefined, true);
+        }
+        button.addEventListener('pointermove', move);
+        button.addEventListener('pointerup', e => {
+            const p = press;
+            if (!p || p.id !== e.pointerId) return;
+            if (root.hidden || button.hidden || !button.isConnected) return cancel();
+            const ms = elapsed(p);
+            if (!p.moved) move(e);
+            clearPress();
+            if (p.menu) return;
+            if (p.moved) {
+                try { hostWindow.localStorage.setItem(MM_LAUNCHER_KEY + '.position', JSON.stringify({ x: button.offsetLeft, y: button.offsetTop })); } catch (_) {}
+            } else if (ms >= 8000) showCombos(p, false);
+            else if (ms >= 3000) void mmToggleMaskFromLauncher();
+            else open();
+        });
+        for (const type of ['pointercancel', 'lostpointercapture']) {
+            button.addEventListener(type, e => { if (press?.id === e.pointerId) cancel(); });
+        }
+        hostWindow.addEventListener('blur', cancel);
+        root.addEventListener('visibilitychange', cancel);
+        button.addEventListener('awm-launcher-hidden', cancel);
+        button.addEventListener('contextmenu', e => { e.preventDefault(); e.stopImmediatePropagation(); });
+        button.addEventListener('click', e => {
+            e.preventDefault(); e.stopImmediatePropagation();
+            if (!press && e.detail === 0 && now() >= blockUntil) open();
+        });
     }
     function createMenuButton() {
         if (root.getElementById('awm-menu-button-v04')) return;
@@ -7646,20 +7717,20 @@
         mmWatchPersonaTags();
         mmInitInlineEditing();
         mmPresetSearchWatch();
-        import('./vendor/selected-tools.js?v=14.0').then(module=>{module.bindExtraToolsSettings?.();}).catch(error=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败',error));
+        import('./vendor/selected-tools.js?v=14.2').then(module=>{module.bindExtraToolsSettings?.();}).catch(error=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败',error));
         mmInjectExtensionSettings();
         mmBackupIdleInit();
         mmBackupSchedule(true);
-        console.log('[鲜虾鱼板面] V14.0 loaded');
+        console.log('[鲜虾鱼板面] V14.2 loaded');
         try {
             const manifestUrl = new URL('./manifest.json?t=' + Date.now(), import.meta.url);
             fetch(manifestUrl, { credentials: 'same-origin', cache: 'no-store' })
                 .then(res => res.ok ? res.json() : null)
                 .then(data => {
                     const latest = typeof data?.version === 'string' ? data.version.trim() : '';
-                    if (latest && latest !== '14.0' && !hostWindow.__awmVersionHintShown) {
+                    if (latest && latest !== '14.2' && !hostWindow.__awmVersionHintShown) {
                         hostWindow.__awmVersionHintShown = true;
-                        hostWindow.toastr?.info?.(`检测到鲜虾鱼板面已更新至 V${latest}（当前页面缓存为 V14.0），请强刷页面加载最新脚本`, '鲜虾鱼板面', { timeOut: 6000 });
+                        hostWindow.toastr?.info?.(`检测到鲜虾鱼板面已更新至 V${latest}（当前页面缓存为 V14.2），请强刷页面加载最新脚本`, '鲜虾鱼板面', { timeOut: 6000 });
                     }
                 })
                 .catch(() => {});
