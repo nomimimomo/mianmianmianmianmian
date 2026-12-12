@@ -968,6 +968,24 @@
         vvBound = false;
     }
 
+    // 手动收录只临时收起面板，保留当前页、草稿及滚动位置。
+    let selectionPickPanel = null;
+    const notifySelectionPanel = visible => root.dispatchEvent(new hostWindow.CustomEvent('awm-selection-panel', {detail: visible}));
+    root.addEventListener?.('awm-selection-picking', event => {
+        const panel = root.getElementById(PANEL_ID);
+        if (event.detail) {
+            if (!panel?.getClientRects().length) return;
+            selectionPickPanel = {panel, display: panel.style.display};
+            panel.style.display = 'none';
+            notifySelectionPanel(false);
+        } else if (selectionPickPanel) {
+            const previous = selectionPickPanel;
+            selectionPickPanel = null;
+            if (previous.panel !== panel || !panel?.isConnected) return;
+            panel.style.display = previous.display;
+            notifySelectionPanel(true);
+        }
+    });
     function open() {
         addStyle();
         makePanel();
@@ -977,6 +995,7 @@
         panel.style.width = '';
         panel.style.height = '';
         panel.style.display = 'block';
+        notifySelectionPanel(true);
         awmFixContrast();
         awmLayoutEnsureHandle(panel);
         awmLayoutShowLock(panel);
@@ -995,6 +1014,8 @@
         awmCaptureStyleView();
         if(root.getElementById('awmMian')){mmPersistCurrent('char');mmPersistCurrent('user');}
         if (p) p.style.display = 'none';
+        selectionPickPanel = null;
+        notifySelectionPanel(false);
         mmLog('panel', 'panel', 'close');
         unbindViewportListeners();
     }
@@ -3722,7 +3743,7 @@
         },{once:true});
         mmPresetWithoutBlur(focus,()=>{dialog.show();mmToolDialogBind(dialog);{const coarse=!!hostWindow.matchMedia?.('(pointer: coarse)')?.matches;if(!coarse&&!(hostWindow.innerWidth<=600))q('search').focus({preventScroll:true});}});
         try{
-            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=14.2')]);
+            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=14.3')]);
             if(!alive())return;
             native=host;readGroups=tools.getPresetPromptGroupState;
             styleBridge=tools.presetStyleBridge||hostWindow.__awmPresetStyleBridge||null;
@@ -4025,7 +4046,7 @@
                 restore.onclick=async()=>{
                     if(busy)return;setBusy(true);status('正在读取备份…');
                     try{
-                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=14.2');
+                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=14.3');
                         if(typeof hostWindow.__awmBackupRestore!=='function')throw Error('备份恢复尚未加载，请重试');
                         const result=await hostWindow.__awmBackupRestore({name:item.name,parentDialog:dialog,readText:async()=>await(await mmBackupFetch('/api/backups/chat/download',{name:item.name})).text()});
                         if(result)status('已恢复为聊天文件：'+(result.name||result.fileName||'新聊天')+'。原备份保留。');else status('已取消恢复');
@@ -4725,7 +4746,7 @@
     }
     function mmExportDiagnostics() {
         mmLog('ui', 'settings', 'export-log');
-        const blob = new Blob([JSON.stringify({ version: '14.2', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
+        const blob = new Blob([JSON.stringify({ version: '14.3', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
         const link = root.createElement('a'); link.href = URL.createObjectURL(blob);
         link.download = mmNextLogName(); link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     }
@@ -6604,7 +6625,7 @@
     }
     async function mmToggleMaskFromLauncher(){
         try{
-            if(typeof hostWindow.__awmMaskToggle!=='function')await import('./vendor/selected-tools.js?v=14.2');
+            if(typeof hostWindow.__awmMaskToggle!=='function')await import('./vendor/selected-tools.js?v=14.3');
             if(typeof hostWindow.__awmMaskToggle!=='function')throw Error('打码功能尚未加载，请重新打开鱼板面');
             await hostWindow.__awmMaskToggle();
         }catch(error){toast(error.message||'打码启动失败','error');}
@@ -7717,20 +7738,20 @@
         mmWatchPersonaTags();
         mmInitInlineEditing();
         mmPresetSearchWatch();
-        import('./vendor/selected-tools.js?v=14.2').then(module=>{module.bindExtraToolsSettings?.();}).catch(error=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败',error));
+        import('./vendor/selected-tools.js?v=14.3').then(module=>{module.bindExtraToolsSettings?.();}).catch(error=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败',error));
         mmInjectExtensionSettings();
         mmBackupIdleInit();
         mmBackupSchedule(true);
-        console.log('[鲜虾鱼板面] V14.2 loaded');
+        console.log('[鲜虾鱼板面] V14.3 loaded');
         try {
             const manifestUrl = new URL('./manifest.json?t=' + Date.now(), import.meta.url);
             fetch(manifestUrl, { credentials: 'same-origin', cache: 'no-store' })
                 .then(res => res.ok ? res.json() : null)
                 .then(data => {
                     const latest = typeof data?.version === 'string' ? data.version.trim() : '';
-                    if (latest && latest !== '14.2' && !hostWindow.__awmVersionHintShown) {
+                    if (latest && latest !== '14.3' && !hostWindow.__awmVersionHintShown) {
                         hostWindow.__awmVersionHintShown = true;
-                        hostWindow.toastr?.info?.(`检测到鲜虾鱼板面已更新至 V${latest}（当前页面缓存为 V14.2），请强刷页面加载最新脚本`, '鲜虾鱼板面', { timeOut: 6000 });
+                        hostWindow.toastr?.info?.(`检测到鲜虾鱼板面已更新至 V${latest}（当前页面缓存为 V14.3），请强刷页面加载最新脚本`, '鲜虾鱼板面', { timeOut: 6000 });
                     }
                 })
                 .catch(() => {});

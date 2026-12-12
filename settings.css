@@ -477,3 +477,19 @@ dialog.awm-combo-save{position:fixed;inset:auto;margin:0;box-sizing:border-box;p
 /* 只屏蔽第三方消息头书摘按钮，保留姓名、状态、模型与其他操作。 */
 #chat .mes .mes_buttons .gaga-reply-badge,
 #chat .mes .mes_buttons span:has(> .gaga-reply-badge){display:none!important}
+
+/* 选文工具栏 */
+#awmSelectionToolbar .awm-selection-proxy{display:inline-flex;pointer-events:auto;white-space:nowrap;font-variant-numeric:tabular-nums}
+#awmSelectionToolbar .awm-selection-proxy[hidden]{display:none!important}
+#awmSelectionToolbar .awm-selection-proxy[data-counted]{min-width:6.5em!important}
+[data-awm-selection-settings] .awm-selection-settings-head{flex-wrap:wrap}
+[data-awm-selection-settings] .awm-selection-settings-head h3{flex:1 0 auto}
+[data-awm-selection-settings] .menu_button{white-space:nowrap;flex:none;width:auto}
+[data-awm-selection-settings] .awm-selection-options label{display:flex;align-items:center;gap:6px;min-width:0}
+[data-awm-selection-settings] .awm-selection-options select{width:auto!important;max-width:8em;flex:none;font-size:.88em;margin:0}
+[data-awm-selection-settings] .awm-switch-caption{overflow-wrap:anywhere}
+@media(max-width:600px){
+ [data-awm-selection-settings] .awm-selection-options{display:grid!important;grid-template-columns:minmax(0,1fr)}
+ [data-awm-selection-settings] .awm-selection-options label{flex-direction:row-reverse;justify-content:space-between}
+ [data-awm-selection-settings] .awm-selection-settings-head .menu_button{font-size:.82em;padding:5px 7px}
+}
