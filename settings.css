@@ -486,7 +486,7 @@ dialog.awm-combo-save{position:fixed;inset:auto;margin:0;box-sizing:border-box;p
 [data-awm-selection-settings] .awm-selection-settings-head h3{flex:1 0 auto}
 [data-awm-selection-settings] .menu_button{white-space:nowrap;flex:none;width:auto}
 [data-awm-selection-settings] .awm-selection-options label{display:flex;align-items:center;gap:6px;min-width:0}
-[data-awm-selection-settings] .awm-selection-options select{width:auto!important;max-width:8em;flex:none;font-size:.88em;margin:0}
+[data-awm-selection-settings] .awm-selection-options input[type="checkbox"]{flex:none;width:18px;height:18px;margin:0;cursor:pointer}
 [data-awm-selection-settings] .awm-switch-caption{overflow-wrap:anywhere}
 @media(max-width:600px){
  [data-awm-selection-settings] .awm-selection-options{display:grid!important;grid-template-columns:minmax(0,1fr)}
