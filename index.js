@@ -969,13 +969,14 @@
     }
 
     // 手动收录只临时收起面板，保留当前页、草稿及滚动位置。
-    let selectionPickPanel = null;
+    let selectionPickPanel = null, selectionPickBound = false;
     const notifySelectionPanel = visible => root.dispatchEvent(new hostWindow.CustomEvent('awm-selection-panel', {detail: visible}));
-    root.addEventListener?.('awm-selection-picking', event => {
+    const onSelectionPicking = event => {
         const panel = root.getElementById(PANEL_ID);
         if (event.detail) {
             if (!panel?.getClientRects().length) return;
             selectionPickPanel = {panel, display: panel.style.display};
+            awmPauseContrastObservers();
             panel.style.display = 'none';
             notifySelectionPanel(false);
         } else if (selectionPickPanel) {
@@ -983,10 +984,35 @@
             selectionPickPanel = null;
             if (previous.panel !== panel || !panel?.isConnected) return;
             panel.style.display = previous.display;
+            if (panel.style.display !== 'none') { awmResumeContrastObservers(panel); awmFixContrast(); }
             notifySelectionPanel(true);
         }
-    });
+    };
+    function mmEnsurePanelHostListeners() {
+        if (!selectionPickBound && root.addEventListener) {
+            root.addEventListener('awm-selection-picking', onSelectionPicking);
+            selectionPickBound = true;
+        }
+        const stCtx = hostWindow.SillyTavern?.getContext?.() || {};
+        const stEvents = stCtx.eventSource, chatChangedEv = stCtx.eventTypes?.CHAT_CHANGED || 'chat_id_changed';
+        if (stEvents?.on && !mmRuntime.chatChangeOff) {
+            const onStChatChanged = () => {
+                mmRuntime.contextStale.char = true; mmRuntime.contextStale.user = true;
+                const exp = mmRuntime.expandState;
+                if (exp && typeof mmCloseExpandField === 'function') {
+                    const cur = mmCurrentTarget(exp.side);
+                    if (mmDraftKey(exp.side, cur) !== exp.targetKey) {
+                        mmCloseExpandField({ commit: true, restoreFocus: false, reason: 'chat-changed' });
+                        mmPersistCurrent(exp.side);
+                    }
+                }
+            };
+            stEvents.on(chatChangedEv, onStChatChanged);
+            mmRuntime.chatChangeOff = () => stEvents.removeListener?.(chatChangedEv, onStChatChanged);
+        }
+    }
     function open() {
+        mmEnsurePanelHostListeners();
         addStyle();
         makePanel();
         const panel = root.getElementById(PANEL_ID);
@@ -996,11 +1022,12 @@
         panel.style.height = '';
         panel.style.display = 'block';
         notifySelectionPanel(true);
+        awmResumeContrastObservers(panel);
         awmFixContrast();
         awmLayoutEnsureHandle(panel);
         awmLayoutShowLock(panel);
         hydrateTavernData();
-        render(awmCurrentPage);
+        if (!mmReuseMianIfSafe()) render(awmCurrentPage);
         mmLog('panel', 'panel', 'open');
         centerPanel();
         // 面板首次插入 DOM 时字体/图片等可能还没完成排版，下一帧再校正一次更保险。
@@ -1012,7 +1039,15 @@
         awmEndStyleFocus();
         const p = root.getElementById(PANEL_ID);
         awmCaptureStyleView();
-        if(root.getElementById('awmMian')){mmPersistCurrent('char');mmPersistCurrent('user');}
+        if (typeof mmCloseExpandField === 'function') mmCloseExpandField({ commit: true, restoreFocus: false, reason: 'panel-close' });
+        if (root.getElementById('awmMian')) {
+            mmPersistCurrent('char'); mmPersistCurrent('user');
+            if (mmRuntime.layoutObserver) { try { mmRuntime.layoutObserver.disconnect(); } catch (_) {} mmRuntime.layoutObserver = null; }
+            for (const side of ['char', 'user']) {
+                if (mmRuntime.frames[side] && !mmRuntime.ready[side]) mmDisposePane(side, 'close-mid-load');
+            }
+        }
+        awmPauseContrastObservers();
         if (p) p.style.display = 'none';
         selectionPickPanel = null;
         notifySelectionPanel(false);
@@ -1050,6 +1085,7 @@
         if (mmWriteLocked()) return;
         if (!mmPageEnabled(page)) page='settings';
         main.classList.remove('awm-panel-settings');
+        if (typeof mmCloseExpandField === 'function') mmCloseExpandField({ commit: true, restoreFocus: false, reason: 'tab-switch' });
         if (root.getElementById('awmMian')) {
             mmPersistCurrent('char'); mmPersistCurrent('user');
             // A pending load cannot finish into a destroyed frame.
@@ -1061,6 +1097,7 @@
         // the backup cleaner never deadlocks in a busy state.
         if (awmCurrentPage === 'settings' && page !== 'settings') mmBackupConfirmResolve?.(false);
         awmCurrentPage=page;
+        if (page !== 'mianmian' && root.getElementById('awmMian')) mmDisposeMian('tab-switch');
         if (page === 'mianmian') renderMian(main);
         if (page === 'styles') renderStyles(main);
         if (page === 'settings') renderPanelSettings(main);
@@ -1850,8 +1887,40 @@
         panel.querySelectorAll('.awm-tag').forEach(el=>{const tone=awmTagTone(el.dataset.tag||el.dataset.listTag||el.dataset.batchTag||el.dataset.suggestTag||el.textContent.replace(/×/g,'').trim());if(el.dataset.tone!==tone)el.dataset.tone=tone});
         for(const side of ['char','user'])apply(mmFrame(side)?.contentDocument?.body,[['--bg',background],['--panel',background],['--ink',foreground]]);
     }
+    let awmContrastEntries = [];
+    let awmContrastRefresh = null;
+    let awmContrastFrame = 0;
+    function awmPauseContrastObservers() {
+        if (awmContrastFrame) { hostWindow.cancelAnimationFrame?.(awmContrastFrame); awmContrastFrame = 0; }
+        for (const item of awmContrastEntries) { try { item.observer.disconnect(); } catch (_) {} }
+    }
+    function awmResumeContrastObservers(panel) {
+        const targetPanel = panel || root.getElementById(PANEL_ID);
+        if (!targetPanel?.isConnected || targetPanel.style.display === 'none' || !awmContrastEntries.length) return;
+        for (const item of awmContrastEntries) {
+            try {
+                item.observer.disconnect();
+                const node = item.kind === 'panel' ? targetPanel : item.kind === 'html' ? root.documentElement : root.body;
+                if (node) item.observer.observe(node, item.options);
+            } catch (_) {}
+        }
+    }
+    function awmDisposeContrastObservers() {
+        awmPauseContrastObservers();
+        awmContrastEntries = [];
+        awmContrastRefresh = null;
+        const panel = root.getElementById(PANEL_ID);
+        if (panel) delete panel.dataset.awmStyleUiBound;
+    }
     function awmEnhanceStyleUI(panel) {
-        const style=root.createElement('style');style.textContent=`
+        if (!panel) return;
+        if (panel.dataset.awmStyleUiBound === '1' && awmContrastEntries.length) {
+            awmResumeContrastObservers(panel);
+            return;
+        }
+        panel.dataset.awmStyleUiBound = '1';
+        if (!panel.querySelector('style[data-awm-style-ui]')) {
+            const style=root.createElement('style');style.dataset.awmStyleUi='1';style.textContent=`
         #${PANEL_ID}{color:var(--awm-safe-ink,var(--SmartThemeBodyColor))}
         #${PANEL_ID} .awm-input,#${PANEL_ID} .awm-select,#${PANEL_ID} .awm-area,#${PANEL_ID} .awm-modal-box,#${PANEL_ID} .awm-dialog,#${PANEL_ID} .awm-mm-dialog,#${PANEL_ID} select,#${PANEL_ID} .awm-tag-editor-input{background:var(--awm-safe-bg)!important;color:var(--awm-safe-ink)!important}
         #${PANEL_ID} .awm-btn,#${PANEL_ID} .awm-tag,#${PANEL_ID} .awm-tab{color:var(--awm-safe-ink)}
@@ -1871,11 +1940,22 @@
         .awm-compare-cols{display:grid;grid-template-columns:1fr 1fr;gap:12px;flex:1;min-height:0;overflow:auto}.awm-compare-cols section{display:flex;flex-direction:column;min-height:0;min-width:0}.awm-compare-cols pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;min-height:0}.awm-compare-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
         @container(max-width:680px){.awm-compare-cols{grid-template-columns:1fr;grid-template-rows:1fr 1fr}}
         `;panel.appendChild(style);
-        let queued=false;const refresh=()=>{if(queued)return;queued=true;hostWindow.requestAnimationFrame(()=>{queued=false;awmFixContrast()})};
-        new MutationObserver(refresh).observe(panel,{childList:true,subtree:true});
-        new MutationObserver(refresh).observe(root.documentElement,{attributes:true,attributeFilter:['style','class']});
-        if(root.body)new MutationObserver(refresh).observe(root.body,{attributes:true,attributeFilter:['style','class']});
-        refresh();
+        }
+        awmDisposeContrastObservers();
+        panel.dataset.awmStyleUiBound = '1';
+        awmContrastRefresh=()=>{
+            if(awmContrastFrame)return;
+            const currentPanel=root.getElementById(PANEL_ID);
+            if(!currentPanel?.isConnected||currentPanel.style.display==='none')return;
+            awmContrastFrame=hostWindow.requestAnimationFrame(()=>{awmContrastFrame=0;awmFixContrast();});
+        };
+        awmContrastEntries=[
+            {kind:'panel',observer:new MutationObserver(awmContrastRefresh),options:{childList:true,subtree:true}},
+            {kind:'html',observer:new MutationObserver(awmContrastRefresh),options:{attributes:true,attributeFilter:['style','class']}},
+        ];
+        if(root.body)awmContrastEntries.push({kind:'body',observer:new MutationObserver(awmContrastRefresh),options:{attributes:true,attributeFilter:['style','class']}});
+        awmResumeContrastObservers(panel);
+        awmContrastRefresh();
     }
     // 9. 设置 / 酒馆文风库
     // ============================================================
@@ -3743,7 +3823,7 @@
         },{once:true});
         mmPresetWithoutBlur(focus,()=>{dialog.show();mmToolDialogBind(dialog);{const coarse=!!hostWindow.matchMedia?.('(pointer: coarse)')?.matches;if(!coarse&&!(hostWindow.innerWidth<=600))q('search').focus({preventScroll:true});}});
         try{
-            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=14.6')]);
+            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=14.7')]);
             if(!alive())return;
             native=host;readGroups=tools.getPresetPromptGroupState;
             styleBridge=tools.presetStyleBridge||hostWindow.__awmPresetStyleBridge||null;
@@ -4046,7 +4126,7 @@
                 restore.onclick=async()=>{
                     if(busy)return;setBusy(true);status('正在读取备份…');
                     try{
-                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=14.6');
+                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=14.7');
                         if(typeof hostWindow.__awmBackupRestore!=='function')throw Error('备份恢复尚未加载，请重试');
                         const result=await hostWindow.__awmBackupRestore({name:item.name,parentDialog:dialog,readText:async()=>await(await mmBackupFetch('/api/backups/chat/download',{name:item.name})).text()});
                         if(result)status('已恢复为聊天文件：'+(result.name||result.fileName||'新聊天')+'。原备份保留。');else status('已取消恢复');
@@ -4698,7 +4778,9 @@
         frames: {}, ready: { char: false, user: false }, target: { char: null, user: null },
         pendingLoad: { char: null, user: null }, rawCards: { char: null }, loadedTarget: { char: null, user: null }, loadedWorldbooks: { char: null, user: null }, preserveWorldbookDraft: { char: false, user: false }, active: 'char', loading: { char: false, user: false },
         requestSeq: { char: 0, user: 0 }, loadWaiters: { char: null, user: null }, autosaveTimers: {}, pendingWrite: null,
-        activeOperation: { char: null, user: null }, lastOperation: { char: null, user: null }, operationSequence: 0, currentDraft: {}, bookClaims: new Set(), status: {}, statusTimers: {}
+        activeOperation: { char: null, user: null }, lastOperation: { char: null, user: null }, operationSequence: 0, currentDraft: {}, bookClaims: new Set(), status: {}, statusTimers: {},
+        paneCleanups: { char: null, user: null }, frameTokens: { char: 0, user: 0 }, contextStale: { char: false, user: false }, chatChangeOff: null,
+        readFailed: { char: false, user: false }, readError: { char: '', user: '' }, loadedCardTarget: { char: null, user: null }, expandState: null
     };
     const MM_DIAGNOSTICS_KEY='鲜虾鱼板面.diagnostics.session.v1';
     const mmDiagnostics = (()=>{try{const saved=JSON.parse(hostWindow.sessionStorage.getItem(MM_DIAGNOSTICS_KEY)||'[]');return Array.isArray(saved)?saved.slice(-1000):[];}catch{return [];}})();
@@ -4746,7 +4828,7 @@
     }
     function mmExportDiagnostics() {
         mmLog('ui', 'settings', 'export-log');
-        const blob = new Blob([JSON.stringify({ version: '14.6', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
+        const blob = new Blob([JSON.stringify({ version: '14.7', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
         const link = root.createElement('a'); link.href = URL.createObjectURL(blob);
         link.download = mmNextLogName(); link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     }
@@ -5006,7 +5088,56 @@
         });
     }
     function mmEsc(value) { return esc(value); }
-    function mmDraftKey(side, target) { return (target?.kind || 'new') + ':' + (target?.id || target?.name || ''); }
+    function mmIsValidTargetId(side, id) {
+        if (typeof id !== 'string') return false;
+        const clean = id.trim();
+        if (!clean) return false;
+        return side === 'char' ? /\.png$/i.test(clean) : true;
+    }
+    function mmDraftKey(side, target) {
+        if (!target || typeof target !== 'object') return '';
+        const kind = target.kind || 'new';
+        if (kind === 'placeholder') return '';
+        if (kind === 'existing') return mmIsValidTargetId(side, target.id) ? 'existing:' + target.id : '';
+        const name = String(target.id || target.name || '').trim();
+        return name ? kind + ':' + name : '';
+    }
+    function mmIsOwnedDraft(side, draft, target) {
+        if (!draft?.card?.data || !target || target.kind === 'placeholder') return false;
+        if (draft.side && draft.side !== side) return false;
+        const expectedKey = mmDraftKey(side, target);
+        if (!expectedKey) return false;
+        const draftTarget = draft.target;
+        if (!draftTarget || draftTarget.kind !== target.kind) return false;
+        if (target.kind === 'existing') {
+            if (!mmIsValidTargetId(side, draftTarget.id) || draftTarget.id !== target.id) return false;
+        } else if (mmDraftKey(side, draftTarget) !== expectedKey) {
+            return false;
+        }
+        if (draft.ownerKey && draft.ownerKey !== expectedKey) return false;
+        return true;
+    }
+    function mmFindOwnedDraft(side, target, draftsSource) {
+        const key = mmDraftKey(side, target);
+        if (!key || !draftsSource || typeof draftsSource !== 'object') return null;
+        const bucket = draftsSource[side] && typeof draftsSource[side] === 'object' && !draftsSource.card
+            ? draftsSource[side] : draftsSource;
+        const candidate = bucket?.[key];
+        return mmIsOwnedDraft(side, candidate, target) ? candidate : null;
+    }
+    function mmDeleteTargetDraft(side, key) {
+        clearTimeout(mmRuntime.autosaveTimers[side]);
+        mmRuntime.currentDraft[side] = null;
+        if (!key) return;
+        const value = mmNormalize(load());
+        if (Object.hasOwn(value.mianmian.drafts[side], key)) {
+            delete value.mianmian.drafts[side][key];
+            if (value.mianmian.active[side] === key) value.mianmian.active[side] = '';
+            mmWriteData(value);
+            mmDeleteDraftAvatar(side, key);
+            mmLog('draftCache', side, 'target-cleared');
+        }
+    }
     function mmClearSideDraftCache(side) {
         clearTimeout(mmRuntime.autosaveTimers[side]);
         const value = mmNormalize(load());
@@ -5115,49 +5246,82 @@
             });
         }
     }
+    function mmCloneHostData(value) {
+        if (value == null || typeof value !== 'object') return value;
+        try { return structuredClone(value); }
+        catch (_) { return JSON.parse(JSON.stringify(value)); }
+    }
     function mmDraftSave(side, message, silent = false, capturedTarget = mmRuntime.target[side]) {
-        const card = message?.card;
-        if (!card?.data || !capturedTarget) return false;
+        if (mmRuntime.readFailed?.[side]) {
+            mmLog('saveDraft', side, 'blocked-read-failed');
+            if (!silent) toast('当前资料读取失败，已禁止保存，请先刷新重试', 'error');
+            return false;
+        }
+        const rawCard = message?.card;
+        if (!rawCard?.data || !capturedTarget || capturedTarget.kind === 'placeholder') return false;
+        const card = mmCloneHostData(rawCard);
         if (capturedTarget.name && card.data.name !== capturedTarget.name) return false;
         const key = mmDraftKey(side, capturedTarget);
-        if(key!==mmDraftKey(side,mmRuntime.target[side]))return false;
-        try{if(side==='user'&&capturedTarget.kind==='existing'&&Array.isArray(message.userTags))mmSavePersonaTags(capturedTarget.id,message.userTags);}catch(err){mmStatus(side,'标签未保存：'+err.message,true);}
+        if (!key) {
+            mmLog('saveDraft', side, 'blocked-uncertain-identity');
+            if (!silent) toast('当前资料身份不明确，已禁止保存', 'error');
+            return false;
+        }
+        if (key !== mmDraftKey(side, mmRuntime.target[side])) return false;
+        const loadedKey = mmDraftKey(side, mmRuntime.loadedCardTarget?.[side]);
+        if (!loadedKey || loadedKey !== key) {
+            mmLog('saveDraft', side, 'blocked-loaded-mismatch');
+            if (!silent) toast('编辑器当前内容与所选目标不一致，已禁止保存', 'error');
+            return false;
+        }
+        const safeUserTags = Array.isArray(message?.userTags) ? mmCloneHostData(message.userTags) : null;
+        try{if(side==='user'&&capturedTarget.kind==='existing'&&safeUserTags)mmSavePersonaTags(capturedTarget.id,safeUserTags);}catch(err){mmStatus(side,'标签未保存：'+err.message,true);}
         const current=load(), previous=current.mianmian?.drafts?.[side]?.[key];
+        const avatarData = typeof message?.avatarData === 'string' ? message.avatarData : '';
         if(previous && current.mianmian?.active?.[side]===key && (silent||previous.confirmed)
+            && previous.side===side && previous.ownerKey===key
             && JSON.stringify(previous.target)===JSON.stringify(capturedTarget)
             && JSON.stringify(previous.card)===JSON.stringify(card)
-            && previous.avatarData===(message.avatarData||'')){
-            if(!silent){if(side==='user'&&capturedTarget.kind==='existing'&&Array.isArray(message.userTags))mmSavePersonaTags(capturedTarget.id,message.userTags);toast('面面草稿已保存','success');}
+            && previous.avatarData===avatarData){
+            if(!silent){if(side==='user'&&capturedTarget.kind==='existing'&&safeUserTags)mmSavePersonaTags(capturedTarget.id,safeUserTags);toast('面面草稿已保存','success');}
             return true;
         }
         const value = mmNormalize(current);
-        const avatarData = message.avatarData || '';
         const pendingAvatar = silent && !avatarData && !previous?.avatarData && previous?.avatarDataRef;
         value.mianmian.drafts[side][key] = {
+            side, ownerKey: key,
             target: { ...capturedTarget }, card,
             avatarData, avatarDataRef: pendingAvatar || '', modified: Date.now(),
             confirmed: !silent || !!value.mianmian.drafts[side][key]?.confirmed
         };
         if (mmDraftKey(side, mmRuntime.target[side]) === key) {
             value.mianmian.active[side] = key;
-            mmRuntime.currentDraft[side] = structuredClone(message);
+            mmRuntime.currentDraft[side] = { targetKey: key, card: mmCloneHostData(card), avatarData, ...(safeUserTags ? { userTags: safeUserTags } : {}) };
         }
         try { mmWriteData(value);
             if (previous?.avatarDataRef && !avatarData && !pendingAvatar) mmDeleteDraftAvatar(side, key);
-            if (!silent && side === 'user' && capturedTarget.kind === 'existing' && Array.isArray(message.userTags)) mmSavePersonaTags(capturedTarget.id, message.userTags);
+            if (!silent && side === 'user' && capturedTarget.kind === 'existing' && safeUserTags) mmSavePersonaTags(capturedTarget.id, safeUserTags);
             mmLog('saveDraft', side, 'success'); if (!silent) toast('面面草稿已保存', 'success'); return true; }
         catch (err) { mmLog('saveDraft', side, 'failed', err); toast('草稿保存失败：' + err.message, 'error'); return false; }
     }
     function mmPersistCurrent(side) {
+        const frame = mmFrame(side);
+        if (!frame?.isConnected || !mmRuntime.ready[side] || mmRuntime.readFailed?.[side]) return;
+        const target = mmRuntime.target[side];
+        const key = mmDraftKey(side, target);
+        if (!key || mmDraftKey(side, mmRuntime.loadedCardTarget?.[side]) !== key) return;
         try {
-            const snapshot = mmFrame(side)?.contentWindow?.__mmSnapshot?.();
-            if (snapshot) { clearTimeout(mmRuntime.autosaveTimers[side]); mmDraftSave(side, snapshot, true); return; }
+            const snapshot = frame.contentWindow?.__mmSnapshot?.();
+            if (snapshot) { clearTimeout(mmRuntime.autosaveTimers[side]); mmDraftSave(side, mmCloneHostData(snapshot), true, { ...target }); return; }
         } catch (_) {}
         mmPost(side, { action: 'hostCommand', command: 'saveDraft' });
     }
     function mmDebounceDraft(side, msg) {
         clearTimeout(mmRuntime.autosaveTimers[side]);
+        if (mmRuntime.readFailed?.[side]) return;
         const capturedTarget = mmRuntime.target[side] && { ...mmRuntime.target[side] };
+        const key = mmDraftKey(side, capturedTarget);
+        if (!key || mmDraftKey(side, mmRuntime.loadedCardTarget?.[side]) !== key) return;
         mmRuntime.autosaveTimers[side] = hostWindow.setTimeout(() => mmDraftSave(side, msg, true, capturedTarget), 300);
     }
     function mmCheckReceipt(card, receipt) {
@@ -5168,32 +5332,57 @@
             receipt.bookCount !== (d.character_book?.entries || []).length)
             throw new Error('编辑器显示的资料与酒馆读取结果不一致');
     }
-    function mmApplyData(side, target, card, avatarData = '') {
+    function mmApplyData(side, target, card, avatarData = '', options = {}) {
         clearTimeout(mmRuntime.autosaveTimers[side]);
+        const readFailed = Boolean(options?.readFailed);
+        const nextKey = mmDraftKey(side, target);
+        if (mmRuntime.expandState?.side === side && (readFailed || mmRuntime.expandState.targetKey !== nextKey)) {
+            if (typeof mmCloseExpandField === 'function') mmCloseExpandField({ commit: false, restoreFocus: false, side, reason: readFailed ? 'read-failed' : 'apply-data' });
+        }
         mmRuntime.target[side] = target;
-        mmRuntime.currentDraft[side] = structuredClone({card, avatarData});
-        if (side === 'user' && !Array.isArray(card.data._mmUserTags)) card.data._mmUserTags = target.kind === 'existing' ? mmPersonaTags(target.id) : [];
-        if (side === 'char' && !Array.isArray(card.data._mmCharTags)) card.data._mmCharTags = mmNativeCharTags(target.id) ?? (Array.isArray(mmRuntime.rawCards.char?.data?.tags) ? [...mmRuntime.rawCards.char.data.tags] : []);
+        mmRuntime.readFailed[side] = readFailed;
+        mmRuntime.readError[side] = readFailed ? String(options?.errorMessage || '读取失败') : '';
+        if (readFailed || !nextKey || target?.kind === 'placeholder') {
+            mmRuntime.loadedCardTarget[side] = null;
+            mmRuntime.currentDraft[side] = null;
+        } else {
+            mmRuntime.loadedCardTarget[side] = { ...target };
+            mmRuntime.currentDraft[side] = structuredClone({ targetKey: nextKey, card, avatarData });
+        }
+        if (side === 'user' && !Array.isArray(card.data._mmUserTags)) card.data._mmUserTags = !readFailed && target.kind === 'existing' ? mmPersonaTags(target.id) : [];
+        if (side === 'char' && !Array.isArray(card.data._mmCharTags)) card.data._mmCharTags = readFailed ? [] : (mmNativeCharTags(target.id) ?? (Array.isArray(mmRuntime.rawCards.char?.data?.tags) ? [...mmRuntime.rawCards.char.data.tags] : []));
         if (mmRuntime.ready[side]) {
             try {
                 const win = mmFrame(side)?.contentWindow;
                 if (typeof win?.__mmLoad !== 'function') throw new Error('编辑器加载接口未就绪');
                 const receipt = win.__mmLoad(card, avatarData);
                 mmCheckReceipt(card, receipt);
-                hostWindow.__awmMountCuMask?.(mmFrame(side)?.contentDocument,mmRuntime.target[side],side);
-                mmRuntime.loadWaiters[side]?.resolve(receipt);
-                mmRuntime.loadWaiters[side] = null;
+                if (!readFailed) hostWindow.__awmMountCuMask?.(mmFrame(side)?.contentDocument,mmRuntime.target[side],side);
+                if (!readFailed) {
+                    mmRuntime.loadWaiters[side]?.resolve(receipt);
+                    mmRuntime.loadWaiters[side] = null;
+                }
             } catch (err) {
                 mmRuntime.loadWaiters[side]?.reject(err);
                 mmRuntime.loadWaiters[side] = null;
                 if (!mmRuntime.loadWaiters[side]) mmLog('render', side, 'failed', err);
                 mmRuntime.rawCards[side] = null;
+                mmRuntime.loadedCardTarget[side] = null;
                 // mmSelect owns the single user-facing error for this read.
             }
-        } else mmRuntime.pendingLoad[side] = { target, card, avatarData };
+        } else mmRuntime.pendingLoad[side] = { target, card, avatarData, options: readFailed ? { readFailed: true, errorMessage: mmRuntime.readError[side] } : {} };
         const pane = root.querySelector('#awmMian [data-mm-pane="' + side + '"]');
         if (pane) {
-            pane.querySelector('[data-mm-title]').textContent = target.name || (side === 'char' ? 'CHAR' : 'User');
+            if (readFailed) {
+                pane.dataset.mmReadFailed = 'true';
+                pane.dataset.mmConnected = 'false';
+                const label = target?.name || (side === 'char' ? 'CHAR' : 'User');
+                pane.querySelector('[data-mm-title]').textContent = label + ' · 读取失败';
+                pane.querySelector('[data-mm-title]').title = '尚未连接酒馆资料';
+            } else {
+                delete pane.dataset.mmReadFailed;
+                pane.querySelector('[data-mm-title]').textContent = target.name || (side === 'char' ? 'CHAR' : 'User');
+            }
             pane.querySelector('[data-mm-search]').value = '';
         }
     }
@@ -5374,6 +5563,10 @@
     async function mmSelect(side, name, explicitId, forceFresh = false) {
         if (mmWriteLocked()) return false;
         const previousTarget = mmRuntime.target[side] && { ...mmRuntime.target[side] };
+        if (typeof mmCloseExpandField === 'function' && mmRuntime.expandState?.side === side) {
+            mmCloseExpandField({ commit: true, restoreFocus: false, side, reason: 'target-switch' });
+        }
+        mmPersistCurrent(side);
         mmInlineBusy(side,'read',true);
         const seq = ++mmRuntime.requestSeq[side];
         mmRuntime.loadedTarget[side] = null;
@@ -5382,33 +5575,69 @@
         mmRuntime.loadWaiters[side]?.reject(new Error('已切换读取目标'));
         mmRuntime.loadWaiters[side] = null;
         const began = Date.now();
-        mmPersistCurrent(side);
+        let target = null;
         try {
-            if (!(side === 'char' ? mmCharacterChoices().some(card => card.name === name) : mmNames(side).includes(name)))
-                throw new Error('酒馆中找不到 ' + name);
-            const id = (side === 'char' && /\.png$/i.test(explicitId || '') ? explicitId : side === 'user' && explicitId ? explicitId :
-                side === 'user' ? mmPersonaIdentity(name) : await mmCharacterIdentity(name));
-            const target = { kind: 'existing', name, id };
+            let resolvedId = '', resolvedName = String(name || '').trim();
+            const hasExplicitId = mmIsValidTargetId(side, explicitId);
+            if (side === 'char') {
+                const choices = mmCharacterChoices();
+                if (hasExplicitId) {
+                    const matched = choices.find(card => card.id === explicitId);
+                    if (!matched) throw new Error('酒馆中找不到所选角色');
+                    resolvedId = explicitId;
+                    resolvedName = String(matched.name || resolvedName).trim();
+                } else {
+                    const matches = choices.filter(card => card.name === resolvedName);
+                    if (!matches.length) throw new Error('酒馆中找不到 ' + resolvedName);
+                    if (matches.length > 1) throw new Error('有同名 Character，请从列表指定角色');
+                    resolvedId = matches[0].id || await mmCharacterIdentity(resolvedName);
+                    if (seq !== mmRuntime.requestSeq[side]) return false;
+                    if (!mmIsValidTargetId('char', resolvedId)) throw new Error('无法确定角色头像 ID，已阻止读取');
+                }
+            } else {
+                const ids = mmApi('getPersonaIds')();
+                if (!Array.isArray(ids)) throw new Error('酒馆返回的 User 列表无效');
+                if (hasExplicitId) {
+                    if (!ids.includes(explicitId)) throw new Error('酒馆中找不到所选 User');
+                    resolvedId = explicitId;
+                } else {
+                    resolvedId = mmPersonaIdentity(resolvedName);
+                    if (!mmIsValidTargetId('user', resolvedId)) throw new Error('无法定位 User 头像 ID，已阻止读取');
+                }
+            }
+            target = { kind: 'existing', name: resolvedName, id: resolvedId };
             const previousKey = previousTarget ? mmDraftKey(side, previousTarget) : '';
             const nextKey = mmDraftKey(side, target);
-            if (forceFresh || (previousTarget && previousKey !== nextKey)) mmClearSideDraftCache(side);
+            if (forceFresh) mmDeleteTargetDraft(side, nextKey);
+            else if (previousTarget && previousKey !== nextKey) {
+                clearTimeout(mmRuntime.autosaveTimers[side]);
+                mmRuntime.currentDraft[side] = null;
+                mmRuntime.rawCards[side] = null;
+            }
             mmRuntime.target[side] = target;
             const drafts = mmNormalize(load()).mianmian.drafts[side];
-            const saved = forceFresh ? null : (drafts[nextKey] ||
-                (side === 'char' && mmNames('char').filter(value => value === name).length === 1 ? drafts['existing:' + name] : null));
+            const saved = forceFresh ? null : mmFindOwnedDraft(side, target, drafts);
             let card, avatarData = '';
-            const source = await mmApi(side === 'char' ? 'getCharacter' : 'getPersona')(id);
+            const source = await mmApi(side === 'char' ? 'getCharacter' : 'getPersona')(resolvedId);
+            if (seq !== mmRuntime.requestSeq[side]) return false;
             if (!source) throw new Error('酒馆未返回所选资料');
-            if ((source.name && source.name !== name) || (side === 'user' && source.name !== name) ||
-                (side === 'char' && source.avatar && source.avatar !== id) ||
-                (side === 'user' && source.avatar_id !== id && source.avatar !== id))
+            if ((side === 'char' && source.avatar && source.avatar !== resolvedId) ||
+                (side === 'user' && source.avatar_id !== resolvedId && source.avatar !== resolvedId))
                 throw new Error('酒馆返回的资料与所选头像 ID 不一致');
+            if (source.name) {
+                if (hasExplicitId) { resolvedName = String(source.name).trim() || resolvedName; target = { kind: 'existing', name: resolvedName, id: resolvedId }; mmRuntime.target[side] = target; }
+                else if (source.name !== resolvedName) throw new Error('酒馆返回的资料与所选头像 ID 不一致');
+            } else if (side === 'user') throw new Error('酒馆返回的 User 资料缺少名称');
             let cardData = source?.data?.data || source?.data || source || {};
             if (side === 'char') {
-                const avatarId = id;
+                const avatarId = resolvedId;
                 const raw = await mmReadRawCharacter(avatarId);
-                if(seq!==mmRuntime.requestSeq[side])return false;
-                if (raw.data.name && raw.data.name !== name) throw new Error('原始角色卡与所选角色名称不一致');
+                if (seq !== mmRuntime.requestSeq[side]) return false;
+                if (raw.avatarId !== resolvedId) throw new Error('原始角色卡头像 ID 与所选角色不一致');
+                if (raw.data.name) {
+                    if (hasExplicitId) { resolvedName = String(raw.data.name).trim() || resolvedName; target = { kind: 'existing', name: resolvedName, id: resolvedId }; mmRuntime.target[side] = target; }
+                    else if (raw.data.name !== resolvedName) throw new Error('原始角色卡与所选角色名称不一致');
+                }
                 const typed = cardData;
                 cardData = { ...raw.data, ...typed };
                 if (!String(typed.description || '').trim()) cardData.description = raw.data.description || '';
@@ -5424,7 +5653,7 @@
             const hasEmbedded = embedded && (Array.isArray(embedded.entries) ? embedded.entries.length > 0 : embedded.entries && typeof embedded.entries === 'object' && Object.keys(embedded.entries).length > 0);
             let boundName = '';
             if (side === 'char') {
-                try { boundName = mmApi('getCharWorldbookNames')(name)?.primary || ''; }
+                try { boundName = mmApi('getCharWorldbookNames')(resolvedName)?.primary || ''; }
                 catch (error) { mmLog('readBook',side,'binding-unavailable',error,began); }
             }
             const rawName = side === 'char' ? mmRuntime.rawCards.char?.data?.extensions?.world || mmRuntime.rawCards.char?.data?.worldbook || '' : '';
@@ -5434,26 +5663,28 @@
             if (side === 'char') mmLog('readBook',side,'source-names','',began,
                 {bound:boundName,raw:rawName,helper:mmBookName(side,source),embedded:embedded?.name||'',selected:bookName});
             const standaloneBook = bookName && mmApi('getWorldbookNames')().includes(bookName);
-            const book = standaloneBook ? await mmReadBook(bookName) : hasEmbedded ? mmReadEmbeddedBook(embedded, name) : bookName ? await mmReadBook(bookName) : { name: '', entries: [] };
+            const book = standaloneBook ? await mmReadBook(bookName) : hasEmbedded ? mmReadEmbeddedBook(embedded, resolvedName) : bookName ? await mmReadBook(bookName) : { name: '', entries: [] };
+            if (seq !== mmRuntime.requestSeq[side]) return false;
             mmLog('readBook',side,standaloneBook?'tavern-worldbook':hasEmbedded?'embedded-character-card':bookName?'missing-linked-book':'no-book','',began,
                 {name:book.name||bookName||'',entries:book.entries.length});
-            if(seq!==mmRuntime.requestSeq[side])return false;
             mmLog('readFields', side, `description:${String(cardData.description||'').length};greetings:${(cardData.first_messages||[]).length};entries:${book.entries.length}`);
-            const fromTavern = mmEditorCard(name, cardData, book);
-            if (side === 'char') fromTavern.data._mmCharTags = mmNativeCharTags(id) ?? (Array.isArray(mmRuntime.rawCards.char?.data?.tags) ? [...mmRuntime.rawCards.char.data.tags] : []);
+            const fromTavern = mmEditorCard(resolvedName, cardData, book);
+            if (side === 'char') fromTavern.data._mmCharTags = mmNativeCharTags(resolvedId) ?? (Array.isArray(mmRuntime.rawCards.char?.data?.tags) ? [...mmRuntime.rawCards.char.data.tags] : []);
             let sourceAvatar = '';
-            try { sourceAvatar = side === 'char' ? await mmApi('getCharAvatarPath')(id) : mmApi('getPersonaAvatarPath')(id); }
+            try { sourceAvatar = side === 'char' ? await mmApi('getCharAvatarPath')(resolvedId) : mmApi('getPersonaAvatarPath')(resolvedId); }
             catch (_) {}
-            fromTavern.data.name = name;
+            if (seq !== mmRuntime.requestSeq[side]) return false;
+            fromTavern.data.name = resolvedName;
             mmRuntime.loadedWorldbooks[side] = { name: book.name, entries: structuredClone(book.entries), failed: !!book._mmBookReadFailed, embedded: !!book._mmEmbedded };
-            const savedName = String(saved?.card?.data?.name || '').trim();
-            const savedHasBody = !!saved?.card?.data && savedName === name;
-            card = savedHasBody ? saved.card : fromTavern;
+            const verifiedSaved = saved && mmIsOwnedDraft(side, saved, target) ? saved : null;
+            const savedHasBody = Boolean(verifiedSaved?.card?.data);
+            card = savedHasBody ? mmCloneHostData(verifiedSaved.card) : fromTavern;
+            card.data.name = resolvedName;
+            if (book._mmBookReadFailed && !savedHasBody) card.data.character_book = book;
             if (side === 'char' && !card.data._mmCharTagsDirty) card.data._mmCharTags = [...fromTavern.data._mmCharTags];
             mmRuntime.preserveWorldbookDraft[side] = savedHasBody;
-            avatarData = savedHasBody ? saved.avatarData || sourceAvatar || '' : sourceAvatar || '';
-            if (!card.data.name) card.data.name = name;
-            if (seq !== mmRuntime.requestSeq[side]) return;
+            avatarData = savedHasBody ? verifiedSaved.avatarData || sourceAvatar || '' : sourceAvatar || '';
+            if (seq !== mmRuntime.requestSeq[side] || !mmRuntime.frames[side]?.isConnected) return false;
             const waiter = new Promise((resolve, reject) => {
                 const timer = hostWindow.setTimeout(() => {
                     if (mmRuntime.loadWaiters[side]?.seq === seq) mmRuntime.loadWaiters[side] = null;
@@ -5468,21 +5699,41 @@
             });
             mmApplyData(side, target, card, avatarData);
             const receipt = await waiter;
-            if (seq !== mmRuntime.requestSeq[side]) return false;
-            mmRuntime.loadedTarget[side] = id;
-            if (selectedPane) { selectedPane.dataset.mmConnected = 'true'; selectedPane.querySelector('[data-mm-title]').title = '已连接酒馆资料：' + id; }
+            if (seq !== mmRuntime.requestSeq[side] || !mmRuntime.frames[side]?.isConnected) return false;
+            mmRuntime.loadedTarget[side] = resolvedId;
+            mmRuntime.readFailed[side] = false;
+            mmRuntime.readError[side] = '';
+            if (selectedPane) { selectedPane.dataset.mmConnected = 'true'; selectedPane.querySelector('[data-mm-title]').title = '已连接酒馆资料：' + resolvedId; }
             const sourceHasContent = ['description','personality','scenario','first_mes','mes_example','creator_notes'].some(k => !!String(fromTavern.data[k]||'').trim()) ||
                 fromTavern.data.alternate_greetings.length > 0 || book.entries.length > 0;
             mmLog('read', side, book._mmBookReadFailed ? 'bookFailed' : sourceHasContent ? 'rendered' : 'sourceEmpty',
                 book._mmBookReadFailed ? '关联世界书未读取成功' : sourceHasContent ? '' : '酒馆接口返回空设定、空开场白和空世界书', began);
 
             mmStatus(side,book._mmBookReadFailed?'正文已读取，世界书未读到，可稍后刷新':'',!!book._mmBookReadFailed);
-            return !book._mmBookReadFailed;
+            return true;
         } catch (err) { if (seq === mmRuntime.requestSeq[side]) {
-            const pane = root.querySelector('#awmMian [data-mm-pane="' + side + '"]');
-            if (pane) { pane.querySelector('[data-mm-title]').textContent = (side === 'char' ? 'CHAR' : 'User') + ' · 读取失败'; pane.querySelector('[data-mm-title]').title = '尚未连接酒馆资料'; }
+            mmRuntime.loadedTarget[side] = null;
+            mmRuntime.rawCards[side] = null;
+            mmRuntime.loadedWorldbooks[side] = null;
+            if (!mmRuntime.frames[side]?.isConnected) {
+                mmLog('read', side, 'aborted-disposed', err, began);
+                return false;
+            }
+            const ownedDraft = !forceFresh && target ? mmFindOwnedDraft(side, target, mmNormalize(load()).mianmian.drafts) : null;
+            if (ownedDraft) {
+                const draftCard = mmCloneHostData(ownedDraft.card);
+                if (target.name) draftCard.data.name = target.name;
+                mmApplyData(side, target, draftCard, ownedDraft.avatarData || '');
+                mmLog('isolation', side, 'failed-restored-own-draft', err, began);
+                mmStatus(side, '读取未完成，已恢复当前资料草稿（未连接酒馆）：' + err.message, true);
+            } else {
+                const failedTarget = target || { kind: 'placeholder', name: String(name || '').trim(), id: '' };
+                const blankCard = mmEditorCard(failedTarget.name || (side === 'char' ? 'CHAR' : 'User'), {}, null);
+                mmApplyData(side, failedTarget, blankCard, '', { readFailed: true, errorMessage: err.message });
+                mmLog('isolation', side, 'failed-locked', err, began);
+                mmStatus(side, '读取未完成：' + err.message + '（已锁定保存，请刷新重试）', true);
+            }
             mmLog('read', side, 'failed', err, began);
-            mmStatus(side,'读取未完成：' + err.message, true);
             return false;
         } } finally { if (seq === mmRuntime.requestSeq[side]) mmInlineBusy(side,'read',false); }
     }
@@ -5490,6 +5741,9 @@
         const clean = String(name || '').trim();
         if (!clean || clean === 'current') return toast('请输入有效名称', 'warning');
         if (mmNames(side).includes(clean)) return toast('酒馆已有同名项目，请在搜索框选择', 'warning');
+        if (typeof mmCloseExpandField === 'function' && mmRuntime.expandState?.side === side) {
+            mmCloseExpandField({ commit: true, restoreFocus: false, side, reason: 'new-target' });
+        }
         mmPersistCurrent(side);
         ++mmRuntime.requestSeq[side];
         const target = { kind: 'new', name: clean, id: clean };
@@ -5497,8 +5751,8 @@
         mmRuntime.loadedTarget[side] = null;
         mmRuntime.loadedWorldbooks[side] = null;
         mmRuntime.preserveWorldbookDraft[side] = false;
-        const saved = mmNormalize(load()).mianmian.drafts[side][mmDraftKey(side, target)];
-        mmApplyData(side, target, saved?.card || mmEditorCard(clean, {}, null), saved?.avatarData || '');
+        const saved = mmFindOwnedDraft(side, target, mmNormalize(load()).mianmian.drafts);
+        mmApplyData(side, target, saved?.card ? mmCloneHostData(saved.card) : mmEditorCard(clean, {}, null), saved?.avatarData || '');
         if (!saved) {
             if (mmRuntime.ready[side]) mmPost(side, { action: 'templateNew', name: clean });
             else mmRuntime.pendingTemplate = { side, name: clean };
@@ -5884,10 +6138,24 @@
     function mmWriteLocked() { return ['char','user'].some(s => mmRuntime.activeOperation[s]); }
     async function mmRunWrite(side, message, bookOnly = false) {
         if (mmWriteLocked()) return;
-        const target = mmRuntime.target[side] && {...mmRuntime.target[side]};
-        if (!target || target.kind === 'placeholder' || !message?.card) {
+        if (mmRuntime.readFailed?.[side]) {
             mmInlineBusy(side,'overwrite',false);
+            mmLog('write', side, 'blocked-read-failed');
+            mmStatus(side,'当前资料读取失败，已阻止覆盖，请先刷新重试',true);
+            toast('当前资料读取失败，已阻止覆盖，请先刷新重试','error');
+            return;
+        }
+        const target = mmRuntime.target[side] && {...mmRuntime.target[side]};
+        const targetKey = mmDraftKey(side, target);
+        if (!target || target.kind === 'placeholder' || !message?.card || !targetKey) {
+            mmInlineBusy(side,'overwrite',false);
+            mmLog('write', side, 'blocked-uncertain-identity');
             mmStatus(side,'请先选择酒馆资料或新建',true); return;
+        }
+        if (mmDraftKey(side, mmRuntime.loadedCardTarget?.[side]) !== targetKey) {
+            mmInlineBusy(side,'overwrite',false);
+            mmLog('write', side, 'blocked-loaded-mismatch');
+            mmStatus(side,'编辑器内容与所选目标不一致，已阻止覆盖',true); return;
         }
         if (target.kind === 'existing' && mmRuntime.loadedTarget[side] !== target.id) {
             mmInlineBusy(side,'overwrite',false); mmStatus(side,'尚未连接此资料，请重新选择',true); return;
@@ -5922,8 +6190,10 @@
     function mmOnMessage(event) {
         const msg = event.data;
         if (!msg || msg.source !== 'mianmian-editor') return;
-        const side = Object.keys(mmRuntime.frames).find(s => mmRuntime.frames[s]?.contentWindow === event.source);
+        const side = Object.keys(mmRuntime.frames).find(s => mmRuntime.frames[s]?.isConnected && mmRuntime.frames[s]?.contentWindow === event.source);
         if (!side) return;
+        const panel = root.getElementById(PANEL_ID);
+        if (!panel || panel.style.display === 'none') return;
         if (msg.action === 'ready') {
             mmRuntime.ready[side] = true;
             if (mmRuntime.status[side]) mmStatus(side,mmRuntime.status[side].text,mmRuntime.status[side].failed);
@@ -5931,7 +6201,7 @@
             if (mmRuntime.pendingLoad[side]) {
                 const pending = mmRuntime.pendingLoad[side];
                 mmRuntime.pendingLoad[side] = null;
-                mmApplyData(side, pending.target, pending.card, pending.avatarData);
+                mmApplyData(side, pending.target, pending.card, pending.avatarData, pending.options || {});
             }
             if (mmRuntime.pendingTemplate?.side === side) {
                 const name = mmRuntime.pendingTemplate.name;
@@ -5966,6 +6236,9 @@
     }
     function mmSetActive(side) {
         if (mmRuntime.active !== side) {
+            if (typeof mmCloseExpandField === 'function' && mmRuntime.expandState?.side && mmRuntime.expandState.side !== side) {
+                mmCloseExpandField({ commit: true, restoreFocus: false, reason: 'side-switch' });
+            }
             try { mmFrame(mmRuntime.active)?.contentWindow?.__mmBrushClear?.(); } catch (_) {}
             root.querySelector('#awmMian [data-mm-brush]')?.classList.remove('active');
         }
@@ -5974,6 +6247,7 @@
         if (!host) return;
         host.dataset.active = side;
         host.querySelectorAll('[data-mm-pane]').forEach(p => p.classList.toggle('awm-mm-active', p.dataset.mmPane === side));
+        mmEnsurePaneMounted(side, host);
         mmRenderPendingTags();
         awmSyncNav();
     }
@@ -6034,18 +6308,195 @@
         editor.dispatchEvent(new editor.ownerDocument.defaultView.Event('input', { bubbles: true }));
         mmRenderPendingTags();
     }
+    function mmSyncFrameTheme(side) {
+        const frame = mmFrame(side);
+        if (!frame?.isConnected) return;
+        try {
+            const theme = hostWindow.getComputedStyle(root.documentElement);
+            const body = frame.contentDocument?.body;
+            if (body) {
+                for (const [prop, cssVar] of Object.entries({
+                    '--bg': '--SmartThemeBlurTintColor', '--panel': '--SmartThemeBlurTintColor',
+                    '--ink': '--SmartThemeBodyColor', '--line': '--SmartThemeBorderColor',
+                    '--soft': '--SmartThemeQuoteColor', '--accent': '--SmartThemeBodyColor'
+                })) {
+                    const value = theme.getPropertyValue(cssVar).trim();
+                    if (value) body.style.setProperty(prop, value);
+                }
+            }
+        } catch (_) {}
+    }
+    function mmDisposePane(side, reason = 'dispose') {
+        if (typeof mmCloseExpandField === 'function') mmCloseExpandField({ commit: false, restoreFocus: false, side, reason: 'pane-' + reason });
+        mmRuntime.frameTokens[side] = (mmRuntime.frameTokens[side] || 0) + 1;
+        if (mmRuntime.requestSeq) mmRuntime.requestSeq[side] = (mmRuntime.requestSeq[side] || 0) + 1;
+        clearTimeout(mmRuntime.autosaveTimers[side]);
+        clearTimeout(mmRuntime.statusTimers[side]);
+        if (typeof mmRuntime.paneCleanups[side] === 'function') {
+            try { mmRuntime.paneCleanups[side](); } catch (_) {}
+            mmRuntime.paneCleanups[side] = null;
+        }
+        const frame = mmRuntime.frames[side];
+        if (frame) {
+            try { frame.contentDocument?.getElementById('awm-cu-mask-binding')?._awmCleanup?.(); } catch (_) {}
+            try { frame.removeAttribute('srcdoc'); frame.src = 'about:blank'; } catch (_) {}
+            try { frame.remove(); } catch (_) {}
+        }
+        mmRuntime.frames[side] = null;
+        mmRuntime.ready[side] = false;
+        mmRuntime.pendingLoad[side] = null;
+        if (mmRuntime.loadWaiters[side]) {
+            try { mmRuntime.loadWaiters[side].reject(new Error('编辑器已关闭')); } catch (_) {}
+            mmRuntime.loadWaiters[side] = null;
+        }
+        mmPendingEditors[side] = null;
+        mmLog('lifecycle', side, 'pane-disposed', '', undefined, { reason });
+    }
+    function mmDisposeMian(reason = 'dispose') {
+        if (typeof mmCloseExpandField === 'function') mmCloseExpandField({ commit: false, restoreFocus: false, reason: 'mian-' + reason });
+        if (mmRuntime.layoutObserver) {
+            try { mmRuntime.layoutObserver.disconnect(); } catch (_) {}
+            mmRuntime.layoutObserver = null;
+        }
+        for (const side of ['char', 'user']) {
+            if (mmRuntime.frames[side] || mmRuntime.paneCleanups[side] || mmRuntime.ready[side] || mmRuntime.loadWaiters[side]) {
+                mmDisposePane(side, reason);
+            }
+        }
+        mmRuntime.frames = {};
+    }
+    function mmHydratePaneData(side, host) {
+        if (!host || !host.isConnected) return;
+        mmRefreshList(side);
+        const snapshot = mmRuntime.currentDraft[side];
+        const target = mmRuntime.target[side];
+        const liveTarget = mmCurrentTarget(side);
+        const targetKey = typeof mmDraftKey === 'function' ? mmDraftKey(side, target) : '';
+        const liveKey = typeof mmDraftKey === 'function' ? mmDraftKey(side, liveTarget) : '';
+        const loadedKey = typeof mmDraftKey === 'function' ? mmDraftKey(side, mmRuntime.loadedCardTarget?.[side]) : '';
+        if (target && snapshot?.card && targetKey && !mmRuntime.readFailed?.[side] && loadedKey === targetKey &&
+            (!snapshot.targetKey || snapshot.targetKey === targetKey) &&
+            (!liveTarget || target.kind !== 'existing' || (target.id === liveTarget.id && target.name === liveTarget.name)) &&
+            !mmRuntime.contextStale[side]) {
+            mmApplyData(side, target, mmCloneHostData(snapshot.card), snapshot.avatarData || '');
+            return;
+        }
+        mmRuntime.contextStale[side] = false;
+        if (liveTarget?.kind === 'existing' && liveKey) {
+            void mmSelect(side, liveTarget.name, liveTarget.id);
+            return;
+        }
+        const data = mmNormalize(load()).mianmian;
+        const activeKey = data.active[side];
+        const saved = activeKey ? data.drafts[side]?.[activeKey] : null;
+        const savedTarget = saved?.target;
+        if (saved && savedTarget && typeof mmIsOwnedDraft === 'function' && mmIsOwnedDraft(side, saved, savedTarget)) {
+            if (savedTarget.kind === 'existing') void mmSelect(side, savedTarget.name, savedTarget.id);
+            else mmApplyData(side, savedTarget, mmCloneHostData(saved.card), saved.avatarData || '');
+            return;
+        }
+        mmApplyData(side, { kind: 'placeholder', name: side === 'user' ? '{{user}}' : '', id: side }, mmEditorCard(side === 'user' ? '{{user}}' : '', {}, null));
+    }
+    function mmEnsurePaneMounted(side, host = root.getElementById('awmMian')) {
+        if (!host?.isConnected) return null;
+        const pane = host.querySelector('[data-mm-pane="' + side + '"]');
+        if (!pane) return null;
+        if (mmRuntime.frames[side]?.isConnected && pane.contains(mmRuntime.frames[side])) return mmRuntime.frames[side];
+        if (typeof pane.__mmMountFrame === 'function') {
+            pane.__mmMountFrame();
+            mmHydratePaneData(side, host);
+            return mmRuntime.frames[side];
+        }
+        return null;
+    }
+    function mmEnsureVisiblePanes(host = root.getElementById('awmMian')) {
+        if (!host?.isConnected) return;
+        const narrow = host.classList.contains('awm-mm-narrow');
+        const focused = host.dataset.mmFocus || '';
+        const visibleSides = (narrow || focused) ? [focused || mmRuntime.active || 'char'] : ['char', 'user'];
+        for (const side of visibleSides) mmEnsurePaneMounted(side, host);
+    }
+    function mmReuseMianIfSafe() {
+        if (awmCurrentPage !== 'mianmian') return false;
+        const host = root.getElementById('awmMian');
+        if (!host?.isConnected) return false;
+        if (mmWriteLocked() || mmRuntime.loadWaiters.char || mmRuntime.loadWaiters.user) return false;
+        const activeSide = mmRuntime.active || 'char';
+        const activeFrame = mmRuntime.frames[activeSide];
+        if (!activeFrame?.isConnected || !mmRuntime.ready[activeSide]) return false;
+        if (typeof mmCloseExpandField === 'function') mmCloseExpandField({ commit: true, restoreFocus: false, reason: 'panel-reuse' });
+        if (typeof host.__mmResumeLayout === 'function') host.__mmResumeLayout();
+        mmEnsureVisiblePanes(host);
+        for (const side of ['char', 'user']) {
+            if (!mmRuntime.frames[side]?.isConnected) continue;
+            mmSyncFrameTheme(side);
+            mmRefreshList(side);
+            const cur = mmCurrentTarget(side);
+            const prev = mmRuntime.target[side];
+            const targetChanged = cur?.kind === 'existing' && (!prev || prev.kind !== 'existing' || prev.id !== cur.id || prev.name !== cur.name);
+            const stale = mmRuntime.contextStale[side];
+            const failed = Boolean(mmRuntime.readFailed?.[side]);
+            mmRuntime.contextStale[side] = false;
+            if (cur?.kind === 'existing' && (targetChanged || failed || (stale && prev?.kind !== 'new'))) {
+                if (!failed) mmPersistCurrent(side);
+                void mmSelect(side, cur.name, cur.id);
+            }
+        }
+        awmSyncNav();
+        awmFixContrast();
+        mmApplyPagePosition('mianmian');
+        mmLog('lifecycle', 'mianmian', 'panel-reused');
+        return true;
+    }
+    function mmDisposePanelLifecycle(removePanel = false) {
+        if (typeof mmCloseExpandField === 'function') mmCloseExpandField({ commit: false, restoreFocus: false, remove: true, reason: 'plugin-dispose' });
+        mmDisposeMian('plugin-dispose');
+        awmDisposeContrastObservers();
+        if (mmRuntime.listenerInstalled) {
+            hostWindow.removeEventListener('message', mmOnMessage);
+            mmRuntime.listenerInstalled = false;
+        }
+        if (typeof mmRuntime.chatChangeOff === 'function') {
+            try { mmRuntime.chatChangeOff(); } catch (_) {}
+            mmRuntime.chatChangeOff = null;
+        }
+        if (selectionPickBound) {
+            root.removeEventListener?.('awm-selection-picking', onSelectionPicking);
+            selectionPickBound = false;
+        }
+        if (awmViewportFrame) { hostWindow.cancelAnimationFrame?.(awmViewportFrame); awmViewportFrame = 0; }
+        if (awmViewportSettle) { hostWindow.clearTimeout(awmViewportSettle); awmViewportSettle = 0; }
+        if (layoutBoundsObserver) { try { layoutBoundsObserver.disconnect(); } catch (_) {} layoutBoundsObserver = null; }
+        if (awmViewportBound) {
+            hostWindow.removeEventListener('resize', awmQueueViewportLayout);
+            hostWindow.visualViewport?.removeEventListener('resize', awmQueueViewportLayout);
+            hostWindow.visualViewport?.removeEventListener('scroll', awmQueueViewportLayout);
+            hostWindow.navigator?.virtualKeyboard?.removeEventListener?.('geometrychange', awmQueueViewportLayout);
+            awmViewportBound = false;
+        }
+        vvBound = false;
+        selectionPickPanel = null;
+        if (removePanel) root.getElementById(PANEL_ID)?.remove();
+        mmLog('lifecycle', 'panel', 'disposed', '', undefined, { removed: !!removePanel });
+    }
     function mmTrackPendingTags(side, frame) {
         const doc = frame.contentDocument;
-        if (!doc) return;
-        let timer=0,composing=false,lastEditor=null,lastValue,lastResult;
+        if (!doc) return () => {};
+        const cleanupsMap = (mmTrackPendingTags._cleanups ||= new WeakMap());
+        if (doc.documentElement?.dataset?.mmPendingTagsBound === '1') {
+            return cleanupsMap.get(doc) || (() => {});
+        }
+        if (doc.documentElement) doc.documentElement.dataset.mmPendingTagsBound = '1';
+        let timer=0,composing=false,disposed=false,lastEditor=null,lastValue,lastResult;
+        const cleanups = [];
         const capture=(editor,event)=>{
-            if(composing||event?.isComposing||!editor?.matches?.('textarea'))return;
+            if(disposed||composing||event?.isComposing||!editor?.matches?.('textarea'))return;
             const previous = mmPendingEditors[side];
             mmPendingEditors[side] = { editor, start: editor.selectionStart, end: editor.selectionEnd };
             hostWindow.clearTimeout(timer);
             const changedEditor=previous?.editor!==editor||(event?.type==='focusin'&&mmRuntime.active!==side);
             const render=()=>{
-                if(composing||frame.contentDocument!==doc||!editor.isConnected)return;
+                if(disposed||composing||frame.contentDocument!==doc||!editor.isConnected)return;
                 if(changedEditor)mmSetActive(side);
                 if(mmRuntime.active!==side)return;
                 const value=editor.value;
@@ -6058,12 +6509,24 @@
             if(changedEditor)render();
             else timer=hostWindow.setTimeout(render,150);
         };
-        for(const type of ['pointerdown','keydown','input','wheel','touchmove','scroll'])doc.addEventListener(type,mmBackupActivity,{capture:true,passive:true});
-        doc.addEventListener('compositionstart',()=>{composing=true;hostWindow.clearTimeout(timer);},true);
-        doc.addEventListener('compositionend',event=>{composing=false;capture(event.target);},true);
-        for (const type of ['focusin','input','keyup','mouseup'])
-            doc.addEventListener(type, event => capture(event.target,event), true);
-        doc.addEventListener('selectionchange', () => capture(doc.activeElement));
+        const add = (type, fn, opts) => { doc.addEventListener(type, fn, opts); cleanups.push(() => doc.removeEventListener(type, fn, opts)); };
+        for(const type of ['pointerdown','keydown','input','wheel','touchmove','scroll'])add(type,mmBackupActivity,{capture:true,passive:true});
+        add('compositionstart',()=>{composing=true;hostWindow.clearTimeout(timer);},true);
+        add('compositionend',event=>{composing=false;capture(event.target);},true);
+        const onCap = event => capture(event.target,event);
+        for (const type of ['focusin','input','keyup','mouseup']) add(type, onCap, true);
+        add('selectionchange', () => capture(doc.activeElement), false);
+        const cleanup = () => {
+            if (disposed) return;
+            disposed = true;
+            hostWindow.clearTimeout(timer);
+            for (const fn of cleanups) { try { fn(); } catch (_) {} }
+            cleanups.length = 0;
+            try { if (doc.documentElement) delete doc.documentElement.dataset.mmPendingTagsBound; } catch (_) {}
+            cleanupsMap.delete(doc);
+        };
+        cleanupsMap.set(doc, cleanup);
+        return cleanup;
     }
     function mmRefreshList(side) {
         const input = root.querySelector('#awmMian [data-mm-search="' + side + '"]');
@@ -6099,31 +6562,50 @@
         try { id = mmApi('getCurrentPersonaId')(); }
         catch (_) { id = ctx.user_avatar || hostWindow.user_avatar || ''; }
         if (!id) return null;
-        try { const p = mmApi('getPersona')(id); return p ? {kind:'existing',id,name:p.name} : null; } catch (_) { return null; }
+        const fallbackName = String(ctx.powerUserSettings?.personas?.[id] || '').trim();
+        try { const p = mmApi('getPersona')(id); return {kind:'existing',id,name:String(p?.name || fallbackName || '').trim()}; }
+        catch (_) { return {kind:'existing',id,name:fallbackName}; }
+    }
+    function mmMountFrame(side, pane) {
+        if (!pane?.isConnected) return null;
+        if (mmRuntime.frames[side]?.isConnected && pane.contains(mmRuntime.frames[side])) return mmRuntime.frames[side];
+        mmDisposePane(side, 'mount');
+        const token = ++mmRuntime.frameTokens[side];
+        let frame = pane.querySelector('iframe[data-mm-frame="' + side + '"]');
+        if (!frame) {
+            frame = root.createElement('iframe');
+            frame.title = side === 'char' ? '角色编辑器' : 'User 编辑器';
+            frame.dataset.mmFrame = side;
+            pane.appendChild(frame);
+        }
+        mmRuntime.frames[side] = frame;
+        let cleanupExpand = null, cleanupTags = null, cleaned = false;
+        const onLoad = () => {
+            const panel = root.getElementById(PANEL_ID);
+            if (cleaned || token !== mmRuntime.frameTokens[side] || !frame.isConnected || mmRuntime.frames[side] !== frame || !panel || panel.style.display === 'none') return;
+            mmSyncFrameTheme(side);
+            cleanupExpand?.(); cleanupTags?.();
+            cleanupExpand = mmBindExpandFields(side, frame) || null;
+            cleanupTags = mmTrackPendingTags(side, frame) || null;
+            awmFixContrast();
+            mmLog('lifecycle', side, 'frame-loaded');
+        };
+        frame.addEventListener('load', onLoad);
+        mmRuntime.paneCleanups[side] = () => {
+            if (cleaned) return;
+            cleaned = true;
+            frame.removeEventListener('load', onLoad);
+            cleanupExpand?.(); cleanupExpand = null;
+            cleanupTags?.(); cleanupTags = null;
+        };
+        frame.srcdoc = side === 'char' ? MM_EDITOR_HTML : MM_USER_HTML;
+        mmLog('lifecycle', side, 'frame-mounted');
+        return frame;
     }
     function mmSetupPane(side) {
         const pane = root.querySelector('#awmMian [data-mm-pane="' + side + '"]');
         if (!pane) return;
-        const frame = pane.querySelector('iframe');
-        mmRuntime.frames[side] = frame;
-        frame.addEventListener('load', () => {
-            try {
-                const theme = hostWindow.getComputedStyle(root.documentElement);
-                const body = frame.contentDocument?.body;
-                if (body) {
-                    for (const [prop, cssVar] of Object.entries({
-                        '--bg': '--SmartThemeBlurTintColor', '--panel': '--SmartThemeBlurTintColor',
-                        '--ink': '--SmartThemeBodyColor', '--line': '--SmartThemeBorderColor',
-                        '--soft': '--SmartThemeQuoteColor', '--accent': '--SmartThemeBodyColor'
-                    })) {
-                        const value = theme.getPropertyValue(cssVar).trim();
-                        if (value) body.style.setProperty(prop, value);
-                    }
-                }
-            } catch (_) {}
-        });
-        frame.addEventListener('load', () => {mmBindExpandFields(side, frame);mmTrackPendingTags(side, frame);awmFixContrast();});
-        frame.srcdoc = side === 'char' ? MM_EDITOR_HTML : MM_USER_HTML;
+        pane.__mmMountFrame = () => mmMountFrame(side, pane);
         const input = pane.querySelector('[data-mm-search]');
         const picker = pane.querySelector('[data-mm-picker]');
         const choices = pane.querySelector('[data-mm-choices]');
@@ -6171,6 +6653,10 @@
         pane.querySelector('[data-mm-refresh]').onclick = () => {
             const target = mmRuntime.target[side];
             if (!target || target.kind !== 'existing') return toast('当前没有可刷新的酒馆资料', 'warning');
+            if (mmRuntime.readFailed?.[side]) {
+                void mmSelect(side, target.name, target.id, false);
+                return;
+            }
             mmOpenConfirm(
                 '重新读取' + (side === 'char' ? ' CHAR' : ' User'),
                 '将丢弃鱼板面里当前这一栏尚未覆盖到酒馆的临时编辑，并重新读取酒馆中的最新资料' + (side === 'char' ? '与当前绑定世界书。' : '。') + '不会修改或清空酒馆本体。',
@@ -6184,7 +6670,7 @@
             const ok = mmDraftSave(side, snapshot, false);
             setTimeout(() => { button.disabled = false; mmInlineBusy(side,'save',false); }, 250);
         };
-        pane.querySelector('[data-mm-overwrite]').onclick = () => mmHandleWrite(side, frame.contentWindow?.__mmSnapshot?.());
+        pane.querySelector('[data-mm-overwrite]').onclick = () => mmHandleWrite(side, mmFrame(side)?.contentWindow?.__mmSnapshot?.());
         newButton.onclick = async () => {
             const win = mmFrame(side)?.contentWindow;
             if (!creating) { creating = true; hideChoices(); win?.__mmStartNew?.(); return; }
@@ -6212,7 +6698,11 @@
     }
     function mmBindExpandFields(side, frame) {
         const doc = frame.contentDocument;
-        if (!doc?.body || doc.body.dataset.mmExpandBound) return;
+        if (!doc?.body) return () => {};
+        const cleanupsMap = (mmBindExpandFields._cleanups ||= new WeakMap());
+        if (doc.body.dataset.mmExpandBound === '1') {
+            return cleanupsMap.get(doc) || (() => {});
+        }
         doc.body.dataset.mmExpandBound = '1';
         const bind = () => {
             for (const field of doc.querySelectorAll('textarea')) {
@@ -6237,29 +6727,54 @@
                 if (fold) fold.before(button); else title.appendChild(button);
             }
         };
-        const style = doc.createElement('style');
-        style.textContent = '.mm-field-head{display:flex;align-items:center;gap:5px;min-width:0;margin-bottom:5px}.field .mm-field-head label,.kv .mm-field-head label{display:block;min-width:0;margin:0}.mm-field-expand{display:inline-flex;align-items:center;justify-content:center;flex:none;width:24px;height:24px;border:1px solid var(--line,#ddd);background:transparent;color:var(--ink,#333);border-radius:5px;margin-left:auto;padding:0;font-size:13px;cursor:pointer}.card-head>.mm-field-expand,.entry-head>.mm-field-expand,.greeting-head>.mm-field-expand{margin-left:auto}.card-head>.mm-field-expand+.iconbtn,.greeting-head>.mm-field-expand+.iconbtn{margin-left:0}.kv:has(.mm-field-head){grid-template-columns:minmax(0,1fr)}.kv:has(.mm-field-head)>textarea{grid-column:1}.field,.card-body{min-width:0}.field textarea,.card-body textarea{width:100%}';
-        style.textContent+='@media(pointer:coarse){.mm-field-expand{width:36px;height:36px;font-size:18px}.iconbtn{min-width:36px;min-height:36px}}';
-        doc.head.appendChild(style);
+        if (!doc.head?.querySelector('style[data-mm-expand-style]')) {
+            const style = doc.createElement('style');
+            style.dataset.mmExpandStyle = '1';
+            style.textContent = '.mm-field-head{display:flex;align-items:center;gap:5px;min-width:0;margin-bottom:5px}.field .mm-field-head label,.kv .mm-field-head label{display:block;min-width:0;margin:0}.mm-field-expand{display:inline-flex;align-items:center;justify-content:center;flex:none;width:24px;height:24px;border:1px solid var(--line,#ddd);background:transparent;color:var(--ink,#333);border-radius:5px;margin-left:auto;padding:0;font-size:13px;cursor:pointer}.card-head>.mm-field-expand,.entry-head>.mm-field-expand,.greeting-head>.mm-field-expand{margin-left:auto}.card-head>.mm-field-expand+.iconbtn,.greeting-head>.mm-field-expand+.iconbtn{margin-left:0}.kv:has(.mm-field-head){grid-template-columns:minmax(0,1fr)}.kv:has(.mm-field-head)>textarea{grid-column:1}.field,.card-body{min-width:0}.field textarea,.card-body textarea{width:100%}';
+            style.textContent+='@media(pointer:coarse){.mm-field-expand{width:36px;height:36px;font-size:18px}.iconbtn{min-width:36px;min-height:36px}}';
+            doc.head?.appendChild(style);
+        }
         bind();
-        let bindQueued=false;
-        new MutationObserver(records=>{
-            if(bindQueued||!records.some(record=>[...record.addedNodes].some(node=>node.nodeType===1&&(node.matches('textarea:not([data-mm-expand-ready])')||node.querySelector('textarea:not([data-mm-expand-ready])')))))return;
-            bindQueued=true;hostWindow.queueMicrotask(()=>{bindQueued=false;if(frame.isConnected)bind();});
-        }).observe(doc.body, { childList: true, subtree: true });
-        doc.body.addEventListener('click', e => {
-            if (e.target.closest('button,.iconbtn')) mmLog('ui', side, 'editor-button');
-        }, true);
+        let bindQueued=false, disposed=false;
+        const expandObserver = new MutationObserver(records=>{
+            const panel = root.getElementById(PANEL_ID);
+            if(disposed||bindQueued||!frame.isConnected||frame.contentDocument!==doc||!panel||panel.style.display==='none'||!records.some(record=>[...record.addedNodes].some(node=>node.nodeType===1&&(node.matches('textarea:not([data-mm-expand-ready])')||node.querySelector('textarea:not([data-mm-expand-ready])')))))return;
+            bindQueued=true;hostWindow.queueMicrotask(()=>{bindQueued=false;if(!disposed&&frame.isConnected&&frame.contentDocument===doc)bind();});
+        });
+        expandObserver.observe(doc.body, { childList: true, subtree: true });
+        const onClick = e => {
+            if (!disposed && e.target.closest('button,.iconbtn')) mmLog('ui', side, 'editor-button');
+        };
+        doc.body.addEventListener('click', onClick, true);
         let editTimer = 0;
-        doc.body.addEventListener('input', e => {
-            if (!e.target.matches('input,textarea,[contenteditable]')) return;
+        const onInput = e => {
+            if (disposed || !e.target.matches('input,textarea,[contenteditable]')) return;
             clearTimeout(editTimer);
-            editTimer = hostWindow.setTimeout(() => mmLog('ui', side, 'edit'), 850);
-        }, true);
+            editTimer = hostWindow.setTimeout(() => { if (!disposed) mmLog('ui', side, 'edit'); }, 850);
+        };
+        doc.body.addEventListener('input', onInput, true);
+        const cleanup = () => {
+            if (disposed) return;
+            disposed = true;
+            clearTimeout(editTimer);
+            expandObserver.disconnect();
+            try { doc.body?.removeEventListener('click', onClick, true); doc.body?.removeEventListener('input', onInput, true); } catch (_) {}
+            try { if (doc.body) delete doc.body.dataset.mmExpandBound; } catch (_) {}
+            cleanupsMap.delete(doc);
+        };
+        cleanupsMap.set(doc, cleanup);
+        return cleanup;
     }
     function mmExpandField(side, field) {
         const panel = root.getElementById(PANEL_ID);
         if (!panel || !field?.isConnected) return;
+        if (mmRuntime.readFailed?.[side]) {
+            toast('当前资料读取失败，无法放大编辑', 'warning');
+            return;
+        }
+        const frame = mmFrame(side);
+        if (!frame?.isConnected || frame.contentDocument !== field.ownerDocument) return;
+        mmCloseExpandField({ commit: false, restoreFocus: false, reason: 'reopen' });
         let overlay = panel.querySelector('#awmMmExpand');
         if (!overlay) {
             overlay = root.createElement('div'); overlay.id = 'awmMmExpand';
@@ -6272,33 +6787,68 @@
         area.value = field.value;
         const tools = overlay.querySelector('.awm-mm-expand-tools');
         tools.replaceChildren();
-        let brushOn = false, brushPrefix = '';
+        const targetKey = mmDraftKey(side, mmRuntime.target[side]);
+        const requestSeq = mmRuntime.requestSeq[side];
+        let brushOn = false, brushPrefix = '', brushTimer = 0, composing = false, closed = false;
+        const state = { side, field, frame, overlay, targetKey, requestSeq };
+        const canSync = () => !closed
+            && mmRuntime.expandState === state
+            && !mmRuntime.readFailed?.[side]
+            && Boolean(field?.isConnected)
+            && Boolean(frame?.isConnected)
+            && mmFrame(side) === frame
+            && frame.contentDocument === field.ownerDocument
+            && mmRuntime.requestSeq[side] === requestSeq
+            && mmDraftKey(side, mmRuntime.target[side]) === targetKey
+            && (!targetKey || mmDraftKey(side, mmRuntime.loadedCardTarget?.[side]) === targetKey);
+        const sync = (force = false) => {
+            if (!canSync()) return false;
+            if (!force && composing) return false;
+            if (field.value !== area.value) {
+                field.value = area.value;
+                const Ev = field.ownerDocument?.defaultView?.Event || hostWindow.Event || Event;
+                field.dispatchEvent(new Ev('input', { bubbles: true }));
+            }
+            return true;
+        };
         const prefixAt = pos => {
             const start = area.value.lastIndexOf('\n', Math.max(0,pos-1))+1;
             const end = area.value.indexOf('\n',start);
             const line = area.value.slice(start,end<0?area.value.length:end);
             return { start, prefix:(line.match(/^([ \t]*)(?:((?:#{1,6}|[-*+]|\d+\.|>) )|)/)||[])[0]||'' };
         };
-        area.onpointerup = () => { if (!brushOn) return; setTimeout(() => {
-            if (!brushOn) return;
-            const line = prefixAt(area.selectionStart);
-            area.setRangeText(brushPrefix,line.start,line.start+line.prefix.length,'preserve');
-            area.dispatchEvent(new Event('input',{bubbles:true}));
-        },0); };
+        area.onpointerup = () => {
+            if (!brushOn || closed || composing) return;
+            clearTimeout(brushTimer);
+            brushTimer = hostWindow.setTimeout(() => {
+                brushTimer = 0;
+                if (!brushOn || closed || composing || mmRuntime.expandState !== state) return;
+                const line = prefixAt(area.selectionStart);
+                area.setRangeText(brushPrefix,line.start,line.start+line.prefix.length,'preserve');
+                const Ev = area.ownerDocument?.defaultView?.Event || hostWindow.Event || Event;
+                area.dispatchEvent(new Ev('input',{bubbles:true}));
+            }, 0);
+        };
+        const onCompStart = () => { composing = true; };
+        const onCompEnd = () => { composing = false; sync(); };
+        area.addEventListener('compositionstart', onCompStart);
+        area.addEventListener('compositionend', onCompEnd);
+        area.oninput = e => { if (e?.isComposing || composing) return; sync(); };
         const sourceTools = panel.querySelector('#awmMian .awm-mm-tools');
         sourceTools?.querySelectorAll('button').forEach(original => {
             const copy = original.cloneNode(true);
             copy.onclick = () => {
+                if (closed || mmRuntime.expandState !== state) return;
                 const command = original.dataset.mmTool;
                 if (command === 'brush') {
                     brushOn = !brushOn;
                     if (brushOn) brushPrefix = prefixAt(area.selectionStart).prefix;
-                    copy.classList.toggle('active',brushOn); area.focus(); return;
+                    copy.classList.toggle('active',brushOn); area.focus({ preventScroll: true }); return;
                 }
                 if (command === 'toggleFind') {
                     const row = overlay.querySelector('.awm-mm-expand-find'); row.hidden = !row.hidden;
                     tools.style.display = row.hidden ? 'flex' : 'none';
-                    if (!row.hidden) row.querySelector('input').focus(); return;
+                    if (!row.hidden) row.querySelector('input').focus({ preventScroll: true }); return;
                 }
                 const start = area.selectionStart, end = area.selectionEnd;
                 const selected = area.value.slice(start, end);
@@ -6309,28 +6859,92 @@
                     const type = original.dataset.value;
                     const prefix = type === 'h1' ? '# ' : type === 'h2' ? '## ' : type === 'number' ? '1. ' : '- ';
                     insertion = prefix + selected;
-                } else { area.focus(); return; }
+                } else { area.focus({ preventScroll: true }); return; }
                 area.setRangeText(insertion, start, end, 'end');
-                area.dispatchEvent(new Event('input', { bubbles: true })); area.focus();
+                const Ev = area.ownerDocument?.defaultView?.Event || hostWindow.Event || Event;
+                area.dispatchEvent(new Ev('input', { bubbles: true })); area.focus({ preventScroll: true });
             };
             tools.appendChild(copy);
         });
-        const sync = () => {
-            if (!field.isConnected) return;
-            field.value = area.value;
-            field.dispatchEvent(new Event('input', { bubbles: true }));
-        };
-        area.oninput = sync;
         const findRow = overlay.querySelector('.awm-mm-expand-find');
         const [queryInput, replacement] = findRow.querySelectorAll('input');
-        queryInput.oninput = () => { const index = area.value.indexOf(queryInput.value); if (queryInput.value && index >= 0) area.setSelectionRange(index, index + queryInput.value.length); };
-        findRow.querySelector('button').onclick = () => { if (!queryInput.value) return; area.value = area.value.split(queryInput.value).join(replacement.value); sync(); area.focus(); };
-        overlay.querySelector('[data-mm-expand-close]').onclick = () => {
-            brushOn = false; sync(); overlay.style.display = 'none';
-            if (field.isConnected) field.focus();
+        const findBtn = findRow.querySelector('button');
+        const closeBtn = overlay.querySelector('[data-mm-expand-close]');
+        queryInput.value = '';
+        replacement.value = '';
+        queryInput.oninput = () => { if (closed) return; const index = area.value.indexOf(queryInput.value); if (queryInput.value && index >= 0) area.setSelectionRange(index, index + queryInput.value.length); };
+        findBtn.onclick = () => { if (closed || !queryInput.value) return; area.value = area.value.split(queryInput.value).join(replacement.value); sync(true); area.focus({ preventScroll: true }); };
+        const cleanup = (removeOverlay = false) => {
+            if (closed) return;
+            closed = true;
+            brushOn = false;
+            composing = false;
+            clearTimeout(brushTimer);
+            brushTimer = 0;
+            if (mmRuntime.expandState === state) mmRuntime.expandState = null;
+            area.removeEventListener('compositionstart', onCompStart);
+            area.removeEventListener('compositionend', onCompEnd);
+            area.oninput = null;
+            area.onpointerup = null;
+            queryInput.oninput = null;
+            findBtn.onclick = null;
+            closeBtn.onclick = null;
+            tools.replaceChildren();
+            if (root.activeElement && overlay.contains(root.activeElement)) {
+                try { root.activeElement.blur(); } catch (_) {}
+            }
+            area.value = '';
+            queryInput.value = '';
+            replacement.value = '';
+            findRow.hidden = true;
+            overlay.style.display = 'none';
+            if (removeOverlay) overlay.remove();
         };
-        tools.style.display = 'flex'; overlay.querySelector('.awm-mm-expand-find').hidden = true;
-        overlay.style.display = 'flex'; area.focus();
+        state.canSync = canSync;
+        state.sync = sync;
+        state.cleanup = cleanup;
+        mmRuntime.expandState = state;
+        closeBtn.onclick = () => mmCloseExpandField({ commit: true, restoreFocus: true, reason: 'done-button' });
+        tools.style.display = 'flex'; findRow.hidden = true;
+        overlay.style.display = 'flex';
+        try { area.focus({ preventScroll: true }); } catch (_) { area.focus(); }
+        mmLog('expand', side, 'opened');
+    }
+    function mmCloseExpandField(options = {}) {
+        const { commit = true, restoreFocus = false, remove = false, side: onlySide = '', reason = 'close' } = options;
+        const state = mmRuntime.expandState;
+        if (onlySide && state && state.side !== onlySide) return false;
+        const panel = root.getElementById(PANEL_ID);
+        const overlay = state?.overlay || panel?.querySelector('#awmMmExpand') || root.getElementById('awmMmExpand');
+        if (!state) {
+            if (overlay) {
+                const area = overlay.querySelector('textarea');
+                if (area) {
+                    if (root.activeElement === area) { try { area.blur(); } catch (_) {} }
+                    area.value = '';
+                    area.oninput = null;
+                    area.onpointerup = null;
+                }
+                overlay.querySelector('.awm-mm-expand-tools')?.replaceChildren();
+                const wasVisible = overlay.style.display && overlay.style.display !== 'none';
+                overlay.style.display = 'none';
+                if (remove) overlay.remove();
+                if (wasVisible || remove) mmLog('expand', onlySide || 'panel', 'closed', '', undefined, { reason, orphan: true });
+                return Boolean(wasVisible || remove);
+            }
+            return false;
+        }
+        const { side, field, canSync, sync, cleanup } = state;
+        const stillValid = Boolean(canSync());
+        let committed = false;
+        if (commit && stillValid) committed = Boolean(sync(true));
+        cleanup(remove);
+        if (restoreFocus && stillValid && field?.isConnected) {
+            try { field.focus({ preventScroll: true }); }
+            catch (_) { try { field.focus(); } catch (_) {} }
+        }
+        mmLog('expand', side, 'closed', '', undefined, { reason, committed });
+        return true;
     }
     function mmAddStyle() {
         if (root.getElementById('awm-mian-style-v42')) return;
@@ -6431,10 +7045,11 @@
     function renderMian(main) {
         mmAddStyle();
         mmMountConfirm();
-        if (root.getElementById('awmMian') && mmRuntime.frames.char) {
+        if (root.getElementById('awmMian') && (mmRuntime.frames.char || mmRuntime.frames.user)) {
             for (const side of ['char','user']) { try { mmFrame(side)?.contentWindow?.__mmBrushClear?.(); } catch (_) {} }
             mmPersistCurrent('char'); mmPersistCurrent('user');
         }
+        mmDisposeMian('rerender');
         const restoredCuFocus=mmRuntime.cuFocus??mmSavedCuFocus();if(restoredCuFocus)mmRuntime.active=restoredCuFocus;
         mmRuntime.ready = { char: false, user: false };
         mmRuntime.frames = {};
@@ -6484,7 +7099,7 @@
                 <button class="awm-btn" data-mm-tool="toggleFind">查找替换</button>
             </div><div class="awm-mm-find" hidden><input class="awm-input" data-mm-find placeholder="搜索当前两栏"><input class="awm-input" data-mm-replace placeholder="替换为"><button class="awm-btn" data-mm-replace-both>批量替换</button><button class="awm-btn" data-mm-find-close type="button" aria-label="返回编辑工具">×</button><span class="awm-meta" data-mm-count></span></div></div>
             <div class="awm-mm-grid" data-mm-grid>
-                ${['char','user'].map(side => `<section class="awm-mm-pane" data-mm-pane="${side}"><div class="awm-mm-pane-head"><strong data-mm-title>${side === 'char' ? 'CHAR' : 'User'}</strong><button class="awm-btn" data-mm-refresh type="button" title="从酒馆重新读取当前资料" aria-label="从酒馆重新读取当前资料">↻</button><div class="awm-mm-select"><input class="awm-input" data-mm-search="${side}" placeholder="搜索酒馆资料" autocomplete="off"><button class="awm-btn" data-mm-picker type="button" aria-label="查看酒馆全部资料">▾</button><div class="awm-mm-choices" data-mm-choices hidden></div><datalist id="awm-mm-list-${side}" data-mm-list="${side}"></datalist></div><button class="awm-btn" data-mm-save hidden>保存</button><button class="awm-btn" data-mm-overwrite hidden>覆盖</button><button class="awm-btn" data-mm-new hidden>新建</button></div><iframe title="${side === 'char' ? '角色编辑器' : 'User 编辑器'}" data-mm-frame="${side}"></iframe></section>`).join('')}
+                ${['char','user'].map(side => `<section class="awm-mm-pane" data-mm-pane="${side}"><div class="awm-mm-pane-head"><strong data-mm-title>${side === 'char' ? 'CHAR' : 'User'}</strong><button class="awm-btn" data-mm-refresh type="button" title="从酒馆重新读取当前资料" aria-label="从酒馆重新读取当前资料">↻</button><div class="awm-mm-select"><input class="awm-input" data-mm-search="${side}" placeholder="搜索酒馆资料" autocomplete="off"><button class="awm-btn" data-mm-picker type="button" aria-label="查看酒馆全部资料">▾</button><div class="awm-mm-choices" data-mm-choices hidden></div><datalist id="awm-mm-list-${side}" data-mm-list="${side}"></datalist></div><button class="awm-btn" data-mm-save hidden>保存</button><button class="awm-btn" data-mm-overwrite hidden>覆盖</button><button class="awm-btn" data-mm-new hidden>新建</button></div></section>`).join('')}
             </div></div>`;
         for (const side of ['char', 'user']) mmSetupPane(side);
         const host = main.querySelector('#awmMian');
@@ -6496,16 +7111,24 @@
             event.preventDefault();
             toolRow.scrollLeft += event.deltaY;
         }, { passive: false });
-        mmRuntime.layoutObserver?.disconnect();
         const updateNarrow = () => {
-            const narrow = root.getElementById(PANEL_ID).getBoundingClientRect().width < 760;
+            const panelEl = root.getElementById(PANEL_ID);
+            if (!panelEl || panelEl.style.display === 'none' || !host.isConnected) return;
+            const narrow = panelEl.getBoundingClientRect().width < 760;
             host.classList.toggle('awm-mm-narrow', narrow);
             if(narrow)host.removeAttribute('data-mm-focus');else host.dataset.mmFocus=mmRuntime.cuFocus??mmSavedCuFocus();
+            mmEnsureVisiblePanes(host);
             awmSyncNav();
         };
-        mmRuntime.layoutObserver = new ResizeObserver(updateNarrow);
-        mmRuntime.layoutObserver.observe(root.getElementById(PANEL_ID));
-        updateNarrow();
+        host.__mmResumeLayout = () => {
+            mmRuntime.layoutObserver?.disconnect();
+            const panelEl = root.getElementById(PANEL_ID);
+            if (!panelEl || panelEl.style.display === 'none' || !host.isConnected) return;
+            mmRuntime.layoutObserver = new ResizeObserver(updateNarrow);
+            mmRuntime.layoutObserver.observe(panelEl);
+            updateNarrow();
+        };
+        host.__mmResumeLayout();
         const grid = host.querySelector('[data-mm-grid]');
         const divider = root.createElement('div'); divider.className = 'awm-column-divider';
         divider.title = '拖动调整 C / U 两栏宽度';
@@ -6531,7 +7154,7 @@
             pane.querySelector('.awm-mm-pane-head').appendChild(button);
             button.onclick = () => { host.dataset.mmFocus = host.dataset.mmFocus === side ? '' : side;
                 host.querySelectorAll('.awm-column-focus').forEach(b => b.textContent = '⤢');
-                if (host.dataset.mmFocus) button.textContent = '⤡'; mmRememberCuFocus(host);awmSyncNav(); };
+                if (host.dataset.mmFocus) button.textContent = '⤡'; mmRememberCuFocus(host); mmEnsureVisiblePanes(host); awmSyncNav(); };
         }
         host.querySelectorAll('[data-mm-tool]').forEach(b => b.onclick = () => {
             const command = b.dataset.mmTool;
@@ -6549,24 +7172,7 @@
         findInput.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.isComposing){e.stopPropagation();host.querySelector('[data-mm-find-close]').click();}});
         host.querySelector('[data-mm-replace-both]').onclick = () => mmReplaceBoth(host.querySelector('[data-mm-find]').value, host.querySelector('[data-mm-replace]').value);
         mmSetActive(mmRuntime.active);
-        for (const side of ['char', 'user']) {
-            mmRefreshList(side);
-            const snapshot = mmRuntime.currentDraft[side];
-            const target = mmRuntime.target[side];
-            if (target && snapshot?.card) {
-                mmApplyData(side,target,structuredClone(snapshot.card),snapshot.avatarData || '');
-                continue;
-            }
-            const data = mmNormalize(load()).mianmian;
-            const saved = data.drafts[side][data.active[side]];
-            const selected = saved?.target || mmCurrentTarget(side);
-            if (selected?.kind === 'existing') mmSelect(side, selected.name, selected.id).then(ok => {
-                if (!ok && saved?.card && root.getElementById('awmMian') === host &&
-                    mmRuntime.target[side]?.id === selected.id) mmApplyData(side,selected,saved.card,saved.avatarData||'');
-            });
-            else if (saved?.card) mmApplyData(side,selected,saved.card,saved.avatarData || '');
-            else mmApplyData(side,{kind:'placeholder',name:side==='user'?'{{user}}':'',id:side},mmEditorCard(side==='user'?'{{user}}':'',{},null));
-        }
+        mmEnsureVisiblePanes(host);
     }
 
 
@@ -6625,7 +7231,7 @@
     }
     async function mmToggleMaskFromLauncher(){
         try{
-            if(typeof hostWindow.__awmMaskToggle!=='function')await import('./vendor/selected-tools.js?v=14.6');
+            if(typeof hostWindow.__awmMaskToggle!=='function')await import('./vendor/selected-tools.js?v=14.7');
             if(typeof hostWindow.__awmMaskToggle!=='function')throw Error('打码功能尚未加载，请重新打开鱼板面');
             await hostWindow.__awmMaskToggle();
         }catch(error){toast(error.message||'打码启动失败','error');}
@@ -7328,6 +7934,7 @@
         hostWindow.__awmInlineCleanup?.();
         let selection=null,active=null,timer=0,writing=false,undo=null,pinned=null,pressed=false,lastActivation=0,activeObserver=null,failedDraft=null,mouseSelecting=false;
         const bar=root.createElement('div');bar.id='awmInlineSelection';bar.dataset.selectionProviderName='鲜虾鱼板面';bar.hidden=true;
+        const setBarHidden=next=>{const hidden=Boolean(next);if(bar.hidden!==hidden)bar.hidden=hidden;};
         bar.dataset.selectionToolbar='dock';bar.dataset.selectionEnabled=String(Boolean(mmFeatures().inlineEdit));
         bar.style.cssText='position:fixed;z-index:2147483646;padding:0;border:1px solid var(--SmartThemeBorderColor,#aaa);border-radius:7px;background:var(--SmartThemeBlurTintColor,#eee);color:var(--SmartThemeBodyColor,#333);box-shadow:0 3px 12px #0003';
         const edit=root.createElement('button');edit.innerHTML='<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m16 3 5 5-12 12-6 1 1-6Z"/><path d="m14 5 5 5"/></svg>';edit.type='button';edit.dataset.selectionAction='edit';edit.title='编辑选中文字';edit.setAttribute('aria-label','编辑选中文字');edit.style.cssText='display:grid;place-items:center;background:transparent;border:0;color:inherit;width:40px;height:40px;padding:8px;touch-action:manipulation';
@@ -7359,7 +7966,7 @@
         const batch=()=>mmFeatures().inlineSaveMode==='batch';
         const tray=root.createElement('div');tray.id='awmInlineSession';tray.style.cssText='position:fixed;right:12px;top:56px;z-index:2147483645;display:none;gap:8px;align-items:center;padding:6px 10px;border-radius:8px;background:var(--SmartThemeBlurTintColor,#eee);color:var(--SmartThemeBodyColor,#333)';
         tray.innerHTML='<span data-count></span><button type="button" data-commit>保存</button><button type="button" data-discard>撤销</button><button type="button" data-refresh>刷新</button>';root.body.append(tray);
-        const syncTray=()=>{const count=new Set([...drafts.values()].flatMap(d=>d.patches.flatMap(p=>[...(p.regions||[])]))).size;tray.style.display=count||refreshPending.size?'flex':'none';tray.querySelector('[data-count]').textContent=count?count+' 处待保存':'显示待刷新';tray.querySelector('[data-commit]').hidden=!count;tray.querySelector('[data-discard]').hidden=!count;tray.querySelector('[data-refresh]').hidden=!!count||!refreshPending.size;};
+        const syncTray=()=>{const count=new Set([...drafts.values()].flatMap(d=>d.patches.flatMap(p=>[...(p.regions||[])]))).size;const nextDisplay=count||refreshPending.size?'flex':'none';if(tray.style.display!==nextDisplay)tray.style.display=nextDisplay;const countEl=tray.querySelector('[data-count]'),countText=count?count+' 处待保存':'显示待刷新';if(countEl&&countEl.textContent!==countText)countEl.textContent=countText;const commitEl=tray.querySelector('[data-commit]'),discardEl=tray.querySelector('[data-discard]'),refreshEl=tray.querySelector('[data-refresh]');if(commitEl&&commitEl.hidden!==!count)commitEl.hidden=!count;if(discardEl&&discardEl.hidden!==!count)discardEl.hidden=!count;const hideRefresh=!!count||!refreshPending.size;if(refreshEl&&refreshEl.hidden!==hideRefresh)refreshEl.hidden=hideRefresh;};
         hostWindow.__awmInlineHasPending=()=>!!(drafts.size||active||writing);
         const ensureCurrent=d=>{if(d.key!==key()||d.chat!==ctx().chat||d.ref!==ctx().chat?.[d.id]||(d.ref?.swipe_id??0)!==d.swipe)throw Error('请回到暂存修改所属的聊天和消息版本');if(rawRead(d.id)?.message!==d.base)throw Error('原消息已变化，未覆盖；暂存稿仍保留');};
         tray.querySelector('[data-commit]').onclick=async()=>{if(active||writing)return toast('请先完成当前段落编辑','warning');try{const list=[...drafts.values()];list.forEach(ensureCurrent);writing=true;await mmApi('setChatMessages')(list.map(d=>({message_id:d.id,message:d.next})),{refresh:'none'});if(list.some(d=>rawRead(d.id)?.message!==d.next))throw Error('保存回读不一致');clearPendingColors();drafts.clear();for(const d of list)refreshPending.add(d.id);syncTray();await refreshCurrent();trace('inlineBatch','saved',null,'',{messages:list.length});}catch(e){toast(e.message,'error');trace('inlineBatch','failed',null,e);}finally{writing=false;}};
@@ -7435,21 +8042,21 @@
         const isNativeEditing=()=>Boolean(root.querySelector('#curEditTextarea,#chat .edit_textarea,#chat .reasoning_edit_textarea'));
         hostWindow.__awmInlineAnchorRect=()=>{
             if(bar.hidden||active||writing||isNativeEditing()||!selection||!selection.container?.isConnected){
-                if(!active&&!pressed){bar.hidden=true;selection=null;}
+                if(!active&&!pressed){setBarHidden(true);selection=null;}
                 return null;
             }
             const sel=hostWindow.getSelection();
             if(!sel||sel.isCollapsed||!sel.rangeCount||String(selection.text||'').replace(/[\s\u200b-\u200d\u2060\ufeff]/g,'').length<1){
-                bar.hidden=true;selection=null;return null;
+                setBarHidden(true);selection=null;return null;
             }
             const bounds=readVisibleRangeBounds(selection.range);
             if(!bounds){
-                bar.hidden=true;selection=null;return null;
+                setBarHidden(true);selection=null;return null;
             }
             return bounds;
         };
         function point(){
-            if(!selection)return;
+            if(!selection||bar.parentElement?.classList?.contains('awm-selection-slot'))return;
             const range=selection.range,end=range.cloneRange();end.collapse(false);
             const lines=[...range.getClientRects()].filter(r=>r.width||r.height);
             const caret=end.getBoundingClientRect(),last=lines[lines.length-1]||range.getBoundingClientRect();
@@ -7458,8 +8065,10 @@
             const width=42,height=42,gap=6;
             let x=r.right+gap,y=r.top+(r.height-height)/2;
             if(x+width>right-gap){x=right-width-gap;y=r.bottom+gap;}
-            bar.style.left=Math.max(left+gap,Math.min(x,right-width-gap))+'px';
-            bar.style.top=Math.max(top+gap,Math.min(y,bottom-height-gap))+'px';
+            const nextLeft=Math.max(left+gap,Math.min(x,right-width-gap))+'px';
+            const nextTop=Math.max(top+gap,Math.min(y,bottom-height-gap))+'px';
+            if(bar.style.left!==nextLeft)bar.style.left=nextLeft;
+            if(bar.style.top!==nextTop)bar.style.top=nextTop;
         }
         function check(s){const pending=[...drafts.values()][0];if(pending&&(pending.key!==s.key||pending.id!==s.id||pending.chat!==s.chat))throw Error('请先保存或撤销当前楼层的修改，再编辑其他楼层');if(key()!==s.key||ctx().chat!==s.chat||ctx().chat?.[s.id]!==s.ref)throw Error('聊天或楼层已变化，请取消后重选');if(generating())throw Error('请等生成结束再编辑');const now=read(s.id);if(!now||now.message!==s.source||(ctx().chat?.[s.id]?.swipe_id??0)!==s.swipe)throw Error('原消息已修改或切换版本，请取消后重选');}
         const inlineEditable='input,textarea,[contenteditable]:not([contenteditable="false"])';
@@ -7493,15 +8102,15 @@
             return range.collapsed?null:range;
         }
         function capture(){
-            if(!mmFeatures().inlineEdit||isNativeEditing()){bar.hidden=true;selection=null;return;}
+            if(!mmFeatures().inlineEdit||isNativeEditing()){setBarHidden(true);selection=null;return;}
             if(active||writing||pressed)return;
             const sel=hostWindow.getSelection();
             if(!sel||sel.isCollapsed||!sel.rangeCount){
-                bar.hidden=true;selection=null;return;
+                setBarHidden(true);selection=null;return;
             }
             const nativeRange=sel.getRangeAt(0);
             const endpoints=[sel.anchorNode,sel.focusNode,nativeRange.startContainer,nativeRange.endContainer].map(inlineRangeElement);
-            if(endpoints.some(el=>el?.closest(inlineEditable))){bar.hidden=true;selection=null;return;}
+            if(endpoints.some(el=>el?.closest(inlineEditable))){setBarHidden(true);selection=null;return;}
             const bodies=new Set(endpoints.map(el=>el?.closest('#chat .mes[mesid] .mes_text')).filter(Boolean));
             let text,r;
             for(const body of bodies){
@@ -7509,21 +8118,21 @@
                 if(!clipped||clipped.collapsed)continue;
                 text=body;r=clipped;break;
             }
-            if(!r){bar.hidden=true;selection=null;return;}
-            const frag=r.cloneContents();if(frag.querySelector('iframe,script,style,details,table,button,pre,code')){bar.hidden=true;selection=null;trace('inlineCapture','rejected',null,'选区含嵌入内容或代码');return;}
-            const message=text.closest('#chat .mes[mesid]'),id=Number(message?.getAttribute('mesid'));if(!Number.isInteger(id)){bar.hidden=true;selection=null;return;}
-            let raw;try{raw=read(id);}catch{bar.hidden=true;selection=null;return;}if(!raw||!['assistant','user'].includes(raw.role)){bar.hidden=true;selection=null;return;}
-            if(!readVisibleRangeBounds(r)){bar.hidden=true;selection=null;return;}
+            if(!r){setBarHidden(true);selection=null;return;}
+            const frag=r.cloneContents();if(frag.querySelector('iframe,script,style,details,table,button,pre,code')){setBarHidden(true);selection=null;trace('inlineCapture','rejected',null,'选区含嵌入内容或代码');return;}
+            const message=text.closest('#chat .mes[mesid]'),id=Number(message?.getAttribute('mesid'));if(!Number.isInteger(id)){setBarHidden(true);selection=null;return;}
+            let raw;try{raw=read(id);}catch{setBarHidden(true);selection=null;return;}if(!raw||!['assistant','user'].includes(raw.role)){setBarHidden(true);selection=null;return;}
+            if(!readVisibleRangeBounds(r)){setBarHidden(true);selection=null;return;}
             const left=r.cloneRange();left.selectNodeContents(text);left.setEnd(r.startContainer,r.startOffset);
             const right=r.cloneRange();right.selectNodeContents(text);right.setStart(r.endContainer,r.endOffset);
             selection={paragraphTap:false,container:text,range:r.cloneRange(),text:r.toString(),before:left.toString().slice(-100),after:right.toString().slice(0,100),id,source:raw.message,key:key(),chat:ctx().chat,ref:ctx().chat?.[id],swipe:ctx().chat?.[id]?.swipe_id??0};
-            if(!selection.text.trim()||selection.text.replace(/[\s\u200b-\u200d\u2060\ufeff]/g,'').length<1){bar.hidden=true;selection=null;return;}
-            bar.hidden=false;point();trace('inlineCapture','captured',selection,'',{rangeConnected:r.startContainer.isConnected});
+            if(!selection.text.trim()||selection.text.replace(/[\s\u200b-\u200d\u2060\ufeff]/g,'').length<1){setBarHidden(true);selection=null;return;}
+            setBarHidden(false);point();trace('inlineCapture','captured',selection,'',{rangeConnected:r.startContainer.isConnected});
         }
-        function queue(e){if(e?.target?.closest?.('#awmInlineSelection,[data-awm-editor]'))return;{const ae=root.activeElement;if(ae&&!active&&bar.hidden&&ae.closest?.('textarea,input,[contenteditable="true"],[contenteditable=""]'))return;}if(mouseSelecting&&e?.type==='selectionchange')return;clearTimeout(timer);timer=hostWindow.setTimeout(()=>{try{capture();}catch(e){bar.hidden=true;selection=null;mmLog('inlineCapture','chat','failed',e);}},80);}
+        function queue(e){if(e?.target?.closest?.('#awmInlineSelection,[data-awm-editor]'))return;{const ae=root.activeElement;if(ae&&!active&&bar.hidden&&ae.closest?.('textarea,input,[contenteditable="true"],[contenteditable=""]'))return;}if(mouseSelecting&&e?.type==='selectionchange')return;clearTimeout(timer);timer=hostWindow.setTimeout(()=>{try{capture();}catch(e){setBarHidden(true);selection=null;mmLog('inlineCapture','chat','failed',e);}},80);}
         function cleanup(s,reason){
             s?.releasePosition?.();activeObserver?.disconnect();activeObserver=null;clearTimeout(timer);for(const item of s?.originalBlocks||[]){if(item.marker.parentNode)item.marker.replaceWith(item.node);}s?.editor?.remove();s?.recovery?.remove();
-            if(active===s)active=null;selection=null;pinned=null;pressed=false;bar.hidden=true;
+            if(active===s)active=null;selection=null;pinned=null;pressed=false;setBarHidden(true);
             trace('inlineCleanup','completed',s,'',{reason,cleanupComplete:!s?.editor?.isConnected&&!s?.recovery?.isConnected});
         }
         function cancel(){if(writing||!active)return;const s=active;failedDraft=null;cleanup(s,'cancel');trace('inlineEdit','cancelled',s);}
@@ -7679,7 +8288,7 @@
                 b.addEventListener('pointerdown',e=>e.preventDefault());b.onclick=fn;s.tools.append(b);
             }
             s.note=root.createElement('span');s.note.setAttribute('role','status');s.tools.append(s.note);s.editor.append(s.tools);
-            hostWindow.getSelection()?.removeAllRanges();for(const node of blocks){const marker=root.createComment('awm-original-paragraph');s.originalBlocks.push({node,marker});node.replaceWith(marker);}s.originalBlocks[0].marker.before(s.editor);active=s;bar.hidden=true;resize();
+            hostWindow.getSelection()?.removeAllRanges();for(const node of blocks){const marker=root.createComment('awm-original-paragraph');s.originalBlocks.push({node,marker});node.replaceWith(marker);}s.originalBlocks[0].marker.before(s.editor);active=s;setBarHidden(true);resize();
             s.editor.addEventListener('pointerup',e=>e.stopPropagation());s.editor.addEventListener('click',e=>e.stopPropagation());
             prepareInlineKeyboard(s);s.span.setSelectionRange(s.span.value.length,s.span.value.length);s.span.focus({preventScroll:true});
             watchActive(s);trace('inlineEdit','opened',s,'',{layers:mmInlineStyleSnapshot(s.container)});
@@ -7703,22 +8312,23 @@
             if(e.target.closest('#awmInlineSelection,[data-awm-editor]'))return;
             const sel=hostWindow.getSelection();
             if(!sel||sel.isCollapsed||!sel.rangeCount){
-                selection=null;bar.hidden=true;
+                selection=null;setBarHidden(true);
             }
         };
         root.addEventListener('pointerdown',tapDown,true);root.addEventListener('pointerup',tapUp,true);root.addEventListener('pointercancel',tapUp,true);root.addEventListener('click',tapClick);
-        function dismissTap(){tapStart=null;lastParagraphTapAt=0;if(!active&&!pressed){const live=hostWindow.getSelection();if(live&&!live.isCollapsed&&live.rangeCount)return;selection=null;bar.hidden=true;}}
+        function dismissTap(){tapStart=null;lastParagraphTapAt=0;if(!active&&!pressed){const live=hostWindow.getSelection();if(live&&!live.isCollapsed&&live.rangeCount)return;selection=null;setBarHidden(true);}}
         function moveTap(e){const p=e.touches?.[0]||e;if(tapStart&&(e.touches||e.buttons||e.pointerType==='touch')&&Math.hypot(p.clientX-tapStart.x,p.clientY-tapStart.y)>10)dismissTap();}
         root.addEventListener('pointermove',moveTap,{passive:true});root.addEventListener('touchmove',moveTap,{passive:true});root.addEventListener('wheel',dismissTap,{passive:true});
         hostWindow.addEventListener('blur',dismissTap);root.addEventListener('visibilitychange',dismissTap);
-        function scroll(){if(active||pressed)return;if(selection?.paragraphTap){if(selection.container?.isConnected&&readVisibleRangeBounds(selection.range))point();else dismissTap();return;}if(selection&&(!selection.container?.isConnected||!readVisibleRangeBounds(selection.range))){selection=null;bar.hidden=true;}}
+        function scroll(){if(active||pressed)return;if(selection?.paragraphTap){if(selection.container?.isConnected&&readVisibleRangeBounds(selection.range))point();else dismissTap();return;}if(selection&&(!selection.container?.isConnected||!readVisibleRangeBounds(selection.range))){selection=null;setBarHidden(true);}}
 
-        const events=ctx().eventSource,changedEvent=ctx().eventTypes?.CHAT_CHANGED||'chat_id_changed';const onChatChanged=()=>{if(active&&!writing)cleanup(active,'chat-changed');selection=null;pinned=null;lastParagraphTapAt=0;bar.hidden=true;refreshPending.clear();syncTray();};events?.on?.(changedEvent,onChatChanged);
+        const events=ctx().eventSource,changedEvent=ctx().eventTypes?.CHAT_CHANGED||'chat_id_changed';const onChatChanged=()=>{if(active&&!writing)cleanup(active,'chat-changed');selection=null;pinned=null;lastParagraphTapAt=0;setBarHidden(true);refreshPending.clear();syncTray();};events?.on?.(changedEvent,onChatChanged);
         function unload(e){if(active||drafts.size){e.preventDefault();e.returnValue='';}}
         root.addEventListener('selectionchange',queue);root.addEventListener('pointerup',queue);root.addEventListener('touchend',queue,{passive:true});root.addEventListener('scroll',scroll,true);hostWindow.addEventListener('beforeunload',unload);
         hostWindow.__awmInlineFeatureSync=()=>{
-            bar.dataset.selectionEnabled=String(Boolean(mmFeatures().inlineEdit));
-            if(!mmFeatures().inlineEdit){bar.hidden=true;selection=null;root.getElementById('awmInlineUndo')?.remove();if(active&&!writing)cleanup(active,'feature-disabled');}
+            const enabled=String(Boolean(mmFeatures().inlineEdit));
+            if(bar.dataset.selectionEnabled!==enabled)bar.dataset.selectionEnabled=enabled;
+            if(!mmFeatures().inlineEdit){setBarHidden(true);selection=null;root.getElementById('awmInlineUndo')?.remove();if(active&&!writing)cleanup(active,'feature-disabled');}
             else if(!active)queue();
         };
         hostWindow.__awmInlineCleanup=()=>{clearPendingColors();mouseSelecting=false;lastParagraphTapAt=0;delete hostWindow.__awmInlineAnchorRect;root.removeEventListener('pointermove',moveTap);root.removeEventListener('touchmove',moveTap);root.removeEventListener('wheel',dismissTap);hostWindow.removeEventListener('blur',dismissTap);root.removeEventListener('visibilitychange',dismissTap);root.removeEventListener('pointerdown',tapDown,true);root.removeEventListener('pointerup',tapUp,true);root.removeEventListener('pointercancel',tapUp,true);root.removeEventListener('click',tapClick);tray.remove();delete hostWindow.__awmInlineHasPending;events?.removeListener?.(changedEvent,onChatChanged);activeObserver?.disconnect();delete hostWindow.__awmInlineFeatureSync;root.getElementById('awmInlineUndo')?.remove();cancel();clearTimeout(timer);bar.remove();root.removeEventListener('selectionchange',queue);root.removeEventListener('pointerup',queue);root.removeEventListener('touchend',queue);root.removeEventListener('scroll',scroll,true);hostWindow.removeEventListener('beforeunload',unload);};
@@ -7733,25 +8343,29 @@
         createMenuButton();
         mmCreateLauncher();
         hostWindow.__awmLauncherSize=mmLauncherSize;
-        hostWindow.__awmGetCuMaskTargets=()=>['char','user'].filter(side=>mmRuntime.ready[side]&&!mmRuntime.pendingLoad[side]).map(side=>({side,target:mmRuntime.target[side],doc:mmFrame(side)?.contentDocument}));
+        hostWindow.__awmPanelDispose=mmDisposePanelLifecycle;
+        hostWindow.__awmPanelOpen=open;
+        hostWindow.__awmPanelClose=close;
+        hostWindow.__awmGetCuMaskTargets=()=>['char','user'].filter(side=>mmRuntime.ready[side]&&!mmRuntime.pendingLoad[side]&&mmFrame(side)?.isConnected).map(side=>({side,target:mmRuntime.target[side],doc:mmFrame(side)?.contentDocument}));
+        mmEnsurePanelHostListeners();
         mmBackupWaitReady().then(()=>{mmSyncLauncherVisibility();mmSyncFeaturePositionSelects();}).catch(error=>console.warn('[鱼板面] 悬浮按钮与位置设置同步失败',error));
         mmWatchPersonaTags();
         mmInitInlineEditing();
         mmPresetSearchWatch();
-        import('./vendor/selected-tools.js?v=14.6').then(module=>{module.bindExtraToolsSettings?.();}).catch(error=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败',error));
+        import('./vendor/selected-tools.js?v=14.7').then(module=>{module.bindExtraToolsSettings?.();}).catch(error=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败',error));
         mmInjectExtensionSettings();
         mmBackupIdleInit();
         mmBackupSchedule(true);
-        console.log('[鲜虾鱼板面] V14.6 loaded');
+        console.log('[鲜虾鱼板面] V14.7 loaded');
         try {
             const manifestUrl = new URL('./manifest.json?t=' + Date.now(), import.meta.url);
             fetch(manifestUrl, { credentials: 'same-origin', cache: 'no-store' })
                 .then(res => res.ok ? res.json() : null)
                 .then(data => {
                     const latest = typeof data?.version === 'string' ? data.version.trim() : '';
-                    if (latest && latest !== '14.6' && !hostWindow.__awmVersionHintShown) {
+                    if (latest && latest !== '14.7' && !hostWindow.__awmVersionHintShown) {
                         hostWindow.__awmVersionHintShown = true;
-                        hostWindow.toastr?.info?.(`检测到鲜虾鱼板面已更新至 V${latest}（当前页面缓存为 V14.6），请强刷页面加载最新脚本`, '鲜虾鱼板面', { timeOut: 6000 });
+                        hostWindow.toastr?.info?.(`检测到鲜虾鱼板面已更新至 V${latest}（当前页面缓存为 V14.7），请强刷页面加载最新脚本`, '鲜虾鱼板面', { timeOut: 6000 });
                     }
                 })
                 .catch(() => {});
