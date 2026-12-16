@@ -3823,7 +3823,7 @@
         },{once:true});
         mmPresetWithoutBlur(focus,()=>{dialog.show();mmToolDialogBind(dialog);{const coarse=!!hostWindow.matchMedia?.('(pointer: coarse)')?.matches;if(!coarse&&!(hostWindow.innerWidth<=600))q('search').focus({preventScroll:true});}});
         try{
-            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=15.1')]);
+            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=15.2')]);
             if(!alive())return;
             native=host;readGroups=tools.getPresetPromptGroupState;
             styleBridge=tools.presetStyleBridge||hostWindow.__awmPresetStyleBridge||null;
@@ -4126,7 +4126,7 @@
                 restore.onclick=async()=>{
                     if(busy)return;setBusy(true);status('正在读取备份…');
                     try{
-                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=15.1');
+                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=15.2');
                         if(typeof hostWindow.__awmBackupRestore!=='function')throw Error('备份恢复尚未加载，请重试');
                         const result=await hostWindow.__awmBackupRestore({name:item.name,parentDialog:dialog,readText:async()=>await(await mmBackupFetch('/api/backups/chat/download',{name:item.name})).text()});
                         if(result)status('已恢复为聊天文件：'+(result.name||result.fileName||'新聊天')+'。原备份保留。');else status('已取消恢复');
@@ -4828,7 +4828,7 @@
     }
     function mmExportDiagnostics() {
         mmLog('ui', 'settings', 'export-log');
-        const blob = new Blob([JSON.stringify({ version: '15.1', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
+        const blob = new Blob([JSON.stringify({ version: '15.2', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
         const link = root.createElement('a'); link.href = URL.createObjectURL(blob);
         link.download = mmNextLogName(); link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     }
@@ -7231,7 +7231,7 @@
     }
     async function mmToggleMaskFromLauncher(){
         try{
-            if(typeof hostWindow.__awmMaskToggle!=='function')await import('./vendor/selected-tools.js?v=15.1');
+            if(typeof hostWindow.__awmMaskToggle!=='function')await import('./vendor/selected-tools.js?v=15.2');
             if(typeof hostWindow.__awmMaskToggle!=='function')throw Error('打码功能尚未加载，请重新打开鱼板面');
             await hostWindow.__awmMaskToggle();
         }catch(error){toast(error.message||'打码启动失败','error');}
@@ -7963,7 +7963,7 @@
     }
     function mmInitInlineEditing() {
         hostWindow.__awmInlineCleanup?.();
-        let selection=null,active=null,timer=0,writing=false,undo=null,pinned=null,cancelledPin=null,pressed=false,gestureConsumed=false,lastActivation=0,activeObserver=null,failedDraft=null,mouseSelecting=false;
+        let selection=null,active=null,timer=0,writing=false,undo=null,pressed=null,actionTarget=null,epoch=0,disposed=false,activeObserver=null,failedDraft=null,mouseSelecting=false;
         const bar=root.createElement('div');bar.id='awmInlineSelection';bar.dataset.selectionProviderName='鲜虾鱼板面';bar.hidden=true;
         const setBarHidden=next=>{const hidden=Boolean(next);if(bar.hidden!==hidden)bar.hidden=hidden;};
         bar.dataset.selectionToolbar='dock';bar.dataset.selectionEnabled=String(Boolean(mmFeatures().inlineEdit));
@@ -7972,7 +7972,7 @@
         const quickDel=root.createElement('button');quickDel.innerHTML='<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>';quickDel.type='button';quickDel.dataset.selectionAction='quick-delete';quickDel.title='直接删减选中文字';quickDel.setAttribute('aria-label','删减选中文字');quickDel.style.cssText='display:grid;place-items:center;background:transparent;border:0;color:inherit;width:40px;height:40px;padding:8px;touch-action:manipulation';
         bar.append(edit,quickDel);root.body.append(bar);
         const ctx=()=>hostWindow.SillyTavern?.getContext?.()||{};
-        const key=()=>{const c=ctx();return [c.characterId,c.groupId,c.chatId,typeof c.getCurrentChatId==='function'?c.getCurrentChatId():''].join('|');};
+        const key=()=>{const c=ctx();return JSON.stringify([c.characterId,c.groupId,c.chatId,c.getCurrentChatId?.()]);};
         const debug=(stage,code)=>{if(hostWindow.__awmSelectionDebug===true)console.debug('[awm-selection]',stage,code);};
         function helper(name){try{return mmApi(name);}catch{return null;}}
         function rawRead(id){
@@ -7989,27 +7989,37 @@
         async function saveInline(list,options){
             const save=helper('setChatMessages');
             debug('save',save?'helper':'native');
-            if(save)return save(list,options);
-            const c=ctx(),owner=key();
-            if(typeof c.saveChat!=='function')throw Error('酒馆保存接口未就绪，请稍后重试');
+            const c=ctx(),owner=key(),ownerChat=c.chat,revision=epoch;
+            if(!save&&typeof c.saveChat!=='function')throw Error('酒馆保存接口未就绪，请稍后重试');
             const changes=list.map(({message_id:id,message:next})=>{
                 const m=c.chat?.[id],i=m?.swipe_id??0,swipes=m?.swipes;
                 if(!m||m.is_system||typeof m.mes!=='string'||rawRead(id)?.message!==m.mes||
-                   (swipes?.length&&(!Array.isArray(swipes)||!Number.isInteger(i)||swipes[i]!==m.mes)))
+                   (!save&&swipes?.length&&(!Array.isArray(swipes)||!Number.isInteger(i)||swipes[i]!==m.mes)))
                     throw Error('正文或当前分支不一致，请重新划选');
-                return {id,m,i,swipes:swipes?.length?swipes:null,prev:m.mes,next};
+                return {id,m,i,swipes:Array.isArray(swipes)&&swipes[i]===m.mes?swipes:null,prev:m.mes,next};
             });
-            for(const {m,i,swipes,next} of changes){m.mes=next;if(swipes)swipes[i]=next;}
+            if(disposed||revision!==epoch||key()!==owner||ctx().chat!==ownerChat||
+               changes.some(({id,m,i,prev})=>ownerChat[id]!==m||(m.swipe_id??0)!==i||m.mes!==prev))
+                throw Error('消息已变化，已取消保存');
             try{
-                if(await c.saveChat()===false)throw Error();
+                if(save){
+                    if(await save(list,options)===false)throw Error();
+                }else{
+                    for(const {m,i,swipes,next} of changes){m.mes=next;if(swipes)swipes[i]=next;}
+                    if(await c.saveChat()===false)throw Error();
+                }
             }catch{
-                for(const {m,i,swipes,next,prev} of changes){
-                    if(m.mes===next&&(m.swipe_id??0)===i)m.mes=prev;
-                    if(swipes?.[i]===next)swipes[i]=prev;
+                for(const {id,m,i,swipes,next,prev} of changes){
+                    // 只回滚仍由此事务拥有的原消息及分支，不按当前楼层重新查找。
+                    if(m.mes!==next||(m.swipe_id??0)!==i)continue;
+                    if(swipes&&(m.swipes!==swipes||(swipes[i]!==next&&swipes[i]!==prev)))continue;
+                    if((ownerChat!==ctx().chat||owner!==key()||revision!==epoch)&&ctx().chat?.[id]===m)continue;
+                    m.mes=prev;
+                    if(swipes&&swipes[i]===next)swipes[i]=prev;
                 }
                 throw Error('酒馆保存失败，请重新划选后重试');
             }
-            if(key()!==owner||ctx().chat!==c.chat||changes.some(({id,m,i})=>c.chat[id]!==m||(m.swipe_id??0)!==i))
+            if(disposed||epoch!==revision||key()!==owner||ctx().chat!==ownerChat||changes.some(({id,m,i})=>c.chat[id]!==m||(m.swipe_id??0)!==i))
                 throw Error('保存期间聊天或分支已切换，请核对原楼层');
         }
         const drafts=new Map(),refreshPending=new Set();
@@ -8038,9 +8048,9 @@
         const syncTray=()=>{const count=new Set([...drafts.values()].flatMap(d=>d.patches.flatMap(p=>[...(p.regions||[])]))).size;const nextDisplay=count||refreshPending.size?'flex':'none';if(tray.style.display!==nextDisplay)tray.style.display=nextDisplay;const countEl=tray.querySelector('[data-count]'),countText=count?count+' 处待保存':'显示待刷新';if(countEl&&countEl.textContent!==countText)countEl.textContent=countText;const commitEl=tray.querySelector('[data-commit]'),discardEl=tray.querySelector('[data-discard]'),refreshEl=tray.querySelector('[data-refresh]');if(commitEl&&commitEl.hidden!==!count)commitEl.hidden=!count;if(discardEl&&discardEl.hidden!==!count)discardEl.hidden=!count;const hideRefresh=!!count||!refreshPending.size;if(refreshEl&&refreshEl.hidden!==hideRefresh)refreshEl.hidden=hideRefresh;};
         hostWindow.__awmInlineHasPending=()=>!!(drafts.size||active||writing);
         const ensureCurrent=d=>{if(d.key!==key()||d.chat!==ctx().chat||d.ref!==ctx().chat?.[d.id]||(d.ref?.swipe_id??0)!==d.swipe)throw Error('请回到暂存修改所属的聊天和消息版本');if(rawRead(d.id)?.message!==d.base)throw Error('原消息已变化，未覆盖；暂存稿仍保留');};
-        tray.querySelector('[data-commit]').onclick=async()=>{if(active||writing)return toast('请先完成当前段落编辑','warning');try{const list=[...drafts.values()];list.forEach(ensureCurrent);writing=true;await saveInline(list.map(d=>({message_id:d.id,message:d.next})),{refresh:'none'});if(list.some(d=>rawRead(d.id)?.message!==d.next))throw Error('保存回读不一致');clearPendingColors();drafts.clear();for(const d of list)refreshPending.add(d.id);syncTray();await refreshCurrent();trace('inlineBatch','saved',null,'',{messages:list.length});}catch(e){toast(e.message,'error');trace('inlineBatch','failed',null,e);}finally{writing=false;}};
+        tray.querySelector('[data-commit]').onclick=async()=>{if(active||writing)return toast('请先完成当前段落编辑','warning');try{const ownerEpoch=epoch,list=[...drafts.values()];list.forEach(ensureCurrent);writing=true;await saveInline(list.map(d=>({message_id:d.id,message:d.next})),{refresh:'none'});if(epoch!==ownerEpoch||list.some(d=>d.key!==key()||d.chat!==ctx().chat||d.ref!==ctx().chat?.[d.id]||(d.ref.swipe_id??0)!==d.swipe||rawRead(d.id)?.message!==d.next))throw Error('保存回读不一致');clearPendingColors();drafts.clear();for(const d of list)refreshPending.add(d.id);syncTray();await refreshCurrent();trace('inlineBatch','saved',null,'',{messages:list.length});}catch(e){toast(e.message,'error');trace('inlineBatch','failed',null,e);}finally{writing=false;}};
         tray.querySelector('[data-discard]').onclick=()=>{if(active||writing)return;try{const list=[...drafts.values()];list.forEach(ensureCurrent);for(const d of list)for(const patch of [...d.patches].reverse())restorePatch(patch);clearPendingColors();drafts.clear();undo=null;root.getElementById('awmInlineUndo')?.remove();syncTray();}catch(e){toast(e.message,'warning');}};
-        async function refreshCurrent(){const ids=[...refreshPending];for(const id of ids){await refreshInline(id);refreshPending.delete(id);}syncTray();}
+        async function refreshCurrent(){const ids=[...refreshPending],ownerEpoch=epoch,chat=ctx().chat;for(const id of ids){if(ownerEpoch!==epoch||chat!==ctx().chat)return;await refreshInline(id);if(ownerEpoch!==epoch||chat!==ctx().chat)return;refreshPending.delete(id);}syncTray();}
         tray.querySelector('[data-refresh]').onclick=async()=>{if(active||writing||drafts.size)return;writing=true;try{await refreshCurrent();}catch(e){toast('刷新未完成：'+e.message,'warning');}finally{writing=false;}};
         function restorePatch(patch){if(!patch.nodes.length||patch.nodes.some(n=>!n.isConnected))throw Error('显示已变化，无法局部撤销');const first=patch.nodes[0];for(const n of patch.originals)first.before(n);patch.nodes.forEach(n=>n.remove());}
         const BENIGN_PROSE_WRAPPERS=new Set(['CONTENT','DIV','SECTION','ARTICLE','BLOCKQUOTE','MAIN','OUTPUT','STORY','SPAN']);
@@ -8150,7 +8160,20 @@
             if(bar.style.left!==nextLeft)bar.style.left=nextLeft;
             if(bar.style.top!==nextTop)bar.style.top=nextTop;
         }
-        function check(s){const pending=[...drafts.values()][0];if(pending&&(pending.key!==s.key||pending.id!==s.id||pending.chat!==s.chat))throw Error('请先保存或撤销当前楼层的修改，再编辑其他楼层');if(key()!==s.key||ctx().chat!==s.chat||ctx().chat?.[s.id]!==s.ref)throw Error('聊天或楼层已变化，请取消后重选');if(generating())throw Error('请等生成结束再编辑');const now=read(s.id);if(!now||now.message!==s.source||(ctx().chat?.[s.id]?.swipe_id??0)!==s.swipe)throw Error('原消息已修改或切换版本，请取消后重选');}
+        function sameOwner(s){
+            const c=ctx();
+            return !disposed&&s?.epoch===epoch&&s.key===key()&&c.chat===s.chat&&!!s.ref&&
+                c.chat?.[s.id]===s.ref&&(s.ref.swipe_id??0)===s.swipe;
+        }
+        function requireSaved(s,value){
+            if(!sameOwner(s)||rawRead(s.id)?.message!==value||s.ref.mes!==value)
+                throw Error('保存期间聊天或消息版本已变化，请核对原楼层');
+        }
+        function check(s){
+            if(!sameOwner(s)||s.ref.mes!==s.original||!s.row?.isConnected||
+               s.container.closest('#chat .mes[mesid]')!==s.row||s.row.getAttribute('mesid')!==String(s.id))
+                throw Error('聊天、消息或楼层已变化，请重新划选');
+            const pending=[...drafts.values()][0];if(pending&&(pending.key!==s.key||pending.id!==s.id||pending.chat!==s.chat))throw Error('请先保存或撤销当前楼层的修改，再编辑其他楼层');if(generating())throw Error('请等生成结束再编辑');const now=read(s.id);if(!now||now.message!==s.source||(ctx().chat?.[s.id]?.swipe_id??0)!==s.swipe)throw Error('原消息已修改或切换版本，请取消后重选');}
         const inlineEditable='input,textarea,[contenteditable]:not([contenteditable="false"])';
         const inlineNonProse='a,button,select,pre,code,details,table,.mes_buttons,.extraMesButtons,.mes_avatar,.ch_name,.timestamp,.mesIDDisplay,.mes_edit_buttons,.swipe_left,.swipe_right,.swipes-counter,.awm-chat-model,.awm-fav-star,.awm-bulk-trim-btn,#awm-greeting-entry';
         const inlineRangeElement=node=>node?.nodeType===1?node:node?.parentElement;
@@ -8216,7 +8239,7 @@
             const right=r.cloneRange();right.selectNodeContents(text);right.setStart(r.endContainer,r.endOffset);
             const leftFull=left.toString(),rightFull=right.toString(),selectedText=r.toString();
             if(!selectedText.trim()||selectedText.replace(/[\s\u200b-\u200d\u2060\ufeff]/g,'').length<1)return null;
-            return {paragraphTap:false,container:text,range:r.cloneRange(),text:selectedText,before:leftFull.slice(-100),after:rightFull.slice(0,100),occurrence:computeDomOccurrence(leftFull,selectedText,rightFull),id,source:raw.message,key:key(),chat:ctx().chat,ref:ctx().chat?.[id],swipe:ctx().chat?.[id]?.swipe_id??0};
+            return {epoch,row:message,original:ctx().chat?.[id]?.mes,paragraphTap:false,container:text,range:r.cloneRange(),offset:leftFull.length,displayText:leftFull+selectedText+rightFull,text:selectedText,before:leftFull.slice(-100),after:rightFull.slice(0,100),occurrence:computeDomOccurrence(leftFull,selectedText,rightFull),id,source:raw.message,key:key(),chat:ctx().chat,ref:ctx().chat?.[id],swipe:ctx().chat?.[id]?.swipe_id??0};
         }
         function readLiveSelectionSnapshot(requireVisible=true){
             const sel=hostWindow.getSelection();
@@ -8235,25 +8258,39 @@
             if(requireVisible&&!readVisibleRangeBounds(r))return null;
             return buildSelectionSnapshot(r,text);
         }
-        function resolveActionSelection(){
-            if(pressed&&pinned)return pinned;
-            const live=readLiveSelectionSnapshot(false);
-            if(live){
-                selection=live;
-                return live;
+        // Range 是活对象。同一楼层仅重绘节点时，按锁定的字符边界重建，不重新读取系统选区。
+        function rebindTarget(s){
+            const body=s.container;
+            if(!body?.isConnected||body.closest('.mes[mesid]')?.getAttribute('mesid')!==String(s.id)||
+               body.textContent!==s.displayText)throw Error('正文显示已变化，请重新划选');
+            const r=s.range;
+            if(body.contains(r.startContainer)&&body.contains(r.endContainer)&&r.toString()===s.text)return;
+            const walker=root.createTreeWalker(body,4),range=root.createRange();
+            let n,pos=0,started=false;
+            while((n=walker.nextNode())){
+                const end=pos+n.length;
+                if(!started&&end>s.offset){range.setStart(n,s.offset-pos);started=true;}
+                if(started&&end>=s.offset+s.text.length){
+                    range.setEnd(n,s.offset+s.text.length-pos);
+                    if(range.toString()===s.text&&!range.cloneContents().querySelector('iframe,script,style,details,table,button,pre,code')&&
+                       ![range.startContainer,range.endContainer].some(el=>el.parentElement.closest(inlineNonProse+','+inlineEditable))){
+                        s.range=range;debug('target','rebound');return;
+                    }
+                    break;
+                }
+                pos=end;
             }
-            if(hostWindow.getSelection()?.isCollapsed===false)return null;
-            if(pinned&&pinned.key===key()&&pinned.chat===ctx().chat&&pinned.ref===ctx().chat?.[pinned.id])return pinned;
-            if(cancelledPin&&Date.now()-cancelledPin.at<800&&cancelledPin.snapshot?.key===key()&&cancelledPin.snapshot?.chat===ctx().chat&&cancelledPin.snapshot?.ref===ctx().chat?.[cancelledPin.snapshot.id]){
-                return cancelledPin.snapshot;
-            }
-            if(selection&&selection.key===key()&&selection.chat===ctx().chat&&selection.ref===ctx().chat?.[selection.id])return selection;
-            const tbSaved=hostWindow.__awmGetSavedSelectionRecord?.();
-            if(tbSaved&&!tbSaved.frame&&tbSaved.body?.isConnected&&tbSaved.range){
-                const rebuilt=buildSelectionSnapshot(tbSaved.range.cloneRange(),tbSaved.body);
-                if(rebuilt){selection=rebuilt;trace('inlineCapture','recovered-from-toolbar',rebuilt);return rebuilt;}
-            }
-            return null;
+            throw Error('选区已被重绘，请重新划选');
+        }
+        function restoreTarget(s){
+            try{
+                if(!s||active||writing)return;
+                check(s);rebindTarget(s);
+                selection=s;
+                const sel=hostWindow.getSelection();
+                if(sel.isCollapsed){sel.removeAllRanges();sel.addRange(s.range.cloneRange());}
+                setBarHidden(false);point();debug('target','restored');
+            }catch{debug('target','expired');}
         }
         function mapFailureMessage(diag){
             if(diag?.reason==='ambiguous')return '存在多处相同文字且上下文不足，请多划选几个前后字再试';
@@ -8268,12 +8305,12 @@
             clearTimeout(timer);
             const run=()=>{try{capture();}catch(err){setBarHidden(true);selection=null;mmLog('inlineCapture','chat','failed',err);}};
             // 首次选中正文时，在聚合栏下一帧显示之前同步备好按钮。
-            if(bar.hidden&&hostWindow.getSelection()?.isCollapsed===false)return run();
+            if((bar.hidden||e?.type==='selectionchange')&&hostWindow.getSelection()?.isCollapsed===false)return run();
             timer=hostWindow.setTimeout(run,0);
         }
         function cleanup(s,reason){
-            s?.releasePosition?.();activeObserver?.disconnect();activeObserver=null;clearTimeout(timer);for(const item of s?.originalBlocks||[]){if(item.marker.parentNode)item.marker.replaceWith(item.node);}s?.editor?.remove();s?.recovery?.remove();
-            if(active===s)active=null;selection=null;pinned=null;cancelledPin=null;pressed=false;setBarHidden(true);
+            debug('cleanup',reason);s?.releasePosition?.();activeObserver?.disconnect();activeObserver=null;clearTimeout(timer);for(const item of s?.originalBlocks||[]){if(item.marker.parentNode)item.marker.replaceWith(item.node);}s?.editor?.remove();s?.recovery?.remove();
+            if(active===s)active=null;selection=null;cancelGesture('cleanup');setBarHidden(true);
             trace('inlineCleanup','completed',s,'',{reason,cleanupComplete:!s?.editor?.isConnected&&!s?.recovery?.isConnected});
         }
         function cancel(){if(writing||!active)return;const s=active;failedDraft=null;cleanup(s,'cancel');trace('inlineEdit','cancelled',s);}
@@ -8322,7 +8359,7 @@
             if(!hostWindow.MutationObserver||!chatRoot)return;
             activeObserver=new hostWindow.MutationObserver(()=>{
                 if(writing||active!==s)return;
-                if(!s.container.isConnected||!s.editor.isConnected||key()!==s.key||ctx().chat!==s.chat){cleanup(s,'message-replaced-or-chat-changed');trace('inlineEdit','aborted',s);}
+                if(!s.container.isConnected||!s.editor.isConnected||key()!==s.key||ctx().chat!==s.chat){cleanup(s,'message-replaced-or-chat-changed');trace('inlineEdit','aborted',s);toast('正文已刷新或聊天已切换，编辑已中止','warning',true);}
             });activeObserver.observe(chatRoot,{childList:true,subtree:true});
         }
         function notice(s,msg){s.note.textContent=msg;}
@@ -8338,20 +8375,46 @@
                     let d=drafts.get(draftKey(s.id));if(!d){d={key:s.key,chat:s.chat,ref:s.ref,swipe:s.swipe,id:s.id,base:s.source,next:s.source,patches:[]};drafts.set(draftKey(s.id),d);}
                     ensureCurrent(d);trackRegions(patch);cleanup(s,'staged');applyPatch(patch);markPending(patch);d.next=next;d.patches.push(patch);undo=null;root.getElementById('awmInlineUndo')?.remove();trace('inlineSave','staged',s);
                 }else{
+                    check(s);
                     await saveInline([{message_id:s.id,message:next}],{refresh:'none'});
-                    if(key()!==s.key||ctx().chat!==s.chat||rawRead(s.id)?.message!==next)throw Error('保存回读不一致或聊天已切换');
+                    requireSaved(s,next);
                     cleanup(s,'saved');applyPatch(patch);if(patch.deferred)refreshPending.add(s.id);
-                    undo={...s,source:next,previous:s.source,ref:ctx().chat?.[s.id],patch};await refreshDeferredPatch(s,patch);showUndo(s.id);trace('inlineSave','completed',s,'',{refresh:'none',deferred:patch.deferred});
+                    await refreshDeferredPatch(s,patch);
+                    requireSaved(s,next);
+                    const body=root.querySelector('#chat .mes[mesid="'+s.id+'"] .mes_text');
+                    if(!body)throw Error('保存后原楼层已不可用');
+                    undo={...s,source:next,original:next,previous:s.source,patch,container:body,row:body.closest('.mes[mesid]')};
+                    showUndo(s.id);trace('inlineSave','completed',s,'',{refresh:'none',deferred:patch.deferred});
                 }failedDraft=null;syncTray();
-            }catch(e){const pending=drafts.get(draftKey(s.id));if(pending&&!pending.patches.length&&pending.next===pending.base)drafts.delete(draftKey(s.id));syncTray();failedDraft={key:s.key,id:s.id,source:s.source,loc:s.loc,value:s.span.value};cleanup(s,'save-failed');trace('inlineSave','failed',s,e);toast('操作未完成，编辑稿保留在本页：'+e.message,'error');}finally{writing=false;}
+            }catch(e){if(!sameOwner(s)){if(active===s)cleanup(s,'expired');debug('save','expired');return;}const pending=drafts.get(draftKey(s.id));if(pending&&!pending.patches.length&&pending.next===pending.base)drafts.delete(draftKey(s.id));syncTray();failedDraft={key:s.key,epoch:s.epoch,chat:s.chat,ref:s.ref,swipe:s.swipe,id:s.id,source:s.source,loc:s.loc,value:s.span.value};cleanup(s,'save-failed');trace('inlineSave','failed',s,e);toast('操作未完成，编辑稿保留在本页：'+e.message,'error');}finally{writing=false;}
         }
-        function showUndo(id){const mes=root.querySelector('.mes[mesid="'+id+'"] .mes_text');if(!mes)return;root.getElementById('awmInlineUndo')?.remove();const b=root.createElement('button');b.id='awmInlineUndo';b.textContent='↺';b.title='撤回刚才保存的修改';b.setAttribute('aria-label',b.title);b.className='menu_button';b.style.cssText='min-width:44px;min-height:44px;font-size:26px;font-weight:800;line-height:1;margin:6px;touch-action:manipulation';b.onclick=async()=>{if(!undo||writing||active)return;try{check(undo);if(!undo.patch.refreshed&&undo.patch.nodes.some(n=>!n.isConnected))throw Error('段落显示已更新，无法局部撤回');writing=true;await saveInline([{message_id:undo.id,message:undo.previous}],{refresh:'none'});if(read(undo.id)?.message!==undo.previous)throw Error('撤回后回读不一致');if(undo.patch.refreshed)await refreshInline(undo.id);else restorePatch(undo.patch);refreshPending.delete(undo.id);syncTray();mmLog('inlineUndo','chat','completed','',undefined,{messageId:undo.id});undo=null;b.remove();}catch(e){mmLog('inlineUndo','chat','failed',e);toast('无法撤销：'+e.message,'error');}finally{writing=false;}};mes.after(b);}
+        function showUndo(id){const mes=root.querySelector('.mes[mesid="'+id+'"] .mes_text');if(!mes)return;root.getElementById('awmInlineUndo')?.remove();const b=root.createElement('button');b.id='awmInlineUndo';b.textContent='↺';b.title='撤回刚才保存的修改';b.setAttribute('aria-label',b.title);b.className='menu_button';b.style.cssText='min-width:44px;min-height:44px;font-size:26px;font-weight:800;line-height:1;margin:6px;touch-action:manipulation';b.onclick=async()=>{
+                const u=undo;
+                if(!u||writing||active||!b.isConnected||u.id!==id)return;
+                try{
+                    check(u);
+                    if(!u.patch.refreshed&&u.patch.nodes.some(n=>!n.isConnected))throw Error('段落显示已更新，无法局部撤回');
+                    writing=true;
+                    await saveInline([{message_id:u.id,message:u.previous}],{refresh:'none'});
+                    requireSaved(u,u.previous);
+                    if(u.patch.refreshed)await refreshInline(u.id);else restorePatch(u.patch);
+                    if(undo!==u||!sameOwner(u))return;
+                    refreshPending.delete(u.id);syncTray();debug('undo','completed');undo=null;b.remove();
+                }catch(e){debug('undo','failed');if(sameOwner(u))toast('无法撤销：'+e.message,'error');}
+                finally{writing=false;}
+            };mes.after(b);}
         function resolveProseSelectionBlocks(s){
             if(!s.container?.isConnected||!s.container.contains(s.range.startContainer)||!s.container.contains(s.range.endContainer)||s.range.toString()!==s.text)throw Error('选区已被刷新或其他插件改变，请重新选择');
             const edgeNode=(node,offset,isEnd)=>{if(node.nodeType!==1)return node.parentElement;const kids=node.childNodes;if(!kids.length)return node;const child=kids[isEnd?Math.max(0,offset-1):Math.min(offset,kids.length-1)];return child?(child.nodeType===1?child:child.parentElement):node;};
             const startNode=edgeNode(s.range.startContainer,s.range.startOffset,false);
             const endNode=edgeNode(s.range.endContainer,s.range.endOffset,true);
             let first=startNode.closest('p'),last=endNode.closest('p');
+            // 正则美化可能只输出普通容器或直接文本。只接受同一安全容器里的选文。
+            if(!first&&!last&&startNode===endNode&&isBenignProseParent(startNode,s.container)){
+                if(startNode===s.container&&s.range.startContainer===s.range.endContainer&&s.range.startContainer.nodeType===3){
+                    first=last=s.range.startContainer;
+                }else if(startNode!==s.container)first=last=startNode;
+            }
             if(!first||!last||!isBenignProseParent(first.parentNode,s.container)||!isBenignProseParent(last.parentNode,s.container))throw Error('这处不是独立正文段落，请用酒馆原有编辑，避免影响状态栏');
             s.fullRefresh=first.parentNode!==last.parentNode;
             if(s.fullRefresh){
@@ -8363,8 +8426,9 @@
             }
             const blocks=[];for(let n=first;n;n=n.nextSibling){blocks.push(n);if(n===last)break;}
             const safeTags=new Set(['P','Q','EM','STRONG','B','I','U','S','DEL','INS','MARK','SMALL','SUB','SUP','BR','WBR','RUBY','RB','RT','RP','RTC','CITE','ABBR','TIME','DATA',...BENIGN_PROSE_WRAPPERS]);
-            const unsafe=blocks.some(n=>n.nodeType===1&&[n,...n.querySelectorAll('*')].some(el=>!safeTags.has(el.tagName)||el.matches('[contenteditable],[id]')));
+            const unsafe=blocks.some(n=>n.nodeType===1&&[n,...n.querySelectorAll('*')].some(el=>!safeTags.has(el.tagName)||el.matches('[contenteditable]')||(el.hasAttribute?.('id')&&el!==first&&el!==last)));
             if(blocks.at(-1)!==last||unsafe)throw Error('选区含状态栏或嵌入内容，未修改消息');
+            if(first.tagName!=='P'||first.id||last.id)s.fullRefresh=true;
             const prefix=s.range.cloneRange();prefix.selectNodeContents(first);if(first.contains(s.range.startContainer))prefix.setEnd(s.range.startContainer,s.range.startOffset);else prefix.collapse(true);
             const suffix=s.range.cloneRange();suffix.selectNodeContents(last);if(last.contains(s.range.endContainer))suffix.setStart(s.range.endContainer,s.range.endOffset);else suffix.collapse(false);
             return {first,last,blocks,leading:prefix.cloneContents(),trailing:suffix.cloneContents()};
@@ -8375,8 +8439,7 @@
                 toast(writing?'正在保存，请稍后重试':'请先完成当前编辑','warning',true);
                 return;
             }
-            const s=resolveActionSelection();
-            pinned=null;cancelledPin=null;pressed=false;
+            const s=actionTarget;
             if(!s){
                 trace('inlineQuickDelete','no-selection',null,'未检测到有效选区');
                 toast('未检测到有效选区，请重新划选','warning',true);
@@ -8385,9 +8448,7 @@
             trace('inlineQuickDelete','started',s);
             try{
                 check(s);
-                if(!s.container?.isConnected||!s.container.contains(s.range.startContainer)||
-                   !s.container.contains(s.range.endContainer)||s.range.toString()!==s.text)
-                    throw Error('选区已被刷新，请重新划选');
+                rebindTarget(s);
                 const mapDiag={};
                 s.loc=mmMapInlineSelection(s.source,s.text,s.before,s.after,mapDiag,{forDelete:true,occurrence:s.occurrence});
                 if(!s.loc){debug('mapping',mapDiag.reason||'unsafe');trace('inlineMap','failed',s,'无法安全映射原文',mapDiag);throw Error(mapFailureMessage(mapDiag));}
@@ -8416,33 +8477,41 @@
                     let d=drafts.get(draftKey(s.id));if(!d){d={key:s.key,chat:s.chat,ref:s.ref,swipe:s.swipe,id:s.id,base:s.source,next:s.source,patches:[]};drafts.set(draftKey(s.id),d);}
                     ensureCurrent(d);if(patch.originals.length){trackRegions(patch);cleanup(s,'staged');applyPatch(patch);markPending(patch);}else{cleanup(s,'staged');}d.next=next;d.patches.push(patch);undo=null;root.getElementById('awmInlineUndo')?.remove();trace('inlineQuickDelete','staged',s);
                 }else{
+                    check(s);
                     await saveInline([{message_id:s.id,message:next}],{refresh:'none'});
-                    if(key()!==s.key||ctx().chat!==s.chat||rawRead(s.id)?.message!==next)throw Error('保存回读不一致或聊天已切换');
+                    requireSaved(s,next);
                     cleanup(s,'deleted');
                     if(patch.originals.length&&!patch.originals.every(n=>n.isConnected))patch.deferred=true;
                     else if(patch.originals.length)applyPatch(patch);
                     debug('refresh',patch.deferred?'single-message':'local-patch');
                     if(patch.deferred)refreshPending.add(s.id);
-                    undo={...s,source:next,previous:s.source,ref:ctx().chat?.[s.id],patch};await refreshDeferredPatch(s,patch);showUndo(s.id);
+                    await refreshDeferredPatch(s,patch);
+                    requireSaved(s,next);
+                    const body=root.querySelector('#chat .mes[mesid="'+s.id+'"] .mes_text');
+                    if(!body)throw Error('保存后原楼层已不可用');
+                    undo={...s,source:next,original:next,previous:s.source,patch,container:body,row:body.closest('.mes[mesid]')};
+                    showUndo(s.id);
                     trace('inlineQuickDelete','completed',s,'',{removedChars:s.source.length-next.length,deferred:patch.deferred,fullRefreshOnly:Boolean(patch.fullRefreshOnly)});
                     toast('已删减 '+(s.source.length-next.length)+' 字（点 ↺ 可撤回）','info');
                 }
                 syncTray();
             }catch(e){
+                if(!sameOwner(s)){debug('delete','expired');return;}
                 cleanup(s,'quick-delete-failed');
                 trace('inlineQuickDelete','failed',s,e);
                 toast(e.message,'warning',true);
             }finally{writing=false;}
         }
-        function activate(){if(!mmFeatures().inlineEdit||active||writing)return;const s=resolveActionSelection();pinned=null;cancelledPin=null;pressed=false;if(!s){trace('inlineActivate','no-selection',null,'未检测到有效选区');toast('未检测到有效选区，请重新划选','warning');return;}trace('inlineActivate','started',s);try{check(s);const mapDiag={};s.loc=mmMapInlineSelection(s.source,s.text,s.before,s.after,mapDiag,{occurrence:s.occurrence});if(!s.loc){trace('inlineMap','failed',s,'无法安全映射原文',mapDiag);throw Error(mapFailureMessage(mapDiag));}trace('inlineMap','matched',s,'',mapDiag);
+        function activate(){if(!mmFeatures().inlineEdit||active||writing)return;const s=actionTarget;if(!s){trace('inlineActivate','no-selection',null,'未检测到有效选区');toast('未检测到有效选区，请重新划选','warning');return;}trace('inlineActivate','started',s);try{check(s);const mapDiag={};s.loc=mmMapInlineSelection(s.source,s.text,s.before,s.after,mapDiag,{occurrence:s.occurrence});if(!s.loc){trace('inlineMap','failed',s,'无法安全映射原文',mapDiag);throw Error(mapFailureMessage(mapDiag));}trace('inlineMap','matched',s,'',mapDiag);
+            rebindTarget(s);debug('target','validated');
             const {first,blocks,leading,trailing}=resolveProseSelectionBlocks(s);
             if(s.paragraphTap){while(s.loc.start>0&&/[ \t\u3000]/.test(s.source[s.loc.start-1]))s.loc.start--;while(s.loc.end<s.source.length&&/[ \t\u3000]/.test(s.source[s.loc.end]))s.loc.end++;}
             s.rawText=s.source.slice(s.loc.start,s.loc.end);s.initialValue=s.rawText.replace(/\r\n?/g,'\n');s.leading=leading.cloneNode(true);s.trailing=trailing.cloneNode(true);
             s.originalBlocks=[];
             s.editor=root.createElement('div');s.editor.className='awm-inline-editor';s.editor.setAttribute('data-awm-editor','true');s.editor.style.cssText='display:block;box-sizing:border-box;width:100%;max-width:100%;min-width:0;clear:both;margin:8px 0';
-            s.span=root.createElement('textarea');s.span.className='awm-inline-text';s.span.setAttribute('aria-label','编辑选中文字');s.span.rows=1;s.span.value=failedDraft&&failedDraft.key===s.key&&failedDraft.id===s.id&&failedDraft.source===s.source&&failedDraft.loc.start===s.loc.start&&failedDraft.loc.end===s.loc.end?failedDraft.value:s.initialValue;
+            s.span=root.createElement('textarea');s.span.className='awm-inline-text';s.span.setAttribute('aria-label','编辑选中文字');s.span.rows=1;s.span.value=failedDraft&&sameOwner(failedDraft)&&failedDraft.id===s.id&&failedDraft.source===s.source&&failedDraft.loc.start===s.loc.start&&failedDraft.loc.end===s.loc.end?failedDraft.value:s.initialValue;
             s.span.style.cssText='display:block;box-sizing:border-box;width:100%;max-width:100%;min-width:0;min-height:0;max-height:none;margin:0;padding:6px 8px;font:inherit;color:inherit;line-height:1.75;white-space:pre-wrap;overflow-wrap:anywhere;resize:none;overflow:hidden;border:1px solid var(--SmartThemeQuoteColor,#9a9);outline:none;background:var(--SmartThemeBlurTintColor,#eee);border-radius:6px';
-            const paragraphStyle=hostWindow.getComputedStyle(first);
+            const paragraphStyle=hostWindow.getComputedStyle(first.nodeType===1?first:first.parentElement);
             for(const prop of ['fontFamily','fontSize','fontWeight','fontStyle','lineHeight','letterSpacing','textAlign'])s.span.style[prop]=paragraphStyle[prop];
             if(s.paragraphTap)s.span.style.textIndent=paragraphStyle.textIndent;
             s.editor.append(leading,s.span,trailing);
@@ -8457,37 +8526,131 @@
                 b.addEventListener('pointerdown',e=>e.preventDefault());b.onclick=fn;s.tools.append(b);
             }
             s.note=root.createElement('span');s.note.setAttribute('role','status');s.tools.append(s.note);s.editor.append(s.tools);
-            hostWindow.getSelection()?.removeAllRanges();for(const node of blocks){const marker=root.createComment('awm-original-paragraph');s.originalBlocks.push({node,marker});node.replaceWith(marker);}s.originalBlocks[0].marker.before(s.editor);active=s;setBarHidden(true);resize();
+            debug('editor','created');
+            first.before(s.editor);
+            resize();
+            const visible=()=>s.editor.isConnected&&s.span.getClientRects().length&&s.span.offsetHeight>0&&
+                hostWindow.getComputedStyle(s.span).visibility==='visible'&&s.span.checkVisibility?.({checkOpacity:true,checkVisibilityCSS:true})!==false;
+            if(!visible())throw Error('编辑框被页面样式隐藏，请检查主题或正文美化');
+            debug('editor','mounted');
+            for(const node of blocks){const marker=root.createComment('awm-original-paragraph');s.originalBlocks.push({node,marker});node.replaceWith(marker);}active=s;resize();
             s.editor.addEventListener('pointerup',e=>e.stopPropagation());s.editor.addEventListener('click',e=>e.stopPropagation());
             prepareInlineKeyboard(s);s.span.setSelectionRange(s.span.value.length,s.span.value.length);s.span.focus({preventScroll:true});
+            if(!visible()||root.activeElement!==s.span)throw Error('编辑框未获得焦点，请重新划选');
+            setBarHidden(true);debug('editor','focused');
+            hostWindow.requestAnimationFrame(()=>{
+                if(active!==s||writing)return;
+                const rect=s.span.getBoundingClientRect();
+                if(rect.bottom<0||rect.top>hostWindow.innerHeight)s.span.scrollIntoView({block:'nearest'});
+                if(!visible()){
+                    cleanup(s,'editor-hidden');restoreTarget(s);
+                    toast('编辑框被隐藏，请检查主题或正文美化','warning',true);
+                }else debug('editor','visible');
+            });
             watchActive(s);trace('inlineEdit','opened',s,'',{layers:mmInlineStyleSnapshot(s.container)});
             s.span.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'&&!e.shiftKey){e.preventDefault();rollback();}if(e.key==='Escape'){e.preventDefault();cancel();}if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();save();}});
-        }catch(e){const layers=s.container?.isConnected?mmInlineStyleSnapshot(s.container):[];cleanup(s,'open-failed');trace('inlineEdit','failed',s,e,{layers});toast(e.message,'warning');}}
-        function lock(e){
-            if(active||writing)return;
-            if(pressed&&e.type==='touchstart'){preventSelectionBlur(e);return;}
-            if(pressed){pressed=false;pinned=null;}
-            gestureConsumed=false;
-            const snap=resolveActionSelection();
-            if(snap){
-                pinned={...snap,range:snap.range.cloneRange()};
-                cancelledPin=null;
-                pressed=true;
-                clearTimeout(timer);
-                trace('inlinePointer','locked',pinned,'',{event:e.type,pointerType:e.pointerType||'touch'});
-            }else{
-                trace('inlinePointer','lock-empty',null,'',{event:e.type,pointerType:e.pointerType||'touch'});
+        }catch(e){
+            debug('editor',!s.loc?'unmapped':!s.editor?'invalid-block':!s.editor.isConnected?'detached':'mount-failed');
+            cleanup(s,'open-failed');restoreTarget(s);
+            trace('inlineEdit','failed',s,e);toast(e.message||'编辑器打开失败，请重新划选','warning',true);
+        }}
+        // 只允许短按完成锁定动作。手势不跨宿主生命周期，也不回退到新的实时选区。
+        const HOLD_MS=550; // 留在聚合栏 600ms 的冻结期内，正常轻触无需等待。
+        const bindings=new hostWindow.AbortController();
+        const listen=(target,type,fn,passive=true)=>target.addEventListener(type,fn,{capture:true,passive,signal:bindings.signal});
+        function cancelGesture(reason){
+            if(!pressed)return;
+            const g=pressed;
+            pressed=null;
+            hostWindow.clearTimeout(g.timeout);
+            g.listeners.abort();
+            debug('gesture',reason);
+        }
+        function validTarget(s){
+            if(!s||active||writing||disposed||!mmFeatures().inlineEdit||isNativeEditing())return false;
+            try{check(s);rebindTarget(s);return true;}
+            catch{debug('gesture','expired-target');return false;}
+        }
+        function execute(kind,s){
+            if(!validTarget(s)){
+                toast('选区或消息已变化，请重新划选','warning',true);
+                return;
             }
+            // 仅在同步入口传递已校验的快照。异步保存使用动作自己的局部引用。
+            actionTarget=s;
+            try{
+                debug('dispatch',kind);
+                if(kind==='delete')void quickDeleteSelection();
+                else activate();
+            }finally{actionTarget=null;}
+        }
+        function startGesture(e,button,point){
+            if(pressed||writing||active||!point||bar.hidden)return;
+            const s=selection;
+            if(!validTarget(s)){debug('gesture','invalid-start');toast('当前无法操作，请确认生成已结束并重新划选','warning',true);return;}
+            clearTimeout(timer);
+            const g=pressed={
+                target:{...s,range:s.range.cloneRange()},kind:button===edit?'edit':'delete',
+                id:point.pointerId??point.identifier,rect:button.getBoundingClientRect(),
+                start:hostWindow.performance.now(),listeners:new hostWindow.AbortController()
+            };
+            const watch=(target,type,fn)=>target.addEventListener(type,fn,{capture:true,passive:true,signal:g.listeners.signal});
+            const outside=p=>!p||p.clientX<g.rect.left||p.clientX>g.rect.right||p.clientY<g.rect.top||p.clientY>g.rect.bottom;
+            const finish=(ev,p)=>{
+                if(pressed!==g)return;
+                if(!p||(p.pointerId??p.identifier)!==g.id)return cancelGesture('pointer-mismatch');
+                if(outside(p))return cancelGesture('outside');
+                if(hostWindow.performance.now()-g.start>=HOLD_MS)return cancelGesture('hold');
+                cancelGesture('released');
+                ev.stopPropagation();
+                execute(g.kind,g.target);
+            };
+            g.timeout=hostWindow.setTimeout(()=>cancelGesture('hold'),HOLD_MS);
+            for(const type of ['blur','pagehide','pointercancel','touchcancel','contextmenu','scroll','wheel']){
+                watch(hostWindow,type,ev=>{
+                    if(type==='blur'&&ev.target!==hostWindow)return;
+                    cancelGesture(type);
+                });
+            }
+            if(hostWindow.visualViewport)watch(hostWindow.visualViewport,'scroll',()=>cancelGesture('viewport-scroll'));
+            watch(root,'visibilitychange',()=>cancelGesture('visibility'));
+            if(hostWindow.PointerEvent){
+                watch(hostWindow,'pointermove',ev=>{
+                    if(ev.pointerId!==g.id||outside(ev))cancelGesture('moved');
+                });
+                watch(hostWindow,'pointerup',ev=>finish(ev,ev));
+            }else{
+                watch(hostWindow,'touchmove',ev=>{if(outside(ev.touches[0]))cancelGesture('moved');});
+                watch(hostWindow,'touchend',ev=>finish(ev,ev.changedTouches[0]));
+            }
+            trace('inlinePointer','locked',g.target,'',{event:e.type});
+        }
+        function handleBuiltin(e){
+            if(e.type==='pointerdown'&&pressed){cancelGesture('other-pointer');return;}
+            if(e.type==='touchstart'&&e.touches.length!==1){cancelGesture('multitouch');return;}
+            const button=e.target?.closest?.('button');
+            if(button!==edit&&button!==quickDel)return;
+            if(e.type==='pointerdown'&&(e.button!==0||e.isPrimary===false&&e.isTrusted))return;
             e.preventDefault();e.stopPropagation();
+            if(e.type==='pointerdown')startGesture(e,button,e);
+            else if(e.type==='touchstart'&&!hostWindow.PointerEvent)startGesture(e,button,e.touches[0]);
+            else if(e.type==='click'){
+                // 指针手势只能由原始 release 完成。仅独立的键盘或辅助技术激活可走 click。
+                if(!pressed&&e.isTrusted&&e.detail===0&&!e.pointerType&&!bar.hidden&&selection){
+                    execute(button===edit?'edit':'delete',{...selection,range:selection.range.cloneRange()});
+                }else debug('gesture','compat-click-ignored');
+            }
         }
-        function preventSelectionBlur(e){e.preventDefault();e.stopPropagation();}
-        function onPointerCancel(){
-            if(pinned)cancelledPin={snapshot:pinned,at:Date.now()};
-            pressed=false;pinned=null;
-            trace('inlinePointer','cancelled',cancelledPin?.snapshot||selection);
-        }
+        for(const type of ['pointerdown','touchstart','mousedown','click'])listen(hostWindow,type,handleBuiltin,false);
         // 聚合栏仅负责布局。按钮由本模块永久持有，不进入第三方发现或代理队列。
-        bar.inlineActions={
+        const controller=bar.inlineActions={
+            bar,
+            cancel:cancelGesture,
+            repair(){
+                if(edit.parentElement!==bar||quickDel.parentElement!==bar){
+                    bar.replaceChildren(edit,quickDel);debug('buttons','repaired');
+                }
+            },
             sync(record){
                 if(active||writing||pressed||!record||record.frame||!mmFeatures().inlineEdit||isNativeEditing())return false;
                 const r=record.range;
@@ -8502,52 +8665,20 @@
                 setBarHidden(false);
                 return true;
             },
-            handle(e){
-                const button=e.target?.closest?.('button');
-                if(button!==edit&&button!==quickDel)return;
-                const kind=button===quickDel?'delete':'edit';
-                switch(e.type){
-                    case 'pointerdown':case 'touchstart':lock(e);break;
-                    case 'mousedown':preventSelectionBlur(e);break;
-                    case 'pointercancel':onPointerCancel();e.stopPropagation();break;
-                    case 'pointerup':case 'touchend':
-                        if(pressed||(cancelledPin&&e.type==='pointerup'))triggerAction(kind,e);
-                        else e.stopPropagation();
-                        break;
-                    case 'click':triggerAction(kind,e,true);break;
-                }
-            }
         };
-        function triggerAction(kind,e,fromClick=false){
-            e.preventDefault();e.stopPropagation();
-            if(fromClick&&gestureConsumed&&Date.now()-lastActivation<500){gestureConsumed=false;return;}
-            gestureConsumed=!fromClick;
-            lastActivation=Date.now();
-            debug('dispatch',kind);
-            if(kind==='delete')void quickDeleteSelection();
-            else activate();
-        }
-        edit.addEventListener('pointerdown',lock);edit.addEventListener('mousedown',preventSelectionBlur);if(hostWindow.PointerEvent)edit.addEventListener('touchstart',lock,{passive:false});
-        edit.addEventListener('pointerup',e=>{if(!pressed&&!cancelledPin)return;triggerAction('edit',e,false);});
-        edit.addEventListener('pointercancel',onPointerCancel);
-        if(!hostWindow.PointerEvent){edit.addEventListener('touchstart',lock,{passive:false});edit.addEventListener('touchend',e=>{if(!pressed&&!cancelledPin)return;triggerAction('edit',e,false);},{passive:false});}
-        edit.onclick=e=>triggerAction('edit',e,true);
-        quickDel.addEventListener('pointerdown',lock);quickDel.addEventListener('mousedown',preventSelectionBlur);if(hostWindow.PointerEvent)quickDel.addEventListener('touchstart',lock,{passive:false});
-        quickDel.addEventListener('pointerup',e=>{if(!pressed&&!cancelledPin)return;triggerAction('delete',e,false);});
-        quickDel.addEventListener('pointercancel',onPointerCancel);
-        if(!hostWindow.PointerEvent){quickDel.addEventListener('touchstart',lock,{passive:false});quickDel.addEventListener('touchend',e=>{if(!pressed&&!cancelledPin)return;triggerAction('delete',e,false);},{passive:false});}
-        quickDel.onclick=e=>triggerAction('delete',e,true);
+        hostWindow.__awmInlineController=controller;
+        debug('buttons','registered');
         let tapStart=null;
-        const tapDown=e=>{tapStart={x:e.clientX,y:e.clientY,time:Date.now()};if(!e.target?.closest?.('#awmInlineSelection,#awmSelectionToolbar,[data-awm-editor]')){pinned=null;cancelledPin=null;}if(e.pointerType==='mouse'&&e.button===0&&e.target?.closest?.('#chat .mes[mesid]')&&!e.target.closest('#awmInlineSelection,#awmSelectionToolbar,[data-awm-editor]')){mouseSelecting=true;clearTimeout(timer);}};
+        const tapDown=e=>{tapStart={x:e.clientX,y:e.clientY,time:Date.now()};if(!e.target?.closest?.('#awmInlineSelection,#awmSelectionToolbar,[data-awm-editor]')){cancelGesture('reset');}if(e.pointerType==='mouse'&&e.button===0&&e.target?.closest?.('#chat .mes[mesid]')&&!e.target.closest('#awmInlineSelection,#awmSelectionToolbar,[data-awm-editor]')){mouseSelecting=true;clearTimeout(timer);}};
         const tapUp=e=>{if(mouseSelecting){mouseSelecting=false;queue(e);}};
         const tapClick=e=>{
             if(e.target.closest('#awmInlineSelection,#awmSelectionToolbar,[data-awm-editor]'))return;
             const sel=hostWindow.getSelection();
             if(!sel||sel.isCollapsed||!sel.rangeCount){
-                selection=null;pinned=null;cancelledPin=null;setBarHidden(true);
+                selection=null;cancelGesture('reset');setBarHidden(true);
             }
         };
-        const onSelectStart=e=>{if(e.target?.closest?.('#chat .mes[mesid]')){pinned=null;cancelledPin=null;}};
+        const onSelectStart=e=>{if(e.target?.closest?.('#chat .mes[mesid]')){cancelGesture('reset');}};
         root.addEventListener('selectstart',onSelectStart,true);
         root.addEventListener('pointerdown',tapDown,true);root.addEventListener('pointerup',tapUp,true);root.addEventListener('pointercancel',tapUp,true);root.addEventListener('click',tapClick);
         function dismissTap(){tapStart=null;lastParagraphTapAt=0;if(!active&&!pressed){const live=hostWindow.getSelection();if(live&&!live.isCollapsed&&live.rangeCount)return;selection=null;setBarHidden(true);}}
@@ -8573,19 +8704,23 @@
             }
         }
 
-        const events=ctx().eventSource,resetEvents=['CHAT_CHANGED','MESSAGE_SWIPED','MESSAGE_EDITED','MESSAGE_DELETED'].map(k=>ctx().eventTypes?.[k]).filter(Boolean);
+        const events=ctx().eventSource,resetEvents=['CHAT_CHANGED','CHARACTER_EDITED','GROUP_UPDATED','MESSAGE_SWIPED','MESSAGE_EDITED','MESSAGE_DELETED'].map(k=>ctx().eventTypes?.[k]).filter(Boolean);
         if(!resetEvents.length)resetEvents.push('chat_id_changed');
-        const onChatChanged=()=>{if(writing)return;if(active)cleanup(active,'chat-changed');selection=null;pinned=null;cancelledPin=null;lastParagraphTapAt=0;setBarHidden(true);refreshPending.clear();syncTray();trace('inlineLifecycle','reset-by-host-event',null);};
+        const onChatChanged=()=>{
+            epoch++;clearTimeout(timer);cancelGesture('host-event');
+            undo=null;failedDraft=null;root.getElementById('awmInlineUndo')?.remove();
+            if(active)cleanup(active,'chat-changed');
+            selection=null;lastParagraphTapAt=0;setBarHidden(true);refreshPending.clear();syncTray();trace('inlineLifecycle','reset-by-host-event',null);};
         for(const ev of resetEvents)events?.on?.(ev,onChatChanged);
         function unload(e){if(active||drafts.size){e.preventDefault();e.returnValue='';}}
         root.addEventListener('selectionchange',queue);root.addEventListener('pointerup',queue);root.addEventListener('touchend',queue,{passive:true});root.addEventListener('scroll',scroll,true);hostWindow.addEventListener('beforeunload',unload);
         hostWindow.__awmInlineFeatureSync=()=>{
             const enabled=String(Boolean(mmFeatures().inlineEdit));
             if(bar.dataset.selectionEnabled!==enabled)bar.dataset.selectionEnabled=enabled;
-            if(!mmFeatures().inlineEdit){setBarHidden(true);selection=null;pinned=null;cancelledPin=null;root.getElementById('awmInlineUndo')?.remove();if(active&&!writing)cleanup(active,'feature-disabled');}
+            if(!mmFeatures().inlineEdit){setBarHidden(true);selection=null;cancelGesture('reset');root.getElementById('awmInlineUndo')?.remove();if(active&&!writing)cleanup(active,'feature-disabled');}
             else if(!active)queue();
         };
-        hostWindow.__awmInlineCleanup=()=>{clearPendingColors();mouseSelecting=false;lastParagraphTapAt=0;delete hostWindow.__awmInlineAnchorRect;root.removeEventListener('selectstart',onSelectStart,true);root.removeEventListener('pointermove',moveTap);root.removeEventListener('touchmove',moveTap);root.removeEventListener('wheel',dismissTap);hostWindow.removeEventListener('blur',dismissTap);root.removeEventListener('visibilitychange',dismissTap);root.removeEventListener('pointerdown',tapDown,true);root.removeEventListener('pointerup',tapUp,true);root.removeEventListener('pointercancel',tapUp,true);root.removeEventListener('click',tapClick);tray.remove();delete hostWindow.__awmInlineHasPending;for(const ev of resetEvents)events?.removeListener?.(ev,onChatChanged);activeObserver?.disconnect();delete hostWindow.__awmInlineFeatureSync;root.getElementById('awmInlineUndo')?.remove();cancel();clearTimeout(timer);bar.remove();root.removeEventListener('selectionchange',queue);root.removeEventListener('pointerup',queue);root.removeEventListener('touchend',queue);root.removeEventListener('scroll',scroll,true);hostWindow.removeEventListener('beforeunload',unload);};
+        hostWindow.__awmInlineCleanup=()=>{disposed=true;epoch++;cancelGesture('dispose');bindings.abort();if(hostWindow.__awmInlineController===controller)delete hostWindow.__awmInlineController;debug('buttons','disposed');clearPendingColors();mouseSelecting=false;lastParagraphTapAt=0;delete hostWindow.__awmInlineAnchorRect;root.removeEventListener('selectstart',onSelectStart,true);root.removeEventListener('pointermove',moveTap);root.removeEventListener('touchmove',moveTap);root.removeEventListener('wheel',dismissTap);hostWindow.removeEventListener('blur',dismissTap);root.removeEventListener('visibilitychange',dismissTap);root.removeEventListener('pointerdown',tapDown,true);root.removeEventListener('pointerup',tapUp,true);root.removeEventListener('pointercancel',tapUp,true);root.removeEventListener('click',tapClick);tray.remove();delete hostWindow.__awmInlineHasPending;for(const ev of resetEvents)events?.removeListener?.(ev,onChatChanged);activeObserver?.disconnect();delete hostWindow.__awmInlineFeatureSync;root.getElementById('awmInlineUndo')?.remove();cancel();clearTimeout(timer);bar.remove();root.removeEventListener('selectionchange',queue);root.removeEventListener('pointerup',queue);root.removeEventListener('touchend',queue);root.removeEventListener('scroll',scroll,true);hostWindow.removeEventListener('beforeunload',unload);};
     }
 
     let mmInitialized=false;
@@ -8606,20 +8741,20 @@
         mmWatchPersonaTags();
         mmInitInlineEditing();
         mmPresetSearchWatch();
-        import('./vendor/selected-tools.js?v=15.1').then(module=>{module.bindExtraToolsSettings?.();}).catch(error=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败',error));
+        import('./vendor/selected-tools.js?v=15.2').then(module=>{module.bindExtraToolsSettings?.();}).catch(error=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败',error));
         mmInjectExtensionSettings();
         mmBackupIdleInit();
         mmBackupSchedule(true);
-        console.log('[鲜虾鱼板面] V15.1 loaded');
+        console.log('[鲜虾鱼板面] V15.2 loaded');
         try {
             const manifestUrl = new URL('./manifest.json?t=' + Date.now(), import.meta.url);
             fetch(manifestUrl, { credentials: 'same-origin', cache: 'no-store' })
                 .then(res => res.ok ? res.json() : null)
                 .then(data => {
                     const latest = typeof data?.version === 'string' ? data.version.trim() : '';
-                    if (latest && latest !== '15.1' && !hostWindow.__awmVersionHintShown) {
+                    if (latest && latest !== '15.2' && !hostWindow.__awmVersionHintShown) {
                         hostWindow.__awmVersionHintShown = true;
-                        hostWindow.toastr?.info?.(`检测到鲜虾鱼板面已更新至 V${latest}（当前页面缓存为 V15.1），请强刷页面加载最新脚本`, '鲜虾鱼板面', { timeOut: 6000 });
+                        hostWindow.toastr?.info?.(`检测到鲜虾鱼板面已更新至 V${latest}（当前页面缓存为 V15.2），请强刷页面加载最新脚本`, '鲜虾鱼板面', { timeOut: 6000 });
                     }
                 })
                 .catch(() => {});
