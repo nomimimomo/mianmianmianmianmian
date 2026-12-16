@@ -486,7 +486,16 @@ dialog.awm-combo-save{position:fixed;inset:auto;margin:0;box-sizing:border-box;p
 [data-awm-selection-settings] .awm-selection-settings-head h3{flex:1 0 auto}
 [data-awm-selection-settings] .menu_button{white-space:nowrap;flex:none;width:auto}
 [data-awm-selection-settings] .awm-selection-options label{display:flex;align-items:center;gap:6px;min-width:0}
-[data-awm-selection-settings] .awm-selection-options input[type="checkbox"]{flex:none;width:18px;height:18px;margin:0;cursor:pointer}
+:is(#awm-extension-settings,#awmMain.awm-panel-settings) [data-awm-selection-settings] .awm-selection-options input[data-awm-selection-action]{
+ position:static!important;opacity:1;appearance:none;-webkit-appearance:none;flex:none;
+ box-sizing:border-box;width:34px!important;height:20px!important;margin:0!important;padding:0;
+ border:1px solid #0002;border-radius:12px;cursor:pointer;box-shadow:none;
+ background:radial-gradient(circle,#fff 6.5px,transparent 7px) left center/18px 18px no-repeat #737780;
+}
+:is(#awm-extension-settings,#awmMain.awm-panel-settings) [data-awm-selection-settings] .awm-selection-options input[data-awm-selection-action]:checked{
+ background-color:var(--SmartThemeQuoteColor,#9065af);background-position:right center;
+}
+[data-awm-selection-settings] .awm-selection-options input:focus-visible{outline:2px solid currentColor;outline-offset:3px}
 [data-awm-selection-settings] .awm-switch-caption{overflow-wrap:anywhere}
 @media(max-width:600px){
  [data-awm-selection-settings] .awm-selection-options{display:grid!important;grid-template-columns:minmax(0,1fr)}
