@@ -1,63 +1,60 @@
 name: 🍥 发布到正式版
 
-on:
-  workflow_dispatch:
-    inputs:
-      version:
-        description: 要发布的 manifest.json 版本号
-        required: true
-        type: string
-      publish:
-        description: 确认推送（第一次不要勾）
-        type: boolean
-        default: false
+on: workflow_dispatch
 
 permissions:
   contents: read
+
+concurrency:
+  group: publish-mianmian-main
+  cancel-in-progress: false
 
 jobs:
   release:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: 检查发布凭据
+        env:
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          if [ -z "$RELEASE_TOKEN" ]; then
+            echo "::error::开发仓未配置 RELEASE_TOKEN"
+            exit 1
+          fi
+
+      - name: 获取开发仓当前提交
+        uses: actions/checkout@v4
         with:
           path: source
           persist-credentials: false
 
-      - uses: actions/checkout@v4
+      - name: 获取正式仓 main
+        uses: actions/checkout@v4
         with:
           repository: nomimimomo/mianmian
           ref: main
           path: official
-          token: ${{ inputs.publish && secrets.RELEASE_TOKEN || github.token }}
+          token: ${{ secrets.RELEASE_TOKEN }}
 
-      - name: 核对版本并列出发布文件
+      - name: 同步发布文件并推送
         shell: bash
-        env:
-          EXPECTED: ${{ inputs.version }}
         run: |
-          actual=$(node -p 'require("./source/manifest.json").version')
-          echo "版本：$actual；源提交：$GITHUB_SHA"
-          if [[ "$actual" != "$EXPECTED" ]]; then
-            echo "版本不符，停止发布。"
+          version=$(node -p 'require("./source/manifest.json").version || ""')
+          if [[ -z "$version" ]]; then
+            echo "::error::manifest.json 缺少版本号"
             exit 1
           fi
+          echo "发布版本：$version；源提交：$GITHUB_SHA"
           files=(manifest.json index.js style.css settings.html settings.css vendor)
           git -C source archive HEAD -- "${files[@]}" | tar -x -C official
           git -C official add -- "${files[@]}"
           git -C official diff --cached --name-status
-
-      - name: 推送正式仓库
-        if: inputs.publish
-        working-directory: official
-        shell: bash
-        run: |
-          if git diff --cached --quiet; then
-            echo '没有需要发布的改动。'
+          if git -C official diff --cached --quiet; then
+            echo "没有需要发布的文件变化。"
             exit 0
           fi
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m "Release from ${GITHUB_SHA:0:12}"
-          git push origin HEAD:main
+          git -C official config user.name 'github-actions[bot]'
+          git -C official config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git -C official commit -m "Release $version from ${GITHUB_SHA:0:12}"
+          git -C official push origin HEAD:main
