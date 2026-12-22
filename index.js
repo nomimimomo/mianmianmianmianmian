@@ -3823,7 +3823,7 @@
         },{once:true});
         mmPresetWithoutBlur(focus,()=>{dialog.show();mmToolDialogBind(dialog);{const coarse=!!hostWindow.matchMedia?.('(pointer: coarse)')?.matches;if(!coarse&&!(hostWindow.innerWidth<=600))q('search').focus({preventScroll:true});}});
         try{
-            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=15.3')]);
+            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=15.4')]);
             if(!alive())return;
             native=host;readGroups=tools.getPresetPromptGroupState;
             styleBridge=tools.presetStyleBridge||hostWindow.__awmPresetStyleBridge||null;
@@ -4126,7 +4126,7 @@
                 restore.onclick=async()=>{
                     if(busy)return;setBusy(true);status('正在读取备份…');
                     try{
-                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=15.3');
+                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=15.4');
                         if(typeof hostWindow.__awmBackupRestore!=='function')throw Error('备份恢复尚未加载，请重试');
                         const result=await hostWindow.__awmBackupRestore({name:item.name,parentDialog:dialog,readText:async()=>await(await mmBackupFetch('/api/backups/chat/download',{name:item.name})).text()});
                         if(result)status('已恢复为聊天文件：'+(result.name||result.fileName||'新聊天')+'。原备份保留。');else status('已取消恢复');
@@ -4828,7 +4828,7 @@
     }
     function mmExportDiagnostics() {
         mmLog('ui', 'settings', 'export-log');
-        const blob = new Blob([JSON.stringify({ version: '15.3', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
+        const blob = new Blob([JSON.stringify({ version: '15.4', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
         const link = root.createElement('a'); link.href = URL.createObjectURL(blob);
         link.download = mmNextLogName(); link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     }
@@ -7231,7 +7231,7 @@
     }
     async function mmToggleMaskFromLauncher(){
         try{
-            if(typeof hostWindow.__awmMaskToggle!=='function')await import('./vendor/selected-tools.js?v=15.3');
+            if(typeof hostWindow.__awmMaskToggle!=='function')await import('./vendor/selected-tools.js?v=15.4');
             if(typeof hostWindow.__awmMaskToggle!=='function')throw Error('打码功能尚未加载，请重新打开鱼板面');
             await hostWindow.__awmMaskToggle();
         }catch(error){toast(error.message||'打码启动失败','error');}
@@ -8388,9 +8388,114 @@
                 }failedDraft=null;syncTray();
             }catch(e){if(!sameOwner(s)){if(active===s)cleanup(s,'expired');debug('save','expired');return;}const pending=drafts.get(draftKey(s.id));if(pending&&!pending.patches.length&&pending.next===pending.base)drafts.delete(draftKey(s.id));syncTray();failedDraft={key:s.key,epoch:s.epoch,chat:s.chat,ref:s.ref,swipe:s.swipe,id:s.id,source:s.source,loc:s.loc,value:s.span.value};cleanup(s,'save-failed');trace('inlineSave','failed',s,e);toast('操作未完成，编辑稿保留在本页：'+e.message,'error');}finally{writing=false;}
         }
+        let selectionUndoMgr=null,pendingUndoRestore=null;
+        function syncSelectionUndoUi(res,mesId){
+            const nextTop=selectionUndoMgr?.peek?.();
+            if(res?.ok){
+                if(mesId!=null)refreshPending.delete(mesId);
+                syncTray();debug('undo','completed');
+                if(nextTop){undo={id:nextTop.mesId,isSelectionDelete:true,txId:nextTop.txId};showUndo(nextTop.mesId);}
+                else{undo=null;root.getElementById('awmInlineUndo')?.remove();}
+                return;
+            }
+            if(res?.reason==='already-applying'||res?.reason==='busy')return;
+            debug('undo','failed');
+            if(!nextTop){undo=null;root.getElementById('awmInlineUndo')?.remove();}
+            const reasons={'chat-changed':'已切换聊天，无法撤回','swipe-changed':'分支已切换，无法撤回','content-changed':'正文已被修改，已取消撤回以避免覆盖','message-missing':'原楼层已不存在，无法撤回','expired':'撤回记录已失效'};
+            toast(reasons[res?.reason]||'无法撤回本次删除','warning');
+        }
+        async function runSelectionUndo(txId,mesId){
+            if(!selectionUndoMgr||disposed||active||writing)return {ok:false,reason:'busy'};
+            const targetId=txId||selectionUndoMgr.peek()?.txId;
+            if(!targetId){undo=null;root.getElementById('awmInlineUndo')?.remove();return {ok:false,reason:'expired'};}
+            writing=true;
+            try{
+                const res=await selectionUndoMgr.undo(targetId);
+                syncSelectionUndoUi(res,mesId);
+                return res;
+            }finally{writing=false;}
+        }
+        function ensureSelectionUndoManager(){
+            if(selectionUndoMgr)return selectionUndoMgr;
+            const bridge=hostWindow.__awmSelectionUndoBridge;
+            if(!bridge?.createManager||!bridge?.createToastAdapter)return null;
+            const baseToast=bridge.createToastAdapter({document:root});
+            const c=ctx();
+            selectionUndoMgr=bridge.createManager({
+                getChatKey:()=>key(),
+                getChat:()=>ctx().chat,
+                applyRestore:({mesId,swipeId,beforeRaw})=>{
+                    if(disposed||active)return false;
+                    const m=ctx().chat?.[mesId];
+                    if(!m||m.is_system||typeof m.mes!=='string'||(m.swipe_id??0)!==swipeId)return false;
+                    const swipes=Array.isArray(m.swipes)&&Number.isInteger(swipeId)&&m.swipes[swipeId]===m.mes?m.swipes:null;
+                    pendingUndoRestore={mesId,swipeId,beforeRaw,prevRaw:m.mes,m,swipes};
+                    m.mes=beforeRaw;
+                    if(swipes)swipes[swipeId]=beforeRaw;
+                    return true;
+                },
+                redrawMessage:async mesId=>{
+                    const mesEl=root.querySelector('#chat .mes[mesid="'+mesId+'"]')||root.querySelector('.mes[mesid="'+mesId+'"]');
+                    if(!mesEl)return false;
+                    const patchFn=hostWindow.__awmPatchMessageElement,formatFn=helper('formatAsDisplayedMessage'),rawMes=ctx().chat?.[mesId]?.mes;
+                    if(typeof patchFn==='function'&&typeof formatFn==='function'&&typeof rawMes==='string'){
+                        const html=formatFn(rawMes,{message_id:mesId});
+                        const res=await patchFn(mesEl,html);
+                        return Boolean(res&&res.patched);
+                    }
+                    await refreshInline(mesId);
+                    return true;
+                },
+                saveChat:async()=>{
+                    const cur=pendingUndoRestore;pendingUndoRestore=null;
+                    const save=helper('setChatMessages'),curCtx=ctx();
+                    try{
+                        if(save&&cur){
+                            if(await save([{message_id:cur.mesId,message:cur.beforeRaw}],{refresh:'none'})===false)throw Error();
+                            return true;
+                        }
+                        if(typeof curCtx.saveChat==='function'){
+                            if(await curCtx.saveChat()===false)throw Error();
+                            return true;
+                        }
+                        throw Error();
+                    }catch{
+                        if(cur&&cur.m.mes===cur.beforeRaw&&(cur.m.swipe_id??0)===cur.swipeId){
+                            cur.m.mes=cur.prevRaw;
+                            if(cur.swipes&&cur.swipes[cur.swipeId]===cur.beforeRaw)cur.swipes[cur.swipeId]=cur.prevRaw;
+                        }
+                        return false;
+                    }
+                },
+                eventSource:c.eventSource,
+                eventTypes:c.eventTypes||{},
+                toast:{
+                    show:({count,txId,onUndo})=>baseToast.show({
+                        count,
+                        txId,
+                        onUndo:()=>{
+                            if(disposed||active||writing)return {ok:false,reason:'busy'};
+                            const topMesId=selectionUndoMgr?.peek?.()?.mesId;
+                            writing=true;
+                            return Promise.resolve().then(()=>onUndo()).then(res=>{
+                                syncSelectionUndoUi(res,topMesId);
+                                return res;
+                            }).finally(()=>{writing=false;});
+                        },
+                    }),
+                    hide:()=>baseToast.hide(),
+                },
+            });
+            return selectionUndoMgr;
+        }
         function showUndo(id){const mes=root.querySelector('.mes[mesid="'+id+'"] .mes_text');if(!mes)return;root.getElementById('awmInlineUndo')?.remove();const b=root.createElement('button');b.id='awmInlineUndo';b.textContent='↺';b.title='撤回刚才保存的修改';b.setAttribute('aria-label',b.title);b.className='menu_button';b.style.cssText='min-width:44px;min-height:44px;font-size:26px;font-weight:800;line-height:1;margin:6px;touch-action:manipulation';b.onclick=async()=>{
                 const u=undo;
                 if(!u||writing||active||!b.isConnected||u.id!==id)return;
+                if(u.isSelectionDelete&&selectionUndoMgr){
+                    const top=selectionUndoMgr.peek();
+                    await runSelectionUndo(top?.txId||u.txId,id);
+                    return;
+                }
                 try{
                     check(u);
                     if(!u.patch.refreshed&&u.patch.nodes.some(n=>!n.isConnected))throw Error('段落显示已更新，无法局部撤回');
@@ -8489,10 +8594,13 @@
                     requireSaved(s,next);
                     const body=root.querySelector('#chat .mes[mesid="'+s.id+'"] .mes_text');
                     if(!body)throw Error('保存后原楼层已不可用');
-                    undo={...s,source:next,original:next,previous:s.source,patch,container:body,row:body.closest('.mes[mesid]')};
+                    const undoMgr=ensureSelectionUndoManager();
+                    const undoTx=undoMgr?.recordDelete?.({chatKey:s.key,mesId:s.id,swipeId:s.swipe,beforeRaw:s.source,afterRaw:next});
+                    const hasToastUndo=Boolean(undoTx&&undoTx.txId);
+                    undo={...s,source:next,original:next,previous:s.source,patch,container:body,row:body.closest('.mes[mesid]'),isSelectionDelete:hasToastUndo,txId:undoTx?.txId||null};
                     showUndo(s.id);
-                    trace('inlineQuickDelete','completed',s,'',{removedChars:s.source.length-next.length,deferred:patch.deferred,fullRefreshOnly:Boolean(patch.fullRefreshOnly)});
-                    toast('已删减 '+(s.source.length-next.length)+' 字（点 ↺ 可撤回）','info');
+                    trace('inlineQuickDelete','completed',s,'',{removedChars:s.source.length-next.length,deferred:patch.deferred,fullRefreshOnly:Boolean(patch.fullRefreshOnly),toastUndo:hasToastUndo});
+                    if(!hasToastUndo)toast('已删减 '+(s.source.length-next.length)+' 字（点 ↺ 可撤回）','info');
                 }
                 syncTray();
             }catch(e){
@@ -8720,7 +8828,7 @@
             if(!mmFeatures().inlineEdit){setBarHidden(true);selection=null;cancelGesture('reset');root.getElementById('awmInlineUndo')?.remove();if(active&&!writing)cleanup(active,'feature-disabled');}
             else if(!active)queue();
         };
-        hostWindow.__awmInlineCleanup=()=>{disposed=true;epoch++;cancelGesture('dispose');bindings.abort();if(hostWindow.__awmInlineController===controller)delete hostWindow.__awmInlineController;debug('buttons','disposed');clearPendingColors();mouseSelecting=false;lastParagraphTapAt=0;delete hostWindow.__awmInlineAnchorRect;root.removeEventListener('selectstart',onSelectStart,true);root.removeEventListener('pointermove',moveTap);root.removeEventListener('touchmove',moveTap);root.removeEventListener('wheel',dismissTap);hostWindow.removeEventListener('blur',dismissTap);root.removeEventListener('visibilitychange',dismissTap);root.removeEventListener('pointerdown',tapDown,true);root.removeEventListener('pointerup',tapUp,true);root.removeEventListener('pointercancel',tapUp,true);root.removeEventListener('click',tapClick);tray.remove();delete hostWindow.__awmInlineHasPending;for(const ev of resetEvents)events?.removeListener?.(ev,onChatChanged);activeObserver?.disconnect();delete hostWindow.__awmInlineFeatureSync;root.getElementById('awmInlineUndo')?.remove();cancel();clearTimeout(timer);bar.remove();root.removeEventListener('selectionchange',queue);root.removeEventListener('pointerup',queue);root.removeEventListener('touchend',queue);root.removeEventListener('scroll',scroll,true);hostWindow.removeEventListener('beforeunload',unload);};
+        hostWindow.__awmInlineCleanup=()=>{disposed=true;epoch++;cancelGesture('dispose');bindings.abort();selectionUndoMgr?.dispose?.();selectionUndoMgr=null;pendingUndoRestore=null;if(hostWindow.__awmInlineController===controller)delete hostWindow.__awmInlineController;debug('buttons','disposed');clearPendingColors();mouseSelecting=false;lastParagraphTapAt=0;delete hostWindow.__awmInlineAnchorRect;root.removeEventListener('selectstart',onSelectStart,true);root.removeEventListener('pointermove',moveTap);root.removeEventListener('touchmove',moveTap);root.removeEventListener('wheel',dismissTap);hostWindow.removeEventListener('blur',dismissTap);root.removeEventListener('visibilitychange',dismissTap);root.removeEventListener('pointerdown',tapDown,true);root.removeEventListener('pointerup',tapUp,true);root.removeEventListener('pointercancel',tapUp,true);root.removeEventListener('click',tapClick);tray.remove();delete hostWindow.__awmInlineHasPending;for(const ev of resetEvents)events?.removeListener?.(ev,onChatChanged);activeObserver?.disconnect();delete hostWindow.__awmInlineFeatureSync;root.getElementById('awmInlineUndo')?.remove();cancel();clearTimeout(timer);bar.remove();root.removeEventListener('selectionchange',queue);root.removeEventListener('pointerup',queue);root.removeEventListener('touchend',queue);root.removeEventListener('scroll',scroll,true);hostWindow.removeEventListener('beforeunload',unload);};
     }
 
     let mmInitialized=false;
@@ -8741,20 +8849,20 @@
         mmWatchPersonaTags();
         mmInitInlineEditing();
         mmPresetSearchWatch();
-        import('./vendor/selected-tools.js?v=15.3').then(module=>{module.bindExtraToolsSettings?.();}).catch(error=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败',error));
+        import('./vendor/selected-tools.js?v=15.4').then(module=>{module.bindExtraToolsSettings?.();}).catch(error=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败',error));
         mmInjectExtensionSettings();
         mmBackupIdleInit();
         mmBackupSchedule(true);
-        console.log('[鲜虾鱼板面] V15.3 loaded');
+        console.log('[鲜虾鱼板面] V15.4 loaded');
         try {
             const manifestUrl = new URL('./manifest.json?t=' + Date.now(), import.meta.url);
             fetch(manifestUrl, { credentials: 'same-origin', cache: 'no-store' })
                 .then(res => res.ok ? res.json() : null)
                 .then(data => {
                     const latest = typeof data?.version === 'string' ? data.version.trim() : '';
-                    if (latest && latest !== '15.3' && !hostWindow.__awmVersionHintShown) {
+                    if (latest && latest !== '15.4' && !hostWindow.__awmVersionHintShown) {
                         hostWindow.__awmVersionHintShown = true;
-                        hostWindow.toastr?.info?.(`检测到鲜虾鱼板面已更新至 V${latest}（当前页面缓存为 V15.3），请强刷页面加载最新脚本`, '鲜虾鱼板面', { timeOut: 6000 });
+                        hostWindow.toastr?.info?.(`检测到鲜虾鱼板面已更新至 V${latest}（当前页面缓存为 V15.4），请强刷页面加载最新脚本`, '鲜虾鱼板面', { timeOut: 6000 });
                     }
                 })
                 .catch(() => {});
