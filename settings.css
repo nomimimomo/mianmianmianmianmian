@@ -566,3 +566,11 @@ dialog#awm-swipe-manager .awm-fav-batch{gap:6px}
  dialog#awm-swipe-manager .awm-swipe-actions>button{flex:0 1 auto;padding:5px 8px;font-size:.84em}
  dialog#awm-swipe-manager .awm-fav-tools select{flex:1 1 100%}
 }
+
+/* QR 栏左侧重生按钮与采样面板滑杆锁 */
+#awm-qr-regen-btn{position:sticky;left:0;z-index:2;flex:0 0 auto;white-space:nowrap}
+#awm-qr-regen-btn:disabled,#awm-qr-regen-btn.disabled{opacity:.55;cursor:not-allowed}
+#awm-sampling-slider-lock-bar{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin-bottom:6px}
+#awm-sampling-slider-lock-toggle{color:var(--SmartThemeBodyColor,inherit);border:1px solid var(--SmartThemeBorderColor,#bbb);border-radius:var(--mainBorderRadius,8px);background:color-mix(in srgb,var(--SmartThemeBodyColor,currentColor) 4%,var(--SmartThemeBlurTintColor,transparent));touch-action:manipulation}
+#awm-sampling-slider-lock-toggle[aria-pressed="true"]{border-color:var(--SmartThemeQuoteColor,var(--SmartThemeBorderColor,#bbb));background:color-mix(in srgb,var(--SmartThemeQuoteColor,currentColor) 16%,var(--SmartThemeBlurTintColor,transparent));font-weight:600}
+input[type="range"][data-awm-slider-locked="1"]{opacity:.55;pointer-events:none;cursor:not-allowed}
