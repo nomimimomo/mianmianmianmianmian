@@ -246,7 +246,8 @@
             if (!raw) return { folders: {}, styles: {} };
             const x = JSON.parse(raw);
             return {
-                folders: x && x.folders && typeof x.folders === 'object' ? x.folders : {},
+                // FB-08：文风分组每次打开默认全折叠，不从本地存储恢复旧展开态。
+                folders: {},
                 styles: x && x.styles && typeof x.styles === 'object' ? x.styles : {}
             };
         } catch (_) {
@@ -261,7 +262,7 @@
                 for(const id of Object.keys(styleUIState.styles))if(!ids.has(id))delete styleUIState.styles[id];
                 for(const author of Object.keys(styleUIState.folders))if(!authors.has(author))delete styleUIState.folders[author];
             }
-            const encoded=JSON.stringify(styleUIState);
+            const encoded=JSON.stringify({ folders: {}, styles: styleUIState.styles });
             if(hostWindow.localStorage.getItem(UI_STATE_KEY)!==encoded)hostWindow.localStorage.setItem(UI_STATE_KEY,encoded);
         } catch (_) {}
     }
@@ -1027,6 +1028,7 @@
         awmLayoutEnsureHandle(panel);
         awmLayoutShowLock(panel);
         hydrateTavernData();
+        styleUIState.folders = {};
         if (!mmReuseMianIfSafe()) render(awmCurrentPage);
         mmLog('panel', 'panel', 'open');
         centerPanel();
@@ -1240,10 +1242,13 @@
             if(!n){main.querySelector('#asq2AuthorPop').style.display='none';main.querySelector('#asq2TagPop').style.display='none';}
         };
 
+        let lastRenderedSearching = false;
         const captureOpenState = () => {
-            main.querySelectorAll('.awm-folder[data-folder-key]').forEach(el => {
-                styleUIState.folders[el.dataset.folderKey] = !!el.open;
-            });
+            if (!lastRenderedSearching) {
+                main.querySelectorAll('.awm-folder[data-folder-key]').forEach(el => {
+                    styleUIState.folders[el.dataset.folderKey] = !!el.open;
+                });
+            }
             main.querySelectorAll('.awm-details[data-style-key]').forEach(el => {
                 styleUIState.styles[el.dataset.styleKey] = !!el.open;
             });
@@ -1252,12 +1257,14 @@
         const refresh = () => {
             captureOpenState();
             const query=main.querySelector('#asq2StyleSearch').value.trim();
+            const isSearching = Boolean(query || selectedTags.size);
+            lastRenderedSearching = isSearching;
             const list=getFiltered(query.toLowerCase()), selected=new Set(getSelectedIds()), folders=new Map();
             const byId=new Map(list.map(style=>[String(style.id),style]));
             const scroll=main.querySelector('#asq2StyleList').scrollTop;
             list.forEach(s=>{const f=s.author||'未署名';if(!folders.has(f))folders.set(f,[]);folders.get(f).push(s);});
             main.querySelector('#asq2StyleList').innerHTML=[...folders.entries()].map(([author,styles])=>`
-                <details class="awm-folder" data-folder-key="${esc(author)}" ${Object.prototype.hasOwnProperty.call(styleUIState.folders, author) ? (styleUIState.folders[author] ? 'open' : '') : 'open'}><summary><span class="awm-folder-fold" aria-hidden="true"></span><input type="checkbox" class="style-group-select awm-check" data-author="${esc(author)}" aria-label="选择此作者组"><span class="awm-folder-name">${mmHighlight(author,query)}</span><span class="awm-meta">（${styles.length}）</span></summary>
+                <details class="awm-folder" data-folder-key="${esc(author)}" ${(isSearching || styleUIState.folders[author] === true) ? 'open' : ''}><summary><span class="awm-folder-fold" aria-hidden="true"></span><input type="checkbox" class="style-group-select awm-check" data-author="${esc(author)}" aria-label="选择此作者组"><span class="awm-folder-name">${mmHighlight(author,query)}</span><span class="awm-meta">（${styles.length}）</span></summary>
                 ${styles.map(s=>`<div class="awm-card"><div style="display:flex;align-items:center;gap:6px;min-width:0">
                     <input type="checkbox" class="style-select awm-check" value="${esc(s.id)}" ${selected.has(s.id)?'checked':''}>
                     <details class="awm-details" data-style-key="${esc(s.id)}" ${Object.prototype.hasOwnProperty.call(styleUIState.styles, s.id) && styleUIState.styles[s.id] ? 'open' : ''} style="flex:1;min-width:0"><summary style="cursor:pointer;user-select:none;display:flex;align-items:center;gap:5px;min-width:0;flex-wrap:nowrap">
@@ -1275,17 +1282,22 @@
                 body.innerHTML=mmHighlight(style.content,query);
                 body.dataset.rendered='true';
             }
-            function bindOpenState(el, state, key, fill){
+            function bindOpenState(el, state, key, fill, persist = true){
                 let last=el.open;
                 el.addEventListener('toggle',()=>{
                     if(el.open===last)return;
-                    last=el.open;state[key]=last;
+                    last=el.open;
+                    if(persist){
+                        state[key]=last;
+                        saveUIState();
+                    }else if(!isSearching){
+                        state[key]=last;
+                    }
                     if(last)fill();
-                    saveUIState();
                 });
             }
             main.querySelectorAll('.awm-folder[data-folder-key]').forEach(el=>{
-                bindOpenState(el,styleUIState.folders,el.dataset.folderKey,()=>el.querySelectorAll('.awm-details[open]').forEach(fillOpenStyle));
+                bindOpenState(el,styleUIState.folders,el.dataset.folderKey,()=>el.querySelectorAll('.awm-details[open]').forEach(fillOpenStyle),false);
             });
             main.querySelectorAll('.awm-details[data-style-key]').forEach(el=>{
                 fillOpenStyle(el);
@@ -2306,7 +2318,7 @@
         const primary=root.createElement('div');primary.className='awm-settings-primary';
         while(main.firstChild)primary.append(main.firstChild);
         main.append(primary);
-        main.insertAdjacentHTML('beforeend', "<div class=\"awm-extra-tools-settings\" data-awm-extra-tools-slot><section class=\"awm-extension-card\"><h3>聊天显示</h3><label class=\"awm-extension-toggle checkbox_label\"><input type=\"checkbox\" data-awm-extra-setting=\"showModelInChat\"><span class=\"awm-switch-track\" aria-hidden=\"true\"></span><span class=\"awm-switch-caption\">显示聊天模型</span></label></section></div>");
+        main.insertAdjacentHTML('beforeend', "<div class=\"awm-extra-tools-settings\" data-awm-extra-tools-slot></div>");
         main.classList.add('awm-panel-settings');
         hostWindow.__awmBindExtraToolsSettings?.();
         awmLayoutBindSettings(main);
@@ -4050,7 +4062,7 @@
         },{once:true});
         mmPresetWithoutBlur(focus,()=>{dialog.show();mmToolDialogBind(dialog);{const coarse=!!hostWindow.matchMedia?.('(pointer: coarse)')?.matches;if(!coarse&&!(hostWindow.innerWidth<=600))q('search').focus({preventScroll:true});}});
         try{
-            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=16.1')]);
+            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=16.3')]);
             if(!alive())return;
             native=host;readGroups=tools.getPresetPromptGroupState;
             styleBridge=tools.presetStyleBridge||hostWindow.__awmPresetStyleBridge||null;
@@ -4366,7 +4378,7 @@
                 restore.onclick=async()=>{
                     if(busy)return;setBusy(true);status('正在读取备份…');
                     try{
-                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=16.1');
+                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=16.3');
                         if(typeof hostWindow.__awmBackupRestore!=='function')throw Error('备份恢复尚未加载，请重试');
                         const result=await hostWindow.__awmBackupRestore({name:item.name,parentDialog:dialog,readText:async()=>await(await mmBackupFetch('/api/backups/chat/download',{name:item.name})).text()});
                         if(result)status('已恢复为聊天文件：'+(result.name||result.fileName||'新聊天')+'。原备份保留。');else status('已取消恢复');
@@ -4611,6 +4623,7 @@
         if(ctx?.accountStorage?.setItem){mmOwnedStorage(ctx.accountStorage,MM_FEATURE_KEY,value);ctx.saveSettingsDebounced?.();}
         else hostWindow.localStorage.setItem(MM_FEATURE_KEY,value);
         mmFeatureApply();
+        hostWindow.__awmBindExtraToolsSettings?.();
     }
     function bindExtensionSettings(main) {
         mmFeatureLayoutBind(main);
@@ -4649,6 +4662,7 @@
             finally{toggle.disabled=false;mmBackupSyncToggle();}
         };
         mmFeatureApply();
+        hostWindow.__awmBindExtraToolsSettings?.();
     }
     function mmBackupSyncToggle() {
         const toggle=root.getElementById('awmBackupEnabled'),prefs=mmBackupSettings();
@@ -5068,7 +5082,7 @@
     }
     function mmExportDiagnostics() {
         mmLog('ui', 'settings', 'export-log');
-        const blob = new Blob([JSON.stringify({ version: '16.1', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
+        const blob = new Blob([JSON.stringify({ version: '16.3', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
         const link = root.createElement('a'); link.href = URL.createObjectURL(blob);
         link.download = mmNextLogName(); link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     }
@@ -7469,7 +7483,7 @@
         button.style.right=button.style.bottom='auto';
         awmLauncherPositions.set(button,{restTop:adapting?restTop:top,avoiding:adapting});
     }
-    const loadLauncherTools = () => import('./vendor/selected-tools.js?v=16.1');
+    const loadLauncherTools = () => import('./vendor/selected-tools.js?v=16.3');
     function launcherLog(status) {
         if (hostWindow.__awmLauncherDebug === true) hostWindow.console?.debug('[小章鱼]', status);
     }
@@ -7486,7 +7500,7 @@
         if (root.getElementById('awm-launcher-v54')) return;
         mmCreateLauncher.cleanup?.();
         const button = root.createElement('button'); button.id = 'awm-launcher-v54'; button.type = 'button';
-        button.title = '点击打开鱼板面，按住 1 秒松手打码，按住 3 秒切套餐'; button.setAttribute('aria-label', button.title);button.dataset.awmLauncher='';button.setAttribute('aria-pressed','false');
+        button.title = '点击打开鱼板面，按住 1 秒松手打码，按住 2 秒打开秘方橱窗'; button.setAttribute('aria-label', button.title);button.dataset.awmLauncher='';button.setAttribute('aria-pressed','false');
         button.style.cssText = 'position:fixed;z-index:2147483000;right:18px;bottom:95px;padding:0;border:0;background:transparent;box-shadow:none;cursor:grab;touch-action:none;overflow:visible;display:block';
         const picture = root.createElement('img'); picture.src = hostWindow.__awmMaskIcons?.[0]||MM_LAUNCHER_IMAGE; picture.alt = ''; picture.draggable = false;
         picture.style.cssText = 'width:100%;height:100%;object-fit:contain;pointer-events:none'; button.appendChild(picture);
@@ -7536,39 +7550,45 @@
             p.menu = true;
             clearHold();
             try {
-                if (typeof hostWindow.__awmLauncherLongPress !== 'function') {
+                if (typeof hostWindow.__awmOpenComboShowcase !== 'function') {
                     launcherLog('lazy-start');
                     const flush = hostWindow.__awmFlushLazyStarts ?? (await loadLauncherTools()).flushLazyStarts;
                     if (!valid(p)) return;
                     await flush?.('launcher');
                 }
                 if (!valid(p)) return;
+                if (typeof hostWindow.__awmOpenComboShowcase === 'function') {
+                    p.opened = true;
+                    await hostWindow.__awmOpenComboShowcase();
+                    launcherLog('showcase-ok');
+                    return;
+                }
                 if (typeof hostWindow.__awmLauncherLongPress !== 'function') {
                     launcherLog('bridge-missing');
-                    return toast('快捷套餐尚未就绪', 'warning');
+                    return toast('秘方橱窗尚未就绪', 'warning');
                 }
                 p.opened = true;
                 await hostWindow.__awmLauncherLongPress(button, press === p ? p.event : undefined);
                 launcherLog('menu-ok');
             } catch {
-                if (valid(p)) { launcherLog('menu-failed'); toast('快捷套餐启动失败', 'warning'); }
+                if (valid(p)) { launcherLog('menu-failed'); toast('秘方橱窗启动失败', 'warning'); }
             }
         }
         function advance(p) {
             if (press !== p || p.moved || p.menu) return;
             if (root.hidden || button.hidden || !button.isConnected) return cancel();
             const ms = elapsed(p);
-            if (ms >= 3000) return showCombos(p);
+            if (ms >= 2000) return showCombos(p);
             if (ms >= 1000 && !p.hinted) {
                 p.hinted = true;
                 hint = root.createElement('span');
                 hint.className = 'awm-launcher-hint';
                 hint.setAttribute('role', 'status');
-                hint.textContent = '松手打码，继续按到 3 秒切套餐';
+                hint.textContent = '松手打码，继续按到 2 秒打开秘方橱窗';
                 hint.style.cssText = 'position:fixed;top:12%;left:50%;transform:translateX(-50%);z-index:2147483001;pointer-events:none;background:#333;color:white;padding:6px 12px;border-radius:8px;width:max-content;max-width:90vw';
                 root.body.appendChild(hint);
             }
-            timer = hostWindow.setTimeout(() => advance(p), (p.hinted ? 3000 : 1000) - ms);
+            timer = hostWindow.setTimeout(() => advance(p), (p.hinted ? 2000 : 1000) - ms);
         }
         listen(root, 'pointerdown', e => {
             if (!press || e.pointerId !== press.id) cancel();
@@ -7603,7 +7623,7 @@
             if (p.menu) return;
             if (p.moved) {
                 try { hostWindow.localStorage.setItem(MM_LAUNCHER_KEY + '.position', JSON.stringify({ x: button.offsetLeft, y: button.offsetTop })); } catch (_) {}
-            } else if (ms >= 3000) showCombos(p);
+            } else if (ms >= 2000) showCombos(p);
             else if (ms >= 1000) void mmToggleMaskFromLauncher(() => valid(p));
             else { launcherLog('panel'); open(); }
         });
@@ -9144,20 +9164,20 @@
         mmWatchPersonaTags();
         mmInitInlineEditing();
         mmPresetSearchWatch();
-        import('./vendor/selected-tools.js?v=16.1').then(module=>{module.bindExtraToolsSettings?.();}).catch(error=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败',error));
+        import('./vendor/selected-tools.js?v=16.3').then(module=>{module.bindExtraToolsSettings?.();}).catch(error=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败',error));
         mmInjectExtensionSettings();
         mmBackupIdleInit();
         mmBackupSchedule(true);
-        console.log('[鲜虾鱼板面] V16.1 loaded');
+        console.log('[鲜虾鱼板面] V16.3 loaded');
         try {
             const manifestUrl = new URL('./manifest.json?t=' + Date.now(), import.meta.url);
             fetch(manifestUrl, { credentials: 'same-origin', cache: 'no-store' })
                 .then(res => res.ok ? res.json() : null)
                 .then(data => {
                     const latest = typeof data?.version === 'string' ? data.version.trim() : '';
-                    if (latest && latest !== '16.1' && !hostWindow.__awmVersionHintShown) {
+                    if (latest && latest !== '16.3' && !hostWindow.__awmVersionHintShown) {
                         hostWindow.__awmVersionHintShown = true;
-                        hostWindow.toastr?.info?.(`检测到鲜虾鱼板面已更新至 V${latest}（当前页面缓存为 V16.1），请强刷页面加载最新脚本`, '鲜虾鱼板面', { timeOut: 6000 });
+                        hostWindow.toastr?.info?.(`检测到鲜虾鱼板面已更新至 V${latest}（当前页面缓存为 V16.3），请强刷页面加载最新脚本`, '鲜虾鱼板面', { timeOut: 6000 });
                     }
                 })
                 .catch(() => {});
