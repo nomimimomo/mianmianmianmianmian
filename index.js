@@ -3301,14 +3301,9 @@
             if(!btn)return;
             btn.setAttribute('aria-checked',String(Boolean(isEnabled)));
             btn.setAttribute('aria-busy',String(Boolean(isBusy)));
-            btn.dataset.enabled=isEnabled?'1':'0';
-            btn.dataset.busy=isBusy?'1':'0';
-            btn.title=isEnabled?'点击关闭该条目':'点击启用该条目';
-            btn.style.cssText='flex:none;position:relative;display:inline-flex;align-items:center;width:36px;height:20px;min-width:36px;min-height:20px;padding:2px;margin:0;border-radius:999px;border:1px solid var(--SmartThemeBorderColor,rgba(128,128,128,.45));background:'+(isEnabled?'var(--SmartThemeQuoteColor,#4a8f63)':'rgba(128,128,128,.28)')+';cursor:'+(isBusy?'wait':'pointer')+';opacity:'+(isBusy?'.65':'1')+';box-sizing:border-box;vertical-align:middle;';
-            const thumb=btn.querySelector('.awm-preset-toggle-thumb');
-            if(thumb){
-                thumb.style.cssText='display:block;width:14px;height:14px;border-radius:50%;background:var(--SmartThemeBlurTintColor,#fff);box-shadow:0 1px 2px rgba(0,0,0,.28);transform:translateX('+(isEnabled?'16px':'0px')+');pointer-events:none;';
-            }
+            // 同一轮重复激活由同步锁拦截，下一次用户输入前再禁用按钮。
+            if(isBusy)hostWindow.queueMicrotask(()=>{btn.disabled=btn.getAttribute('aria-busy')==='true';});
+            else btn.disabled=false;
         };
         const toggleEntryEnabled=async(identifier,toggleBtn)=>{
             const idKey=String(identifier);
@@ -4055,7 +4050,7 @@
         },{once:true});
         mmPresetWithoutBlur(focus,()=>{dialog.show();mmToolDialogBind(dialog);{const coarse=!!hostWindow.matchMedia?.('(pointer: coarse)')?.matches;if(!coarse&&!(hostWindow.innerWidth<=600))q('search').focus({preventScroll:true});}});
         try{
-            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=15.9')]);
+            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=16.0')]);
             if(!alive())return;
             native=host;readGroups=tools.getPresetPromptGroupState;
             styleBridge=tools.presetStyleBridge||hostWindow.__awmPresetStyleBridge||null;
@@ -4097,19 +4092,26 @@
         button.style.cssText='flex:0 0 auto;margin:0;display:inline-flex;align-items:center;justify-content:center;min-width:28px;min-height:28px';
         mount.append(button);
     }
-    let mmPresetSearchObserver=null;
+    let mmPresetSearchObserver=null, panelObserver=null;
+    function mmPresetSearchUnwatch(event) {
+        if(event?.persisted)return;
+        mmPresetSearchObserver?.disconnect();
+        panelObserver?.disconnect();
+        mmPresetSearchObserver=panelObserver=null;
+        hostWindow?.removeEventListener?.('pagehide',mmPresetSearchUnwatch);
+    }
     function mmPresetSearchWatch() {
         if(typeof mmPresetToggleDebugState==='function')mmPresetToggleDebugState();
         mmPresetSearchAttach();
         if(mmPresetSearchObserver)return;
         let queued=false;
         const targets='#completion_prompt_manager,.completion_prompt_manager_list_head,.completion_prompt_manager_header_advanced,#awmPresetSearchButton';
-        mmPresetSearchObserver=new hostWindow.MutationObserver(records=>{
-            if(queued||!records.some(record=>
+        const searchObserver=mmPresetSearchObserver=new hostWindow.MutationObserver(records=>{
+            if(queued||!records.some(record=>!record.target.closest?.('#chat')&&(
                 record.target.closest?.('.completion_prompt_manager_list_head')||
                 [...record.addedNodes,...record.removedNodes].some(node=>node.nodeType===1&&
-                    (node.matches(targets)||node.querySelector(targets)))))return;
-            queued=true;hostWindow.queueMicrotask(()=>{queued=false;mmPresetSearchAttach();});
+                    (node.matches(targets)||node.querySelector(targets))))))return;
+            queued=true;hostWindow.queueMicrotask(()=>{queued=false;if(searchObserver===mmPresetSearchObserver)mmPresetSearchAttach();});
         });
         mmPresetSearchObserver.observe(root.body,{childList:true,subtree:true});
         let visible=false,scheduled=false;
@@ -4119,16 +4121,20 @@
             const opened=now&&!visible;visible=now;
             if(opened)void mmPresetNative().then(native=>mmPresetVerifySource(native,'native-preset-panel-open')).catch(()=>mmLog('presetSourceCheck','preset','failed'));
         };
-        const panelObserver=new hostWindow.MutationObserver(records=>{
-            const panel=root.getElementById('completion_prompt_manager');
+        panelObserver=new hostWindow.MutationObserver(records=>{
             if(scheduled||!records.some(record=>{
                 const target=record.target;
-                if(record.type==='attributes')return target===panel||target.contains?.(panel);
+                if(target.closest?.('#chat'))return false;
+                if(record.type==='attributes'){
+                    const panel=root.getElementById('completion_prompt_manager');
+                    return target===panel||target.contains?.(panel);
+                }
                 return [...record.addedNodes,...record.removedNodes].some(node=>node.nodeType===1&&(node.id==='completion_prompt_manager'||node.querySelector?.('#completion_prompt_manager')));
             }))return;
-            scheduled=true;hostWindow.queueMicrotask(()=>{scheduled=false;checkPanel();});
+            scheduled=true;hostWindow.queueMicrotask(()=>{scheduled=false;if(searchObserver===mmPresetSearchObserver)checkPanel();});
         });
         panelObserver.observe(root.body,{childList:true,subtree:true,attributes:true,attributeFilter:['class','style','hidden','open','aria-expanded']});
+        hostWindow?.addEventListener?.('pagehide',mmPresetSearchUnwatch);
         checkPanel();
     }
 
@@ -4360,7 +4366,7 @@
                 restore.onclick=async()=>{
                     if(busy)return;setBusy(true);status('正在读取备份…');
                     try{
-                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=15.9');
+                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=16.0');
                         if(typeof hostWindow.__awmBackupRestore!=='function')throw Error('备份恢复尚未加载，请重试');
                         const result=await hostWindow.__awmBackupRestore({name:item.name,parentDialog:dialog,readText:async()=>await(await mmBackupFetch('/api/backups/chat/download',{name:item.name})).text()});
                         if(result)status('已恢复为聊天文件：'+(result.name||result.fileName||'新聊天')+'。原备份保留。');else status('已取消恢复');
@@ -5062,7 +5068,7 @@
     }
     function mmExportDiagnostics() {
         mmLog('ui', 'settings', 'export-log');
-        const blob = new Blob([JSON.stringify({ version: '15.9', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
+        const blob = new Blob([JSON.stringify({ version: '16.0', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
         const link = root.createElement('a'); link.href = URL.createObjectURL(blob);
         link.download = mmNextLogName(); link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     }
@@ -7463,7 +7469,7 @@
         button.style.right=button.style.bottom='auto';
         awmLauncherPositions.set(button,{restTop:adapting?restTop:top,avoiding:adapting});
     }
-    const loadLauncherTools = () => import('./vendor/selected-tools.js?v=15.9');
+    const loadLauncherTools = () => import('./vendor/selected-tools.js?v=16.0');
     function launcherLog(status) {
         if (hostWindow.__awmLauncherDebug === true) hostWindow.console?.debug('[小章鱼]', status);
     }
@@ -9138,20 +9144,20 @@
         mmWatchPersonaTags();
         mmInitInlineEditing();
         mmPresetSearchWatch();
-        import('./vendor/selected-tools.js?v=15.9').then(module=>{module.bindExtraToolsSettings?.();}).catch(error=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败',error));
+        import('./vendor/selected-tools.js?v=16.0').then(module=>{module.bindExtraToolsSettings?.();}).catch(error=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败',error));
         mmInjectExtensionSettings();
         mmBackupIdleInit();
         mmBackupSchedule(true);
-        console.log('[鲜虾鱼板面] V15.9 loaded');
+        console.log('[鲜虾鱼板面] V16.0 loaded');
         try {
             const manifestUrl = new URL('./manifest.json?t=' + Date.now(), import.meta.url);
             fetch(manifestUrl, { credentials: 'same-origin', cache: 'no-store' })
                 .then(res => res.ok ? res.json() : null)
                 .then(data => {
                     const latest = typeof data?.version === 'string' ? data.version.trim() : '';
-                    if (latest && latest !== '15.9' && !hostWindow.__awmVersionHintShown) {
+                    if (latest && latest !== '16.0' && !hostWindow.__awmVersionHintShown) {
                         hostWindow.__awmVersionHintShown = true;
-                        hostWindow.toastr?.info?.(`检测到鲜虾鱼板面已更新至 V${latest}（当前页面缓存为 V15.9），请强刷页面加载最新脚本`, '鲜虾鱼板面', { timeOut: 6000 });
+                        hostWindow.toastr?.info?.(`检测到鲜虾鱼板面已更新至 V${latest}（当前页面缓存为 V16.0），请强刷页面加载最新脚本`, '鲜虾鱼板面', { timeOut: 6000 });
                     }
                 })
                 .catch(() => {});

@@ -587,7 +587,6 @@ dialog#awm-swipe-manager .awm-fav-batch{gap:6px}
   linear-gradient(var(--SmartThemeBlurTintColor,#f7f4ed),var(--SmartThemeBlurTintColor,#f7f4ed)),
   linear-gradient(var(--SmartThemeBlurTintColor,#f7f4ed),var(--SmartThemeBlurTintColor,#f7f4ed)),
   linear-gradient(color-mix(in srgb,var(--SmartThemeQuoteColor,#7e9e79) 10%,transparent),color-mix(in srgb,var(--SmartThemeQuoteColor,#7e9e79) 10%,transparent));
- backdrop-filter:blur(8px);
  box-shadow:6px 0 12px -4px var(--SmartThemeShadowColor,rgba(0,0,0,.26)),1px 0 0 0 color-mix(in srgb,var(--SmartThemeBorderColor,#bbb) 75%,transparent);
  touch-action:manipulation;
  -webkit-tap-highlight-color:transparent;
@@ -1280,6 +1279,8 @@ input[type="range"].awm-sampling-slider-locked{
 
 /* UI-08: 预设搜索结果逐条开关（极简自适应米色/绿色双主题，触控热区 >=36px，无毛玻璃滤镜） */
 #awmPresetSearchDialog [data-awm-preset-toggle="1"]{
+ appearance:none;
+ -webkit-appearance:none;
  position:relative;
  flex:0 0 auto;
  display:inline-flex;
@@ -1290,9 +1291,14 @@ input[type="range"].awm-sampling-slider-locked{
  min-height:20px;
  padding:2px;
  margin:0 0 0 6px;
+ font-size:0;
+ line-height:1;
+ vertical-align:middle;
  border-radius:999px;
  border:1px solid var(--SmartThemeBorderColor,rgba(128,128,128,.45));
+ background-color:var(--SmartThemeBlurTintColor,#f6f1e6);
  background:color-mix(in srgb,var(--SmartThemeBodyColor,#3a3228) 16%,var(--SmartThemeBlurTintColor,#f6f1e6));
+ box-shadow:none;
  box-sizing:border-box;
  cursor:pointer;
  touch-action:manipulation;
@@ -1328,5 +1334,10 @@ input[type="range"].awm-sampling-slider-locked{
  border-radius:50%;
  background:var(--SmartThemeBlurTintColor,#fff);
  box-shadow:0 1px 2px rgba(0,0,0,.24);
+ transform:translateX(0);
  pointer-events:none;
+}
+#awmPresetSearchDialog [data-awm-preset-toggle="1"][aria-checked="true"] .awm-preset-toggle-thumb,
+#awmPresetSearchDialog [data-awm-preset-toggle="1"][data-enabled="1"] .awm-preset-toggle-thumb{
+ transform:translateX(16px);
 }
