@@ -3062,11 +3062,70 @@
             const prompt=byId.get(ref.identifier);
             if(!prompt)continue;
             const group=groups.get(groupState?.prompts?.[ref.identifier]?.groupId);
-            if(scope==='all'||(ref.enabled&&group?.enabled!==false)){
-                entries.push({...mmPresetReadCurrentFields(prompt,liveFields),searchGroup:group});
+            const entryEnabled=Boolean(ref.enabled);
+            if(scope==='all'||(entryEnabled&&group?.enabled!==false)){
+                entries.push({...mmPresetReadCurrentFields(prompt,liveFields),searchGroup:group,searchEnabled:entryEnabled});
             }
         }
         return entries;
+    }
+    function mmPresetResolveOrder(native) {
+        const context=hostWindow.SillyTavern?.getContext?.();
+        const manager=native?.promptManager;
+        const settings=manager?.serviceSettings||context?.chatCompletionSettings||native?.oai_settings;
+        if (!Array.isArray(settings?.prompts)||!Array.isArray(settings?.prompt_order))throw Error('当前预设数据尚未就绪，请稍后重新打开。');
+        const strategy=manager?.configuration?.promptOrder?.strategy||'global';
+        const activeId=manager?.activeCharacter?.id??(strategy==='global'?(manager?.configuration?.promptOrder?.dummyId??100001):null);
+        const order=settings.prompt_order.find(x=>String(x.character_id)===String(activeId))?.order;
+        if (!Array.isArray(order))throw Error('当前预设的条目链接尚未就绪，请稍后重新打开。');
+        return {context,manager,settings,order,activeId};
+    }
+    function mmPresetToggleDebugState() {
+        const target=typeof globalThis!=='undefined'?globalThis:hostWindow;
+        let state=target.__awmPresetSearchToggleDebug;
+        if(!state||typeof state!=='object'){
+            const logs=[];
+            state={
+                enabled:false,
+                logs,
+                clear(){logs.length=0;},
+                getLogs(){return logs.slice();},
+            };
+            target.__awmPresetSearchToggleDebug=state;
+            if(hostWindow&&hostWindow!==target)hostWindow.__awmPresetSearchToggleDebug=state;
+        }
+        return state;
+    }
+    function mmPresetToggleLog(action, presetGen, targetEnabled, durationMs, reasonCode, ok) {
+        const state=mmPresetToggleDebugState();
+        if(!state.enabled)return;
+        const record={
+            ts:Date.now(),
+            action:String(action||'toggle'),
+            presetGen:Number(presetGen)||0,
+            targetEnabled:Boolean(targetEnabled),
+            durationMs:Math.max(0,Math.round(Number(durationMs)||0)),
+            reasonCode:String(reasonCode||'OK'),
+            ok:Boolean(ok),
+        };
+        state.logs.push(record);
+        if(state.logs.length>100)state.logs.splice(0,state.logs.length-100);
+        try{console.debug('[awm-preset-toggle]',record);}catch(_){}
+    }
+    function mmPresetSyncNativeToggleDom(identifier, enabled) {
+        const idStr=String(identifier);
+        const managerEl=root.getElementById('completion_prompt_manager');
+        if(!managerEl)return;
+        const rows=managerEl.querySelectorAll('[data-pm-identifier]');
+        for(const row of rows){
+            if(row.getAttribute('data-pm-identifier')!==idStr)continue;
+            row.classList.toggle('completion_prompt_manager_prompt_disabled',!enabled);
+            const icon=row.querySelector('.prompt-manager-toggle-action');
+            if(icon){
+                icon.classList.toggle('fa-toggle-on',Boolean(enabled));
+                icon.classList.toggle('fa-toggle-off',!enabled);
+            }
+        }
     }
     function mmPresetLiveFields() {
         const fields = new Map();
@@ -3226,9 +3285,153 @@
         let native=null,readGroups=null,styleBridge=null,ready=false,timer=null,viewId=null,marks=[],position=0,resultScroll=0;
         let saving=false,draftName='',presetDirty=false,lastFocusedId='';
         let mode='search',searchQuery='',insertQuery='',searchScope='enabled',selectedCategory='',selectedStyleId='',matchedStyles=[],scrollRestoreSeq=0;
+        let presetGen=1,lastObservedPresetName='';
         const drafts=new Map();
+        const togglingIds=new Set();
+        mmPresetToggleDebugState();
         const hasPending=()=>drafts.size>0||presetDirty;
         const currentName=()=>(native?.promptManager?.serviceSettings||native?.oai_settings)?.preset_settings_openai;
+        const syncPresetGen=()=>{
+            const cur=String(currentName()||'');
+            if(lastObservedPresetName&&cur!==lastObservedPresetName)presetGen++;
+            lastObservedPresetName=cur;
+            return {gen:presetGen,name:cur};
+        };
+        const paintToggleVisual=(btn,isEnabled,isBusy=false)=>{
+            if(!btn)return;
+            btn.setAttribute('aria-checked',String(Boolean(isEnabled)));
+            btn.setAttribute('aria-busy',String(Boolean(isBusy)));
+            btn.dataset.enabled=isEnabled?'1':'0';
+            btn.dataset.busy=isBusy?'1':'0';
+            btn.title=isEnabled?'点击关闭该条目':'点击启用该条目';
+            btn.style.cssText='flex:none;position:relative;display:inline-flex;align-items:center;width:36px;height:20px;min-width:36px;min-height:20px;padding:2px;margin:0;border-radius:999px;border:1px solid var(--SmartThemeBorderColor,rgba(128,128,128,.45));background:'+(isEnabled?'var(--SmartThemeQuoteColor,#4a8f63)':'rgba(128,128,128,.28)')+';cursor:'+(isBusy?'wait':'pointer')+';opacity:'+(isBusy?'.65':'1')+';box-sizing:border-box;vertical-align:middle;';
+            const thumb=btn.querySelector('.awm-preset-toggle-thumb');
+            if(thumb){
+                thumb.style.cssText='display:block;width:14px;height:14px;border-radius:50%;background:var(--SmartThemeBlurTintColor,#fff);box-shadow:0 1px 2px rgba(0,0,0,.28);transform:translateX('+(isEnabled?'16px':'0px')+');pointer-events:none;';
+            }
+        };
+        const toggleEntryEnabled=async(identifier,toggleBtn)=>{
+            const idKey=String(identifier);
+            const startTs=Date.now();
+            const genInfo=syncPresetGen();
+            if(!ready||!alive()){
+                mmPresetToggleLog('toggle',genInfo.gen,false,Date.now()-startTs,'NOT_READY',false);
+                return;
+            }
+            if(saving){
+                mmPresetToggleLog('toggle',genInfo.gen,false,Date.now()-startTs,'BUSY_SAVING',false);
+                return;
+            }
+            if(togglingIds.has(idKey)){
+                mmPresetToggleLog('toggle',genInfo.gen,false,Date.now()-startTs,'LOCKED_CONCURRENT',false);
+                return;
+            }
+            let resolved;
+            try{
+                resolved=mmPresetResolveOrder(native);
+            }catch(err){
+                mmPresetToggleLog('toggle',genInfo.gen,false,Date.now()-startTs,'RESOLVE_FAILED',false);
+                q('save-status').textContent='开关切换失败：'+err.message;
+                notify('开关切换失败：'+err.message,'error');
+                return;
+            }
+            const {context:opContext,manager:opManager,settings:opSettings,order:opOrder}=resolved;
+            const opPresetName=String(opSettings.preset_settings_openai||'');
+            if(!opPresetName){
+                mmPresetToggleLog('toggle',genInfo.gen,false,Date.now()-startTs,'MISSING_PRESET_NAME',false);
+                q('save-status').textContent='当前预设名称缺失，无法保存开关状态';
+                notify('当前预设名称缺失，无法保存开关状态','error');
+                return;
+            }
+            const opRef=opOrder.find(item=>item&&String(item.identifier)===idKey);
+            if(!opRef){
+                mmPresetToggleLog('toggle',genInfo.gen,false,Date.now()-startTs,'ENTRY_NOT_FOUND',false);
+                q('save-status').textContent='未找到对应预设条目，无法切换开关';
+                notify('未找到对应预设条目，无法切换开关','error');
+                return;
+            }
+            const prevEnabled=Boolean(opRef.enabled);
+            const nextEnabled=!prevEnabled;
+            const opGen=genInfo.gen;
+            const scrollKeep=captureResultsScroll();
+            const isSamePresetActive=()=>{
+                const latestGen=syncPresetGen();
+                const liveSettings=native?.promptManager?.serviceSettings||hostWindow.SillyTavern?.getContext?.()?.chatCompletionSettings||native?.oai_settings;
+                return latestGen.gen===opGen&&String(currentName()||'')===opPresetName&&liveSettings===opSettings;
+            };
+            togglingIds.add(idKey);
+            paintToggleVisual(toggleBtn,nextEnabled,true);
+            try{
+                if(!isSamePresetActive()){
+                    mmPresetToggleLog('toggle',opGen,nextEnabled,Date.now()-startTs,'STALE_PRESET_SWITCHED',false);
+                    paintToggleVisual(toggleBtn,prevEnabled,false);
+                    q('save-status').textContent='预设已切换，旧开关操作已取消';
+                    notify('预设已切换，旧开关操作已取消','warning');
+                    return;
+                }
+                opRef.enabled=nextEnabled;
+                const snapshotBase=typeof native?.getChatCompletionPreset==='function'
+                    ?structuredClone(native.getChatCompletionPreset(opSettings))
+                    :structuredClone(opSettings);
+                snapshotBase.prompts=opSettings.prompts.map(prompt=>({...structuredClone(prompt),...mmPresetReadCurrentFields(prompt)}));
+                snapshotBase.prompt_order=structuredClone(opSettings.prompt_order);
+                if(opSettings.extensions)snapshotBase.extensions=structuredClone(opSettings.extensions);
+                const response=await mmSettingsFetch('/api/presets/save',{apiId:'openai',name:opPresetName,preset:snapshotBase});
+                if(!response||response.ok===false){
+                    throw Error('保存请求失败'+(response?.status?'（'+response.status+'）':''));
+                }
+                const result=typeof response.json==='function'?await response.json():response;
+                if(result?.name!==opPresetName)throw Error('预设保存返回的名称不一致');
+                if(!isSamePresetActive()){
+                    opRef.enabled=prevEnabled;
+                    mmPresetToggleLog('toggle',opGen,nextEnabled,Date.now()-startTs,'STALE_PRESET_SWITCHED',false);
+                    if(alive()){
+                        q('save-status').textContent='预设已切换，已阻止旧操作写入当前预设';
+                        notify('预设已切换，已阻止旧操作写入当前预设','warning');
+                    }
+                    return;
+                }
+                if(native?.oai_settings&&native.oai_settings!==opSettings){
+                    native.oai_settings.prompt_order=opSettings.prompt_order;
+                }
+                const presetIndex=native?.openai_setting_names?.[opPresetName];
+                if(presetIndex!==undefined&&Array.isArray(native?.openai_settings)){
+                    native.openai_settings[presetIndex]=structuredClone(snapshotBase);
+                }
+                mmPresetSyncNativeToggleDom(idKey,nextEnabled);
+                try{hostWindow.__awmPresetPromptConditions?.noteManualToggle?.(idKey,nextEnabled);}catch(_){}
+                try{opContext?.saveSettingsDebounced?.();}catch(_){}
+                try{opManager?.render?.();}catch(_){}
+                mmLog('presetToggle','preset','saved','',undefined,{enabled:nextEnabled});
+                mmPresetToggleLog('toggle',opGen,nextEnabled,Date.now()-startTs,'OK',true);
+                togglingIds.delete(idKey);
+                if(alive()){
+                    if(!hasPending())q('save-status').textContent='';
+                    renderResults(scrollKeep);
+                }
+            }catch(error){
+                if(isSamePresetActive()){
+                    opRef.enabled=prevEnabled;
+                    if(native?.oai_settings&&native.oai_settings!==opSettings){
+                        native.oai_settings.prompt_order=opSettings.prompt_order;
+                    }
+                    mmPresetSyncNativeToggleDom(idKey,prevEnabled);
+                    try{opManager?.render?.();}catch(_){}
+                }
+                mmLog('presetToggle','preset','failed',error?.message||'');
+                mmPresetToggleLog('toggle',opGen,nextEnabled,Date.now()-startTs,'SAVE_FAILED_ROLLBACK',false);
+                togglingIds.delete(idKey);
+                if(alive()){
+                    paintToggleVisual(toggleBtn,prevEnabled,false);
+                    const msg='开关保存失败，已恢复原状态：'+(error?.message||'未知错误');
+                    q('save-status').textContent=msg;
+                    notify(msg,'error');
+                    renderResults(scrollKeep);
+                }
+            }finally{
+                togglingIds.delete(idKey);
+            }
+        };
         const isStyleEntry=identifier=>Boolean(styleBridge?.isAwmStyleIdentifier?.(identifier));
         const syncDirtyBadge=()=>{
             const saveBtn=q('save'),updateBtn=q('style-update');
@@ -3583,7 +3786,7 @@
                         name.title='点击将所选文风插入到此条目正下方'+(group?'（纳入分组「'+group.name+'」）':'');
                         name.onclick=doInsert;
                         row.onclick=ev=>{
-                            if(ev.target.closest('.awm-preset-style-eject-btn,.awm-preset-style-delete-btn'))return;
+                            if(ev.target.closest('[data-awm-preset-toggle="1"],.awm-preset-style-eject-btn,.awm-preset-style-delete-btn'))return;
                             doInsert(ev);
                         };
                     }else{
@@ -3606,6 +3809,30 @@
                         delBtn.onclick=ev=>{ev.stopPropagation();deleteInsertedEntry(prompt.identifier);};
                         rowActions.append(delBtn);
                         head.append(rowActions);
+                    }
+                    {
+                        const toggleBtn=el('button','awm-preset-entry-toggle');
+                        toggleBtn.type='button';
+                        toggleBtn.setAttribute('role','switch');
+                        toggleBtn.setAttribute('data-awm-preset-toggle','1');
+                        toggleBtn.dataset.entryId=String(prompt.identifier);
+                        toggleBtn.setAttribute('aria-label','切换条目启用状态');
+                        const thumb=el('span','awm-preset-toggle-thumb');
+                        thumb.setAttribute('aria-hidden','true');
+                        toggleBtn.append(thumb);
+                        paintToggleVisual(toggleBtn,Boolean(prompt.searchEnabled),togglingIds.has(String(prompt.identifier)));
+                        for(const evType of ['pointerdown','mousedown','dblclick']){
+                            toggleBtn.addEventListener(evType,ev=>ev.stopPropagation());
+                        }
+                        toggleBtn.addEventListener('keydown',ev=>{
+                            if(ev.key==='Enter'||ev.key===' '){ev.stopPropagation();}
+                        });
+                        toggleBtn.onclick=ev=>{
+                            ev.preventDefault();
+                            ev.stopPropagation();
+                            void toggleEntryEnabled(prompt.identifier,toggleBtn);
+                        };
+                        head.append(toggleBtn);
                     }
                     row.append(head);
                     if(!isInsert){
@@ -3792,7 +4019,12 @@
             if(viewId!==null&&mode==='search')showEntry(viewId,position,false);
             else renderResults(scrollKeep);
         };
-        if(event)context.eventSource?.on?.(event,changed);
+        const onPresetChanged=()=>{
+            presetGen++;
+            lastObservedPresetName=String(currentName()||'');
+            changed();
+        };
+        if(event)context.eventSource?.on?.(event,onPresetChanged);
         hostWindow.addEventListener('awm-preset-styles-changed',changed);
         let editTimer=null;
         const edited=event=>{
@@ -3813,7 +4045,7 @@
             for(const type of ['input','change','click'])root.removeEventListener(type,edited,true);
             for(const type of ['blur','focusout'])root.removeEventListener(type,handoff,true);
             hostWindow.clearTimeout(timer);
-            if(event){const off=context.eventSource?.removeListener||context.eventSource?.off;off?.call(context.eventSource,event,changed);}
+            if(event){const off=context.eventSource?.removeListener||context.eventSource?.off;off?.call(context.eventSource,event,onPresetChanged);}
             dialog.remove();marks=[];
             if(restoreOnClose&&focus?.field.isConnected)mmPresetWithoutBlur(focus,()=>{
                 focus.field.focus({preventScroll:true});
@@ -3823,13 +4055,14 @@
         },{once:true});
         mmPresetWithoutBlur(focus,()=>{dialog.show();mmToolDialogBind(dialog);{const coarse=!!hostWindow.matchMedia?.('(pointer: coarse)')?.matches;if(!coarse&&!(hostWindow.innerWidth<=600))q('search').focus({preventScroll:true});}});
         try{
-            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=15.6')]);
+            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=15.8')]);
             if(!alive())return;
             native=host;readGroups=tools.getPresetPromptGroupState;
             styleBridge=tools.presetStyleBridge||hostWindow.__awmPresetStyleBridge||null;
             await mmPresetVerifySource(native,'preset-dialog-open',styleBridge);
             if(!alive())return;
             ready=true;q('save').disabled=false;
+            syncPresetGen();
             if(styleBridge){
                 const insertTab=dialog.querySelector('[data-mode="insert"]');
                 if(insertTab)insertTab.hidden=false;
@@ -3866,6 +4099,7 @@
     }
     let mmPresetSearchObserver=null;
     function mmPresetSearchWatch() {
+        if(typeof mmPresetToggleDebugState==='function')mmPresetToggleDebugState();
         mmPresetSearchAttach();
         if(mmPresetSearchObserver)return;
         let queued=false;
@@ -4126,7 +4360,7 @@
                 restore.onclick=async()=>{
                     if(busy)return;setBusy(true);status('正在读取备份…');
                     try{
-                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=15.6');
+                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=15.8');
                         if(typeof hostWindow.__awmBackupRestore!=='function')throw Error('备份恢复尚未加载，请重试');
                         const result=await hostWindow.__awmBackupRestore({name:item.name,parentDialog:dialog,readText:async()=>await(await mmBackupFetch('/api/backups/chat/download',{name:item.name})).text()});
                         if(result)status('已恢复为聊天文件：'+(result.name||result.fileName||'新聊天')+'。原备份保留。');else status('已取消恢复');
@@ -4828,7 +5062,7 @@
     }
     function mmExportDiagnostics() {
         mmLog('ui', 'settings', 'export-log');
-        const blob = new Blob([JSON.stringify({ version: '15.6', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
+        const blob = new Blob([JSON.stringify({ version: '15.8', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
         const link = root.createElement('a'); link.href = URL.createObjectURL(blob);
         link.download = mmNextLogName(); link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     }
@@ -7231,7 +7465,7 @@
     }
     async function mmToggleMaskFromLauncher(){
         try{
-            if(typeof hostWindow.__awmMaskToggle!=='function')await import('./vendor/selected-tools.js?v=15.6');
+            if(typeof hostWindow.__awmMaskToggle!=='function')await import('./vendor/selected-tools.js?v=15.8');
             if(typeof hostWindow.__awmMaskToggle!=='function')throw Error('打码功能尚未加载，请重新打开鱼板面');
             await hostWindow.__awmMaskToggle();
         }catch(error){toast(error.message||'打码启动失败','error');}
@@ -8853,20 +9087,20 @@
         mmWatchPersonaTags();
         mmInitInlineEditing();
         mmPresetSearchWatch();
-        import('./vendor/selected-tools.js?v=15.6').then(module=>{module.bindExtraToolsSettings?.();}).catch(error=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败',error));
+        import('./vendor/selected-tools.js?v=15.8').then(module=>{module.bindExtraToolsSettings?.();}).catch(error=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败',error));
         mmInjectExtensionSettings();
         mmBackupIdleInit();
         mmBackupSchedule(true);
-        console.log('[鲜虾鱼板面] V15.6 loaded');
+        console.log('[鲜虾鱼板面] V15.8 loaded');
         try {
             const manifestUrl = new URL('./manifest.json?t=' + Date.now(), import.meta.url);
             fetch(manifestUrl, { credentials: 'same-origin', cache: 'no-store' })
                 .then(res => res.ok ? res.json() : null)
                 .then(data => {
                     const latest = typeof data?.version === 'string' ? data.version.trim() : '';
-                    if (latest && latest !== '15.6' && !hostWindow.__awmVersionHintShown) {
+                    if (latest && latest !== '15.8' && !hostWindow.__awmVersionHintShown) {
                         hostWindow.__awmVersionHintShown = true;
-                        hostWindow.toastr?.info?.(`检测到鲜虾鱼板面已更新至 V${latest}（当前页面缓存为 V15.6），请强刷页面加载最新脚本`, '鲜虾鱼板面', { timeOut: 6000 });
+                        hostWindow.toastr?.info?.(`检测到鲜虾鱼板面已更新至 V${latest}（当前页面缓存为 V15.8），请强刷页面加载最新脚本`, '鲜虾鱼板面', { timeOut: 6000 });
                     }
                 })
                 .catch(() => {});
