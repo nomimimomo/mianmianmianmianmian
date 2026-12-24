@@ -7512,7 +7512,7 @@
         if (root.getElementById('awm-launcher-v54')) return;
         mmCreateLauncher.cleanup?.();
         const button = root.createElement('button'); button.id = 'awm-launcher-v54'; button.type = 'button';
-        button.title = '点击打开鱼板面，按住 1 秒松手打码，按住 2 秒打开秘方橱窗'; button.setAttribute('aria-label', button.title);button.dataset.awmLauncher='';button.setAttribute('aria-pressed','false');
+        button.title = '鲜虾鱼板面'; button.setAttribute('aria-label', button.title);button.dataset.awmLauncher='';button.setAttribute('aria-pressed','false');
         button.style.cssText = 'position:fixed;z-index:2147483000;right:18px;bottom:95px;padding:0;border:0;background:transparent;box-shadow:none;cursor:grab;touch-action:none;overflow:visible;display:block';
         const picture = root.createElement('img'); picture.src = hostWindow.__awmMaskIcons?.[0]||MM_LAUNCHER_IMAGE; picture.alt = ''; picture.draggable = false;
         picture.style.cssText = 'width:100%;height:100%;object-fit:contain;pointer-events:none'; button.appendChild(picture);
@@ -7558,9 +7558,21 @@
             mmCreateLauncher.cleanup = null;
             launcherLog('destroy');
         };
+        function showHint(text) {
+            if (!hint) {
+                hint = root.createElement('span');
+                hint.className = 'awm-launcher-hint';
+                hint.setAttribute('role', 'status');
+                hint.style.cssText = 'position:fixed;top:12%;left:50%;transform:translateX(-50%);z-index:2147483001;pointer-events:none;background:#333;color:white;padding:6px 12px;border-radius:8px;width:max-content;max-width:90vw';
+                root.body.appendChild(hint);
+            }
+            hint.textContent = text;
+        }
         async function showCombos(p) {
             p.menu = true;
-            clearHold();
+            hostWindow.clearTimeout(timer);
+            if (press === p) showHint('苹果糖');
+            else clearHold();
             try {
                 if (typeof hostWindow.__awmOpenComboShowcase !== 'function') {
                     launcherLog('lazy-start');
@@ -7590,17 +7602,12 @@
             if (press !== p || p.moved || p.menu) return;
             if (root.hidden || button.hidden || !button.isConnected) return cancel();
             const ms = elapsed(p);
-            if (ms >= 2000) return showCombos(p);
-            if (ms >= 1000 && !p.hinted) {
+            if (ms >= 1000) return showCombos(p);
+            if (ms >= 350 && !p.hinted) {
                 p.hinted = true;
-                hint = root.createElement('span');
-                hint.className = 'awm-launcher-hint';
-                hint.setAttribute('role', 'status');
-                hint.textContent = '松手打码，继续按到 2 秒打开秘方橱窗';
-                hint.style.cssText = 'position:fixed;top:12%;left:50%;transform:translateX(-50%);z-index:2147483001;pointer-events:none;background:#333;color:white;padding:6px 12px;border-radius:8px;width:max-content;max-width:90vw';
-                root.body.appendChild(hint);
+                showHint('打码');
             }
-            timer = hostWindow.setTimeout(() => advance(p), (p.hinted ? 2000 : 1000) - ms);
+            timer = hostWindow.setTimeout(() => advance(p), (p.hinted ? 1000 : 350) - ms);
         }
         listen(root, 'pointerdown', e => {
             if (!press || e.pointerId !== press.id) cancel();
@@ -7635,8 +7642,8 @@
             if (p.menu) return;
             if (p.moved) {
                 try { hostWindow.localStorage.setItem(MM_LAUNCHER_KEY + '.position', JSON.stringify({ x: button.offsetLeft, y: button.offsetTop })); } catch (_) {}
-            } else if (ms >= 2000) showCombos(p);
-            else if (ms >= 1000) void mmToggleMaskFromLauncher(() => valid(p));
+            } else if (ms >= 1000) showCombos(p);
+            else if (ms >= 350) void mmToggleMaskFromLauncher(() => valid(p));
             else { launcherLog('panel'); open(); }
         });
         for (const type of ['pointercancel', 'lostpointercapture']) {
