@@ -633,9 +633,15 @@ dialog#awm-swipe-manager .awm-fav-batch{gap:6px}
   linear-gradient(var(--SmartThemeBlurTintColor,#f7f4ed),var(--SmartThemeBlurTintColor,#f7f4ed)),
   linear-gradient(color-mix(in srgb,var(--SmartThemeQuoteColor,#7e9e79) 10%,transparent),color-mix(in srgb,var(--SmartThemeQuoteColor,#7e9e79) 10%,transparent));
  box-shadow:6px 0 12px -4px var(--SmartThemeShadowColor,rgba(0,0,0,.26)),1px 0 0 0 color-mix(in srgb,var(--SmartThemeBorderColor,#bbb) 75%,transparent);
- touch-action:manipulation;
  -webkit-tap-highlight-color:transparent;
  transition:border-color .16s ease,box-shadow .16s ease,opacity .16s ease;
+}
+#awm-qr-regen-btn,
+.awm-qr-regen-btn{
+ touch-action:none;
+ user-select:none;
+ -webkit-user-select:none;
+ -webkit-touch-callout:none;
 }
 #awm-qr-regen-btn:not(:disabled):not(.disabled):hover{
  border-color:var(--SmartThemeQuoteColor,#7e9e79);
