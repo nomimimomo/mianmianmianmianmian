@@ -2325,8 +2325,34 @@
         const primary=root.createElement('div');primary.className='awm-settings-primary';
         while(main.firstChild)primary.append(main.firstChild);
         main.append(primary);
-        main.insertAdjacentHTML('beforeend', "<div class=\"awm-extra-tools-settings\" data-awm-extra-tools-slot></div>");
+        main.insertAdjacentHTML('beforeend', `<div class="awm-settings-secondary">
+          <section class="awm-extension-card awm-feature-switches"><div class="awm-feature-position-row awm-inline-mode-row"><label class="awm-extension-toggle checkbox_label"><input id="awmPanelInlineEditEnabled" data-awm-inline-edit type="checkbox" checked><span>正文编辑</span></label><select id="awmPanelInlineSaveMode" data-awm-inline-mode aria-label="正文保存模式"><option value="each">逐段保存</option><option value="batch">集中保存</option></select></div></section>
+          <section class="awm-extension-card awm-auto-reroll-settings" aria-label="自动重 R">
+          <label class="awm-extension-toggle checkbox_label"><input id="awmPanelAutoRerollEnabled" type="checkbox" data-awm-reroll="enabled"><span>自动重 R</span></label>
+          <div class="awm-auto-reroll-options">
+            <div class="awm-auto-reroll-params">
+              <label>等待秒数 <input class="text_pole" type="number" min="0" max="300" value="5" data-awm-reroll="delaySeconds" aria-label="自动重 R 等待秒数"></label>
+              <label>连续上限 <input class="text_pole" type="number" min="1" max="50" value="5" data-awm-reroll="maxRetries" aria-label="自动重 R 连续上限"></label>
+            </div>
+            <div class="awm-auto-reroll-conditions">
+              <label class="checkbox_label"><input type="checkbox" checked data-awm-reroll="onEmpty">空回复</label>
+              <label class="checkbox_label"><input type="checkbox" checked data-awm-reroll="onError">接口或网络错误</label>
+              <label class="checkbox_label"><input type="checkbox" data-awm-reroll="onNoThinking">无思维链</label>
+              <label class="checkbox_label"><input type="checkbox" data-awm-reroll="onEnglishThinking">英文思维链</label>
+            </div>
+            <div class="awm-auto-reroll-tag">
+              <label class="checkbox_label"><input type="checkbox" data-awm-reroll="onMissingCloseTag"><span>缺少闭合标签</span></label>
+              <input class="text_pole" type="text" data-awm-reroll="missingCloseTagName" placeholder="如 sidestory" aria-label="自动重 R 缺少闭合标签名">
+            </div>
+            <div class="awm-auto-reroll-tag-hint" data-awm-reroll-hint="missingCloseTagName" hidden></div>
+          </div>
+        </section>
+          <div class="awm-extra-tools-settings" data-awm-extra-tools-slot></div>
+          <section class="awm-extension-card awm-quick-entries-card" aria-label="功能入口" hidden><div class="awm-quick-entries-grid"></div></section>
+        </div>`);
         main.classList.add('awm-panel-settings');
+        bindInlineSettings(main);
+        mmSyncQuickEntries();
         hostWindow.__awmBindExtraToolsSettings?.();
         awmLayoutBindSettings(main);
         bindDataSettings(main);
@@ -4069,7 +4095,7 @@
         },{once:true});
         mmPresetWithoutBlur(focus,()=>{dialog.show();mmToolDialogBind(dialog);{const coarse=!!hostWindow.matchMedia?.('(pointer: coarse)')?.matches;if(!coarse&&!(hostWindow.innerWidth<=600))q('search').focus({preventScroll:true});}});
         try{
-            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=17.4')]);
+            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=17.5')]);
             if(!alive())return;
             native=host;readGroups=tools.getPresetPromptGroupState;
             styleBridge=tools.presetStyleBridge||hostWindow.__awmPresetStyleBridge||null;
@@ -4385,7 +4411,7 @@
                 restore.onclick=async()=>{
                     if(busy)return;setBusy(true);status('正在读取备份…');
                     try{
-                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=17.4');
+                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=17.5');
                         if(typeof hostWindow.__awmBackupRestore!=='function')throw Error('备份恢复尚未加载，请重试');
                         const result=await hostWindow.__awmBackupRestore({name:item.name,parentDialog:dialog,readText:async()=>await(await mmBackupFetch('/api/backups/chat/download',{name:item.name})).text()});
                         if(result)status('已恢复为聊天文件：'+(result.name||result.fileName||'新聊天')+'。原备份保留。');else status('已取消恢复');
@@ -4606,8 +4632,7 @@
         try {
             const account=hostWindow.SillyTavern?.getContext?.()?.accountStorage;
             const stored=JSON.parse(account?.getItem?.(MM_FEATURE_KEY)||hostWindow.localStorage.getItem(MM_FEATURE_KEY)||'{}');
-            // Built-in inline selection editing is an always-on basic feature regardless of legacy saved toggle.
-            return {editor:true,styles:true,search:true,...stored,inlineEdit:true};
+            return {editor:true,styles:true,search:true,inlineEdit:true,...stored};
         } catch (_) { return {editor:true,styles:true,search:true,inlineEdit:true}; }
     }
     function mmPageEnabled(page) {
@@ -4619,18 +4644,69 @@
         if(panel&&panel.style.display!=='none'&&!mmPageEnabled(awmCurrentPage))render('settings');
         if(!mmFeatures().search)root.getElementById('awmPresetSearchDialog')?.close();
         mmPresetSearchAttach();
+        mmSyncInlineSettings();
         hostWindow.__awmInlineFeatureSync?.();
     }
     function mmFeatureSet(key,enabled) {
         if(mmWriteLocked()||mmRuntime.loadWaiters.char||mmRuntime.loadWaiters.user)throw Error('请等待当前操作完成');
-        if(key==='inlineEdit')return;
-        if(key==='inlineSaveMode'&&hostWindow.__awmInlineHasPending?.())throw Error('请先保存或撤销本轮正文修改');
-        const value=JSON.stringify({...mmFeatures(),[key]:key==='inlineSaveMode'?(enabled==='batch'?'batch':'each'):!!enabled,inlineEdit:true});
+        if((key==='inlineEdit'&&!enabled||key==='inlineSaveMode')&&hostWindow.__awmInlineHasPending?.()){
+            mmLog('inlineEdit','settings','blocked');
+            throw Error('请先完成保存或撤销正文修改');
+        }
+        const value=JSON.stringify({...mmFeatures(),[key]:key==='inlineSaveMode'?(enabled==='batch'?'batch':'each'):!!enabled});
         const ctx=hostWindow.SillyTavern?.getContext?.();
         if(ctx?.accountStorage?.setItem){mmOwnedStorage(ctx.accountStorage,MM_FEATURE_KEY,value);ctx.saveSettingsDebounced?.();}
         else hostWindow.localStorage.setItem(MM_FEATURE_KEY,value);
         mmFeatureApply();
         hostWindow.__awmBindExtraToolsSettings?.();
+    }
+    function mmSyncInlineSettings(){
+        const {inlineEdit,inlineSaveMode}=mmFeatures();
+        for(const input of root.querySelectorAll('[data-awm-inline-edit]'))input.checked=inlineEdit;
+        for(const mode of root.querySelectorAll('[data-awm-inline-mode]')){
+            mode.value=inlineSaveMode==='batch'?'batch':'each';
+            mode.disabled=!inlineEdit;
+        }
+    }
+    function bindInlineSettings(main){
+        const input=main.querySelector('[data-awm-inline-edit]'),mode=main.querySelector('[data-awm-inline-mode]');
+        const change=(key,value)=>{
+            try{mmFeatureSet(key,value);}
+            catch(error){mmSyncInlineSettings();toast(error.message,'warning');}
+        };
+        if(input)input.onchange=()=>change('inlineEdit',input.checked);
+        if(mode)mode.onchange=()=>change('inlineSaveMode',mode.value);
+        mmSyncInlineSettings();
+    }
+
+    // 两个工具只向抽屉注册一次，主面板沿用原按钮的点击处理。
+    let mmQuickObserver;
+    function mmSyncQuickEntries(){
+        const source=root.getElementById('awmQuickEntries');
+        if(!source)return;
+        const buttons=[...source.querySelectorAll(':scope > button')].filter(b=>
+            !b.hidden&&b.getAttribute('aria-hidden')!=='true'&&hostWindow.getComputedStyle(b).display!=='none'&&b.style.visibility!=='hidden');
+        const mirror=root.querySelector('#awmMain .awm-quick-entries-grid');
+        if(mirror)mirror.replaceChildren(...buttons.map(button=>{
+            const copy=root.createElement('button');
+            copy.type='button';copy.className='menu_button';copy.textContent=button.textContent;
+            copy.title=button.title;copy.disabled=button.disabled;copy.onclick=()=>button.click();
+            return copy;
+        }));
+        for(const grid of [source,mirror]){
+            if(!grid)continue;
+            grid.dataset.visibleCount=String(buttons.length);
+            grid.parentElement.hidden=!buttons.length;
+        }
+    }
+    function mmObserveQuickEntries(main){
+        mmQuickObserver?.disconnect();
+        const grid=main.querySelector('#awmQuickEntries');
+        if(!grid)return;
+        mmQuickObserver=new hostWindow.MutationObserver(mmSyncQuickEntries);
+        mmQuickObserver.observe(grid,{childList:true,subtree:true,characterData:true,attributes:true,
+            attributeFilter:['hidden','style','class','disabled','aria-hidden','title']});
+        mmSyncQuickEntries();
     }
     function bindExtensionSettings(main) {
         mmFeatureLayoutBind(main);
@@ -4638,10 +4714,8 @@
             const input=main.querySelector('#'+id);if(!input)continue;input.checked=mmFeatures()[key];
             input.onchange=()=>{try{mmFeatureSet(key,input.checked);}catch(error){input.checked=mmFeatures()[key];toast(error.message,'warning');}};
         }
-        const legacyInlineToggle=main.querySelector('#awmInlineEditEnabled');
-        if(legacyInlineToggle){legacyInlineToggle.checked=true;legacyInlineToggle.closest('label')?.setAttribute('hidden','');}
-        const mode=main.querySelector('#awmInlineSaveMode');
-        if(mode){mode.value=mmFeatures().inlineSaveMode||'each';mode.onchange=()=>{try{mmFeatureSet('inlineSaveMode',mode.value);}catch(error){mode.value=mmFeatures().inlineSaveMode||'each';toast(error.message,'warning');}};}
+        bindInlineSettings(main);
+        mmObserveQuickEntries(main);
         const launcherToggle=main.querySelector('#awmLauncherVisible');
         launcherToggle.checked=mmLauncherVisible();
         launcherToggle.onchange=()=>{try{mmSetLauncherVisible(launcherToggle.checked);}catch(error){launcherToggle.checked=mmLauncherVisible();toast(error.message,'warning');}};
@@ -5034,8 +5108,8 @@
     const MM_STORAGE_CHOICE = ID + '_storage_choice_v1';
     const MM_LOCAL_KEY = ID + '_all_data_v2';
     const MM_EDITOR_ASSET_PATHS = {
-        editor: './vendor/mm-editor.html?v=17.4',
-        user: './vendor/mm-user.html?v=17.4',
+        editor: './vendor/mm-editor.html?v=17.5',
+        user: './vendor/mm-user.html?v=17.5',
     };
     const mmEditorHtmlCache = { editor: '', user: '' };
     const mmEditorHtmlInflight = { editor: null, user: null };
@@ -5133,7 +5207,7 @@
     }
     function mmExportDiagnostics() {
         mmLog('ui', 'settings', 'export-log');
-        const blob = new Blob([JSON.stringify({ version: '17.4', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
+        const blob = new Blob([JSON.stringify({ version: '17.5', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
         const link = root.createElement('a'); link.href = URL.createObjectURL(blob);
         link.download = mmNextLogName(); link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     }
@@ -6592,7 +6666,7 @@
         if (!box) return;
         const state = mmPendingEditors[mmRuntime.active];
         box.replaceChildren();
-        if (!state?.editor?.isConnected) return;
+        if (!state?.editor?.isConnected || state.editor.hidden) return;
         const hidden = mmDismissedTags.get(state.editor) || new Set();
         for (const item of mmUnclosedTags(state.editor.value)) {
             const key = item.name + ':' + item.at;
@@ -6604,8 +6678,16 @@
             let timer = null;
             button.addEventListener('click', event => {
                 if (event.detail > 1) { clearTimeout(timer); return; }
-                if (event.detail === 0) { mmInsertPendingTag(state, button.textContent); return; }
-                timer = setTimeout(() => mmInsertPendingTag(state, button.textContent), 450);
+                const editor = state.editor;
+                const start = editor.selectionStart, end = editor.selectionEnd, value = editor.value;
+                const insert = () => {
+                    if (!button.isConnected || mmPendingEditors[mmRuntime.active]?.editor !== editor ||
+                        editor.value !== value || editor.selectionStart !== start || editor.selectionEnd !== end ||
+                        mmRuntime.expandState || editor.ownerDocument.activeElement !== editor && root.activeElement !== button) return;
+                    mmInsertPendingTag(state, button.textContent);
+                };
+                if (event.detail === 0) insert();
+                else timer = setTimeout(insert, 450);
             });
             button.addEventListener('dblclick', event => {
                 event.preventDefault();
@@ -6618,13 +6700,13 @@
     }
     function mmInsertPendingTag(state, tag) {
         const editor = state.editor;
-        if (!editor?.isConnected) return;
-        const start = Math.min(state.start ?? editor.value.length, editor.value.length);
-        const end = Math.min(state.end ?? start, editor.value.length);
-        editor.focus(); editor.setRangeText(tag, start, end, 'end');
-        state.start = state.end = start + tag.length;
+        if (!editor?.isConnected || editor.hidden || editor.disabled || editor.readOnly ||
+            !editor.getClientRects().length || editor.ownerDocument.defaultView.editorComposing?.()) return;
+        const start = editor.selectionStart, end = editor.selectionEnd;
+        editor.focus({ preventScroll: true });
+        editor.ownerDocument.defaultView.__mmBeforeEdit?.(editor);
+        editor.setRangeText(tag, start, end, 'end');
         editor.dispatchEvent(new editor.ownerDocument.defaultView.Event('input', { bubbles: true }));
-        mmRenderPendingTags();
     }
     function mmSyncFrameTheme(side) {
         const frame = mmFrame(side);
@@ -6813,7 +6895,7 @@
         const capture=(editor,event)=>{
             if(disposed||composing||event?.isComposing||!editor?.matches?.('textarea'))return;
             const previous = mmPendingEditors[side];
-            mmPendingEditors[side] = { editor, start: editor.selectionStart, end: editor.selectionEnd };
+            mmPendingEditors[side] = { editor };
             hostWindow.clearTimeout(timer);
             const changedEditor=previous?.editor!==editor||(event?.type==='focusin'&&mmRuntime.active!==side);
             const render=()=>{
@@ -7124,13 +7206,14 @@
         let overlay = panel.querySelector('#awmMmExpand');
         if (!overlay) {
             overlay = root.createElement('div'); overlay.id = 'awmMmExpand';
-            overlay.innerHTML = '<div class="awm-mm-expand-top"><strong data-mm-expand-title></strong><button class="awm-btn" data-mm-expand-close type="button">完成</button></div><div class="awm-mm-expand-tools"></div><div class="awm-mm-expand-find" hidden><input class="awm-input" placeholder="查找当前文本框"><input class="awm-input" placeholder="替换为"><button class="awm-btn" type="button">全部替换</button></div><textarea class="awm-mm-expand-input" spellcheck="false"></textarea>';
+            overlay.innerHTML = '<div class="awm-mm-expand-top"><strong data-mm-expand-title></strong><div class="awm-mm-history"><button class="awm-btn" type="button" data-mm-history="undo">撤销</button><button class="awm-btn" type="button" data-mm-history="redo">重做</button></div><button class="awm-btn" data-mm-expand-close type="button">完成</button></div><div class="awm-mm-expand-tools"></div><div class="awm-mm-expand-find" hidden><input class="awm-input" placeholder="查找当前文本框"><input class="awm-input" placeholder="替换为"><button class="awm-btn" type="button">全部替换</button></div><textarea class="awm-mm-expand-input" spellcheck="false"></textarea>';
             panel.appendChild(overlay);
         }
         const title = field.closest('.field')?.querySelector('label')?.textContent?.trim() || field.getAttribute('placeholder') || (side === 'char' ? 'Char' : 'User');
         overlay.querySelector('[data-mm-expand-title]').textContent = title;
         const area = overlay.querySelector('textarea');
         area.value = field.value;
+        area.setSelectionRange?.(field.selectionStart, field.selectionEnd, field.selectionDirection);
         const tools = overlay.querySelector('.awm-mm-expand-tools');
         tools.replaceChildren();
         const targetKey = mmDraftKey(side, mmRuntime.target[side]);
@@ -7152,6 +7235,7 @@
             if (!force && composing) return false;
             if (field.value !== area.value) {
                 field.value = area.value;
+                field.setSelectionRange?.(area.selectionStart, area.selectionEnd, area.selectionDirection);
                 const Ev = field.ownerDocument?.defaultView?.Event || hostWindow.Event || Event;
                 field.dispatchEvent(new Ev('input', { bubbles: true }));
             }
@@ -7170,12 +7254,33 @@
                 brushTimer = 0;
                 if (!brushOn || closed || composing || mmRuntime.expandState !== state) return;
                 const line = prefixAt(area.selectionStart);
+                checkpoint();
                 area.setRangeText(brushPrefix,line.start,line.start+line.prefix.length,'preserve');
                 const Ev = area.ownerDocument?.defaultView?.Event || hostWindow.Event || Event;
                 area.dispatchEvent(new Ev('input',{bubbles:true}));
             }, 0);
         };
-        const onCompStart = () => { composing = true; };
+        const checkpoint = type => {
+            if (!composing && canSync()) return frame.contentWindow?.__mmBeforeEdit?.(field, area, type);
+        };
+        const step = forward => {
+            if (!composing && canSync()) frame.contentWindow?.__mmStepHistory?.(forward, field, area);
+        };
+        const historyButtons = overlay.querySelectorAll('[data-mm-history]');
+        historyButtons.forEach(button => {
+            button.onmousedown = event => event.preventDefault();
+            button.onclick = () => step(button.dataset.mmHistory === 'redo');
+        });
+        area.onbeforeinput = event => { if (!event.isComposing) checkpoint(event.inputType); };
+        area.onkeydown = event => {
+            if (!(event.ctrlKey || event.metaKey) || event.isComposing || composing || event.keyCode === 229) return;
+            const key = event.key.toLowerCase();
+            if (key === 'z' || key === 'y') {
+                event.preventDefault(); event.stopPropagation();
+                step(key === 'y' || event.shiftKey);
+            }
+        };
+        const onCompStart = () => { checkpoint(); composing = true; };
         const onCompEnd = () => { composing = false; sync(); };
         area.addEventListener('compositionstart', onCompStart);
         area.addEventListener('compositionend', onCompEnd);
@@ -7183,9 +7288,29 @@
         const sourceTools = panel.querySelector('#awmMian .awm-mm-tools');
         sourceTools?.querySelectorAll('button').forEach(original => {
             const copy = original.cloneNode(true);
+            if (original.closest('[data-mm-pending-tags]')) copy.dataset.mmClosing = original.textContent;
+            copy.onmousedown = e => e.preventDefault();
             copy.onclick = () => {
                 if (closed || mmRuntime.expandState !== state) return;
+                if (composing || !canSync()) return;
                 const command = original.dataset.mmTool;
+                const finishEdit = command !== 'brush' && command !== 'toggleFind' ? checkpoint() : null;
+                if (command === 'pair' || copy.dataset.mmClosing) {
+                    const start = area.selectionStart, end = area.selectionEnd;
+                    const { open, close } = original.dataset;
+                    const text = copy.dataset.mmClosing || open + area.value.slice(start, end) + close;
+                    area.focus({ preventScroll: true });
+                    area.setSelectionRange(start, end);
+                    // Chromium 的原生编辑事务保留放大框撤销栈。
+                    if (!root.execCommand?.('insertText', false, text)) {
+                        area.setRangeText(text, start, end, 'end');
+                        area.dispatchEvent(new hostWindow.Event('input', { bubbles: true }));
+                    }
+                    if (command === 'pair') area.setSelectionRange(start + open.length, end + open.length);
+                    else copy.remove();
+                    finishEdit?.();
+                    return;
+                }
                 if (command === 'brush') {
                     brushOn = !brushOn;
                     if (brushOn) brushPrefix = prefixAt(area.selectionStart).prefix;
@@ -7219,7 +7344,7 @@
         queryInput.value = '';
         replacement.value = '';
         queryInput.oninput = () => { if (closed) return; const index = area.value.indexOf(queryInput.value); if (queryInput.value && index >= 0) area.setSelectionRange(index, index + queryInput.value.length); };
-        findBtn.onclick = () => { if (closed || !queryInput.value) return; area.value = area.value.split(queryInput.value).join(replacement.value); sync(true); area.focus({ preventScroll: true }); };
+        findBtn.onclick = () => { if (closed || composing || !queryInput.value) return; checkpoint(); area.value = area.value.split(queryInput.value).join(replacement.value); sync(true); area.focus({ preventScroll: true }); };
         const cleanup = (removeOverlay = false) => {
             if (closed) return;
             closed = true;
@@ -7232,6 +7357,8 @@
             area.removeEventListener('compositionend', onCompEnd);
             area.oninput = null;
             area.onpointerup = null;
+            area.onbeforeinput = area.onkeydown = null;
+            historyButtons.forEach(button => { button.onclick = button.onmousedown = null; });
             queryInput.oninput = null;
             findBtn.onclick = null;
             closeBtn.onclick = null;
@@ -7284,6 +7411,10 @@
         const stillValid = Boolean(canSync());
         let committed = false;
         if (commit && stillValid) committed = Boolean(sync(true));
+        if (committed && restoreFocus) {
+            const area = overlay.querySelector('textarea');
+            field.setSelectionRange?.(area.selectionStart, area.selectionEnd, area.selectionDirection);
+        }
         cleanup(remove);
         if (restoreFocus && stillValid && field?.isConnected) {
             try { field.focus({ preventScroll: true }); }
@@ -7296,7 +7427,7 @@
         if (root.getElementById('awm-mian-style-v42')) return;
         const style = root.createElement('style');
         style.id = 'awm-mian-style-v42';
-        style.textContent = "\n/* 面面主界面：继承鲜虾鱼板面主题，弹窗相对于面板而非整个酒馆 */\n.awm-inject-section{min-width:0;padding:0;border:0;background:transparent}.awm-inject-section>#awmInjectSettings{display:grid;gap:8px;min-width:0;margin-top:8px}.awm-inject-section>#awmInjectSettings>.awm-card{margin:0;min-width:0}.awm-inject-section .awm-toolbar{flex-wrap:wrap}\n#awmMian{display:flex;flex-direction:column;height:100%;min-height:0;width:100%;overflow:hidden}\n.awm-mm-tools{display:flex;gap:4px;overflow-x:auto;flex:none;padding:4px 0 8px;scrollbar-width:thin}\n.awm-mm-tools .awm-btn{white-space:nowrap;flex:none}\n.awm-mm-find{display:flex;gap:4px;flex:none;padding:4px 0 8px}.awm-mm-find[hidden]{display:none}.awm-mm-find .awm-input{min-width:0}.awm-mm-find .awm-btn{flex:none}.awm-mm-mark{background:#f5ca68;color:#25211a;border-radius:2px}.awm-mm-style-replace{display:flex;gap:4px;margin:4px 0 8px}.awm-mm-style-replace .awm-input{min-width:0}.awm-mm-style-replace .awm-btn{flex:none}\n.awm-mm-tabs{display:none;gap:4px;padding-bottom:4px}.awm-mm-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;flex:1;min-height:0}\n.awm-mm-pane{display:flex;flex-direction:column;min-width:0;min-height:0;border:1px solid var(--SmartThemeBorderColor);border-radius:var(--mainBorderRadius,7px);overflow:hidden}\n.awm-mm-pane-head{display:flex;align-items:center;gap:4px;padding:4px;flex-wrap:wrap;border-bottom:1px solid var(--SmartThemeBorderColor)}\n.awm-mm-pane-head strong{font-size:.9em;overflow:hidden;text-overflow:ellipsis;max-width:100%}.awm-mm-pane-head .awm-input{flex:1 1 100%;width:100%;padding:4px}\n.awm-mm-pane-head .awm-btn{flex:1;padding:4px 4px;white-space:nowrap}.awm-mm-pane iframe{width:100%;flex:1;min-height:0;border:0;background:var(--SmartThemeBlurTintColor)}\n#awmMianConfirm{position:absolute;inset:0;z-index:40;align-items:center;justify-content:center;background:rgba(0,0,0,.45);padding:16px}\n.awm-mm-dialog{width:min(360px,100%);padding:16px;background:var(--SmartThemeBlurTintColor);color:var(--SmartThemeBodyColor);border:1px solid var(--SmartThemeBorderColor);border-radius:var(--mainBorderRadius,9px);box-shadow:0 8px 30px rgba(0,0,0,.3)}\n.awm-mm-dialog p{white-space:pre-wrap;overflow-wrap:anywhere}.awm-mm-dialog>div{display:flex;justify-content:flex-end;gap:8px}\n@media(max-width:600px){.awm-mm-tabs{display:flex}.awm-mm-tabs .awm-btn{flex:1}.awm-mm-grid{display:block}.awm-mm-pane{height:100%}#awmMian[data-active=\"char\"] [data-mm-pane=\"user\"],#awmMian[data-active=\"user\"] [data-mm-pane=\"char\"]{display:none}}\n\n/* V4.3: main navigation shares the title row; settings fits the panel width. */\n#awm-panel-v03 .awm-head{gap:8px;padding-inline:var(--awm-page-pad,24px)}\n#awm-panel-v03 .awm-title{white-space:nowrap;flex:none}\n#awm-panel-v03 .awm-head-nav{display:flex;align-items:center;justify-content:flex-end;min-width:0;flex:1;gap:4px}\n#awm-panel-v03 .awm-head-nav .awm-tabs{display:flex;gap:4px;border:0;padding:0;min-width:0;flex-wrap:wrap;justify-content:flex-end}\n#awm-panel-v03 .awm-head-nav .awm-tab{white-space:nowrap;padding:4px 8px}\n#awm-panel-v03 .awm-head-nav #awmClose{flex:none}\n#awm-panel-v03 .awm-main{height:calc(100% - 44px)}\n#awm-panel-v03:has(#awmStorageMode) .awm-form,#awm-panel-v03:has(#awmStorageMode) .awm-card{max-width:100%;min-width:0;overflow-wrap:anywhere}\n#awm-panel-v03:has(#awmStorageMode) .awm-toolbar{flex-wrap:wrap;overflow-x:visible}\n#awm-panel-v03:has(#awmStorageMode) .awm-toolbar>*{max-width:100%;min-width:0}\n#awm-panel-v03:has(#awmStorageMode) #awmStorageMode{max-width:100%;min-width:0}\n.awm-mm-data-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.awm-mm-data-actions .awm-btn{flex:1;min-width:85px}\n.awm-mm-select{position:relative;display:flex;flex:1 1 auto;min-width:0}.awm-mm-select>.awm-input{flex:1;min-width:0;width:100%;padding:4px}.awm-mm-select>[data-mm-picker]{flex:none;padding:4px 8px}\n.awm-mm-choices{position:absolute;left:0;right:0;top:100%;max-height:min(230px,40dvh);overflow-y:auto;z-index:10;background:var(--SmartThemeBlurTintColor);color:var(--SmartThemeBodyColor);border:1px solid var(--SmartThemeBorderColor);border-radius:var(--mainBorderRadius,7px);box-shadow:0 5px 20px #0003;padding:4px}\n.awm-mm-choices[hidden]{display:none}.awm-mm-choice{display:block;width:100%;text-align:left;border:0;background:transparent;color:inherit;padding:8px 8px;overflow-wrap:anywhere}.awm-mm-choice:hover{background:var(--SmartThemeQuoteColor)}\n.awm-mm-tools{scrollbar-width:none;-webkit-overflow-scrolling:touch;padding-bottom:4px}.awm-mm-tools::-webkit-scrollbar{display:none}\n.awm-mm-pane-head .awm-mm-select .awm-input{flex:1;width:auto}\n#awmMmExpand{position:absolute;z-index:35;inset:0;display:none;flex-direction:column;gap:4px;padding:8px;background:var(--SmartThemeBlurTintColor);color:var(--SmartThemeBodyColor)}\n.awm-mm-expand-top{display:flex;align-items:center;gap:8px}.awm-mm-expand-top strong{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.awm-mm-expand-tools{display:flex;overflow-x:auto;scrollbar-width:none;gap:4px;flex:none}.awm-mm-expand-tools::-webkit-scrollbar{display:none}.awm-mm-expand-tools .awm-btn{flex:none;white-space:nowrap}\n.awm-mm-expand-find{display:flex;gap:4px}.awm-mm-expand-find[hidden]{display:none}.awm-mm-expand-find input{min-width:0;flex:1}.awm-mm-expand-find button{flex:none}\n.awm-mm-expand-input{width:100%;flex:1;min-height:0;border:1px solid var(--SmartThemeBorderColor);background:var(--SmartThemeBlurTintColor);color:var(--SmartThemeBodyColor);border-radius:var(--mainBorderRadius,7px);padding:12px;font:inherit;line-height:1.55;resize:none;outline:none}\n@media(max-width:600px){#awm-panel-v03 .awm-title{font-size:.86em}#awm-panel-v03 .awm-head-nav .awm-tab{padding:4px 4px;font-size:.78em}#awm-panel-v03 .awm-main{padding:8px var(--awm-page-pad,16px)}#awm-panel-v03 .awm-head{gap:4px;padding-inline:var(--awm-page-pad,16px)}.awm-mm-tabs{display:none}.awm-mm-pane-head{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,minmax(0,auto));padding:4px;gap:4px}.awm-mm-pane-head strong{grid-column:1;white-space:nowrap;max-width:100%}.awm-mm-pane-head .awm-mm-select{grid-column:2/5}.awm-mm-pane-head>.awm-btn{grid-row:2;padding:4px 4px;min-width:0}.awm-mm-pane-head>[data-mm-save]{grid-column:1/3}.awm-mm-pane-head>[data-mm-overwrite]{grid-column:3}.awm-mm-pane-head>[data-mm-new]{grid-column:4}#awm-panel-v03:has(#awmStorageMode) .awm-card>div[style*=\"justify-content:space-between\"]{flex-wrap:wrap}#awm-panel-v03:has(#awmStorageMode) .awm-form{overflow-x:hidden}}\n";
+        style.textContent = "\n/* 面面主界面：继承鲜虾鱼板面主题，弹窗相对于面板而非整个酒馆 */\n.awm-inject-section{min-width:0;padding:0;border:0;background:transparent}.awm-inject-section>#awmInjectSettings{display:grid;gap:8px;min-width:0;margin-top:8px}.awm-inject-section>#awmInjectSettings>.awm-card{margin:0;min-width:0}.awm-inject-section .awm-toolbar{flex-wrap:wrap}\n#awmMian{display:flex;flex-direction:column;height:100%;min-height:0;width:100%;overflow:hidden}\n.awm-mm-tools{display:flex;gap:4px;overflow-x:auto;flex:none;padding:4px 0 8px;scrollbar-width:thin}\n.awm-mm-tools .awm-btn{white-space:nowrap;flex:none}\n.awm-mm-find{display:flex;gap:4px;flex:none;padding:4px 0 8px}.awm-mm-find[hidden]{display:none}.awm-mm-find .awm-input{min-width:0}.awm-mm-find .awm-btn{flex:none}.awm-mm-mark{background:#f5ca68;color:#25211a;border-radius:2px}.awm-mm-style-replace{display:flex;gap:4px;margin:4px 0 8px}.awm-mm-style-replace .awm-input{min-width:0}.awm-mm-style-replace .awm-btn{flex:none}\n.awm-mm-tabs{display:none;gap:4px;padding-bottom:4px}.awm-mm-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;flex:1;min-height:0}\n.awm-mm-pane{display:flex;flex-direction:column;min-width:0;min-height:0;border:1px solid var(--SmartThemeBorderColor);border-radius:var(--mainBorderRadius,7px);overflow:hidden}\n.awm-mm-pane-head{display:flex;align-items:center;gap:4px;padding:4px;flex-wrap:wrap;border-bottom:1px solid var(--SmartThemeBorderColor)}\n.awm-mm-pane-head strong{font-size:.9em;overflow:hidden;text-overflow:ellipsis;max-width:100%}.awm-mm-pane-head .awm-input{flex:1 1 100%;width:100%;padding:4px}\n.awm-mm-pane-head .awm-btn{flex:1;padding:4px 4px;white-space:nowrap}.awm-mm-pane iframe{width:100%;flex:1;min-height:0;border:0;background:var(--SmartThemeBlurTintColor)}\n#awmMianConfirm{position:absolute;inset:0;z-index:40;align-items:center;justify-content:center;background:rgba(0,0,0,.45);padding:16px}\n.awm-mm-dialog{width:min(360px,100%);padding:16px;background:var(--SmartThemeBlurTintColor);color:var(--SmartThemeBodyColor);border:1px solid var(--SmartThemeBorderColor);border-radius:var(--mainBorderRadius,9px);box-shadow:0 8px 30px rgba(0,0,0,.3)}\n.awm-mm-dialog p{white-space:pre-wrap;overflow-wrap:anywhere}.awm-mm-dialog>div{display:flex;justify-content:flex-end;gap:8px}\n@media(max-width:600px){.awm-mm-tabs{display:flex}.awm-mm-tabs .awm-btn{flex:1}.awm-mm-grid{display:block}.awm-mm-pane{height:100%}#awmMian[data-active=\"char\"] [data-mm-pane=\"user\"],#awmMian[data-active=\"user\"] [data-mm-pane=\"char\"]{display:none}}\n\n/* V4.3: main navigation shares the title row; settings fits the panel width. */\n#awm-panel-v03 .awm-head{gap:8px;padding-inline:var(--awm-page-pad,24px)}\n#awm-panel-v03 .awm-title{white-space:nowrap;flex:none}\n#awm-panel-v03 .awm-head-nav{display:flex;align-items:center;justify-content:flex-end;min-width:0;flex:1;gap:4px}\n#awm-panel-v03 .awm-head-nav .awm-tabs{display:flex;gap:4px;border:0;padding:0;min-width:0;flex-wrap:wrap;justify-content:flex-end}\n#awm-panel-v03 .awm-head-nav .awm-tab{white-space:nowrap;padding:4px 8px}\n#awm-panel-v03 .awm-head-nav #awmClose{flex:none}\n#awm-panel-v03 .awm-main{height:calc(100% - 44px)}\n#awm-panel-v03:has(#awmStorageMode) .awm-form,#awm-panel-v03:has(#awmStorageMode) .awm-card{max-width:100%;min-width:0;overflow-wrap:anywhere}\n#awm-panel-v03:has(#awmStorageMode) .awm-toolbar{flex-wrap:wrap;overflow-x:visible}\n#awm-panel-v03:has(#awmStorageMode) .awm-toolbar>*{max-width:100%;min-width:0}\n#awm-panel-v03:has(#awmStorageMode) #awmStorageMode{max-width:100%;min-width:0}\n.awm-mm-data-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.awm-mm-data-actions .awm-btn{flex:1;min-width:85px}\n.awm-mm-select{position:relative;display:flex;flex:1 1 auto;min-width:0}.awm-mm-select>.awm-input{flex:1;min-width:0;width:100%;padding:4px}.awm-mm-select>[data-mm-picker]{flex:none;padding:4px 8px}\n.awm-mm-choices{position:absolute;left:0;right:0;top:100%;max-height:min(230px,40dvh);overflow-y:auto;z-index:10;background:var(--SmartThemeBlurTintColor);color:var(--SmartThemeBodyColor);border:1px solid var(--SmartThemeBorderColor);border-radius:var(--mainBorderRadius,7px);box-shadow:0 5px 20px #0003;padding:4px}\n.awm-mm-choices[hidden]{display:none}.awm-mm-choice{display:block;width:100%;text-align:left;border:0;background:transparent;color:inherit;padding:8px 8px;overflow-wrap:anywhere}.awm-mm-choice:hover{background:var(--SmartThemeQuoteColor)}\n.awm-mm-tools{scrollbar-width:none;-webkit-overflow-scrolling:touch;padding-bottom:4px}.awm-mm-tools::-webkit-scrollbar{display:none}\n.awm-mm-pane-head .awm-mm-select .awm-input{flex:1;width:auto}\n#awmMmExpand{position:absolute;z-index:35;inset:0;display:none;flex-direction:column;gap:4px;padding:8px;background:var(--SmartThemeBlurTintColor);color:var(--SmartThemeBodyColor)}\n.awm-mm-expand-top{display:flex;align-items:center;gap:8px}.awm-mm-expand-top strong{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.awm-mm-expand-tools{display:flex;overflow-x:auto;scrollbar-width:none;gap:4px;flex:none}.awm-mm-expand-tools::-webkit-scrollbar{display:none}.awm-mm-expand-tools .awm-btn{flex:none;white-space:nowrap}\n.awm-mm-expand-find{display:flex;gap:4px}.awm-mm-expand-find[hidden]{display:none}.awm-mm-expand-find input{min-width:0;flex:1}.awm-mm-expand-find button{flex:none}\n.awm-mm-expand-input{caret-color:var(--SmartThemeBodyColor,currentColor);width:100%;flex:1;min-height:0;border:1px solid var(--SmartThemeBorderColor);background:var(--SmartThemeBlurTintColor);color:var(--SmartThemeBodyColor);border-radius:var(--mainBorderRadius,7px);padding:12px;font:inherit;line-height:1.55;resize:none;outline:none}\n@media(max-width:600px){#awm-panel-v03 .awm-title{font-size:.86em}#awm-panel-v03 .awm-head-nav .awm-tab{padding:4px 4px;font-size:.78em}#awm-panel-v03 .awm-main{padding:8px var(--awm-page-pad,16px)}#awm-panel-v03 .awm-head{gap:4px;padding-inline:var(--awm-page-pad,16px)}.awm-mm-tabs{display:none}.awm-mm-pane-head{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,minmax(0,auto));padding:4px;gap:4px}.awm-mm-pane-head strong{grid-column:1;white-space:nowrap;max-width:100%}.awm-mm-pane-head .awm-mm-select{grid-column:2/5}.awm-mm-pane-head>.awm-btn{grid-row:2;padding:4px 4px;min-width:0}.awm-mm-pane-head>[data-mm-save]{grid-column:1/3}.awm-mm-pane-head>[data-mm-overwrite]{grid-column:3}.awm-mm-pane-head>[data-mm-new]{grid-column:4}#awm-panel-v03:has(#awmStorageMode) .awm-card>div[style*=\"justify-content:space-between\"]{flex-wrap:wrap}#awm-panel-v03:has(#awmStorageMode) .awm-form{overflow-x:hidden}}\n";
         style.textContent += `
         .awm-persona-tags{display:flex;gap:4px;flex-wrap:wrap;margin:4px 4px 4px 72px}.awm-persona-tag{border:1px solid var(--SmartThemeBorderColor,#aaa);border-radius:8px;padding:4px 8px;font-size:11px;background:var(--SmartThemeBlurTintColor,#eee);color:var(--SmartThemeBodyColor,#333)}
         @media(min-width:601px){#awmMian .awm-mm-grid{display:flex;min-width:0}#awmMian .awm-mm-pane{min-width:160px;flex:1 1 50%;overflow:hidden}#awmMian .awm-column-divider{width:8px;flex:0 0 8px;cursor:ew-resize;touch-action:none;background:var(--SmartThemeBorderColor,#bbb);border-radius:5px;opacity:.65}#awmMian[data-mm-focus=char] [data-mm-pane=user],#awmMian[data-mm-focus=user] [data-mm-pane=char]{display:none}#awmMian[data-mm-focus] .awm-mm-pane{flex:1 1 100%}#awmMian[data-mm-focus] .awm-column-divider{display:none}}
@@ -7322,6 +7453,11 @@
         .awm-layout-controls .awm-select{min-width:0;max-width:100%}
         .awm-layout-controls .awm-btn{flex:0 1 auto}
         #awmMian [data-mm-brush].active{background:var(--SmartThemeQuoteColor);border-color:var(--SmartThemeBodyColor)}
+        .awm-mm-history{display:flex;align-items:center;gap:4px;flex:none}
+        .awm-mm-commandbar>.awm-mm-history{margin-right:4px}
+        #awmMian[data-find-open] .awm-mm-history{display:none}
+        #awmMian .awm-mm-history .awm-btn,#awmMmExpand .awm-mm-history .awm-btn{min-width:44px;min-height:44px;padding:4px;white-space:nowrap;touch-action:manipulation}
+        .awm-mm-expand-top strong{min-width:0}
         .awm-mm-commandbar{display:flex;align-items:center;flex:none;width:100%;min-width:0;min-height:32px}
         .awm-mm-commandbar .awm-mm-tools{width:100%;min-width:0;padding:0;overflow-x:auto;flex-wrap:nowrap;scrollbar-width:none}
         .awm-mm-commandbar .awm-mm-find{width:100%;min-width:0;padding:0;align-items:center}
@@ -7412,7 +7548,7 @@
         }
         if (!mmRuntime.listenerInstalled) { hostWindow.addEventListener('message', mmOnMessage); mmRuntime.listenerInstalled = true; }
         main.innerHTML = `<div id="awmMian" data-active="char">
-            <div class="awm-mm-commandbar"><div class="awm-mm-tools"><span class="awm-mm-pending-tags" data-mm-pending-tags></span>
+            <div class="awm-mm-commandbar"><div class="awm-mm-history"><button class="awm-btn" type="button" data-mm-history="undo">撤销</button><button class="awm-btn" type="button" data-mm-history="redo">重做</button></div><div class="awm-mm-tools"><span class="awm-mm-pending-tags" data-mm-pending-tags></span>
                 <button class="awm-btn" data-mm-tool="tag" data-value="{{user}}">{{user}}</button>
                 <button class="awm-btn" data-mm-tool="tag" data-value="{{char}}">{{char}}</button>
                 <button class="awm-btn" data-mm-tool="tag" data-value="," title="英文逗号">,</button>
@@ -7452,6 +7588,19 @@
         // The punctuation row stays usable with a normal mouse wheel in a narrow panel.
         // Its scrollbar is hidden in CSS, so do not depend on dragging a scrollbar thumb.
         const toolRow = host.querySelector('.awm-mm-tools');
+        host.querySelectorAll('[data-mm-history]').forEach(button => {
+            button.onmousedown = event => event.preventDefault();
+            button.onclick = () => {
+                const side = mmRuntime.active, frame = mmFrame(side);
+                if (mmRuntime.expandState || mmRuntime.readFailed?.[side] || !frame?.isConnected) return;
+                const key = mmDraftKey(side, mmRuntime.target[side]);
+                if (key && key !== mmDraftKey(side, mmRuntime.loadedCardTarget?.[side])) return;
+                frame.contentWindow?.__mmStepHistory?.(button.dataset.mmHistory === 'redo');
+            };
+        });
+        toolRow.addEventListener('mousedown', event => {
+            if (event.target.closest('[data-mm-tool="pair"],[data-mm-tool="tag"],[data-mm-pending-tags] button')) event.preventDefault();
+        });
         toolRow.addEventListener('wheel', event => {
             if (toolRow.scrollWidth <= toolRow.clientWidth || !event.deltaY || event.ctrlKey) return;
             event.preventDefault();
@@ -7528,7 +7677,7 @@
     const MM_LAUNCHER_FALLBACK_SVG = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="28" fill="#f7f4ef" stroke="#5b554e" stroke-width="3"/><circle cx="24" cy="28" r="3.5" fill="#5b554e"/><circle cx="40" cy="28" r="3.5" fill="#5b554e"/><path d="M22 39q10 8 20 0" fill="none" stroke="#5b554e" stroke-width="3" stroke-linecap="round"/></svg>');
     const MM_LAUNCHER_IMAGE = (() => {
         try {
-            const url = new URL('./vendor/mask-idle.png?v=17.4', import.meta.url);
+            const url = new URL('./vendor/mask-idle.png?v=17.5', import.meta.url);
             if (url.protocol === 'http:' || url.protocol === 'https:') return url.href;
         } catch (_) {}
         return MM_LAUNCHER_FALLBACK_SVG;
@@ -7582,7 +7731,7 @@
         button.style.right=button.style.bottom='auto';
         awmLauncherPositions.set(button,{restTop:adapting?restTop:top,avoiding:adapting});
     }
-    const loadLauncherTools = () => import('./vendor/selected-tools.js?v=17.4');
+    const loadLauncherTools = () => import('./vendor/selected-tools.js?v=17.5');
     function launcherLog(status) {
         if (hostWindow.__awmLauncherDebug === true) hostWindow.console?.debug('[小章鱼]', status);
     }
@@ -8428,6 +8577,11 @@
             return {message:m.mes,role:m.is_user?'user':'assistant'};
         }
         async function saveInline(list,options){
+            savingCount++;
+            try{return await writeInline(list,options);}
+            finally{savingCount--;}
+        }
+        async function writeInline(list,options){
             const save=helper('setChatMessages');
             debug('save',save?'helper':'native');
             const c=ctx(),owner=key(),ownerChat=c.chat,revision=epoch;
@@ -8486,8 +8640,17 @@
         const batch=()=>mmFeatures().inlineSaveMode==='batch';
         const tray=root.createElement('div');tray.id='awmInlineSession';tray.style.cssText='position:fixed;right:12px;top:56px;z-index:2147483645;display:none;gap:8px;align-items:center;padding:8px 8px;border-radius:8px;background:var(--SmartThemeBlurTintColor,#eee);color:var(--SmartThemeBodyColor,#333)';
         tray.innerHTML='<span data-count></span><button type="button" data-commit>保存</button><button type="button" data-discard>撤销</button><button type="button" data-refresh>刷新</button>';root.body.append(tray);
-        const syncTray=()=>{const count=new Set([...drafts.values()].flatMap(d=>d.patches.flatMap(p=>[...(p.regions||[])]))).size;const nextDisplay=count||refreshPending.size?'flex':'none';if(tray.style.display!==nextDisplay)tray.style.display=nextDisplay;const countEl=tray.querySelector('[data-count]'),countText=count?count+' 处待保存':'显示待刷新';if(countEl&&countEl.textContent!==countText)countEl.textContent=countText;const commitEl=tray.querySelector('[data-commit]'),discardEl=tray.querySelector('[data-discard]'),refreshEl=tray.querySelector('[data-refresh]');if(commitEl&&commitEl.hidden!==!count)commitEl.hidden=!count;if(discardEl&&discardEl.hidden!==!count)discardEl.hidden=!count;const hideRefresh=!!count||!refreshPending.size;if(refreshEl&&refreshEl.hidden!==hideRefresh)refreshEl.hidden=hideRefresh;};
-        hostWindow.__awmInlineHasPending=()=>!!(drafts.size||active||writing);
+        const pendingCount=()=>new Set([...drafts.values()].flatMap(d=>d.patches.flatMap(p=>p.regions?.size?[...p.regions]:[p]))).size;
+        const syncTray=()=>{const count=pendingCount();const nextDisplay=count||refreshPending.size?'flex':'none';if(tray.style.display!==nextDisplay)tray.style.display=nextDisplay;const countEl=tray.querySelector('[data-count]'),countText=count?count+' 处待保存':'显示待刷新';if(countEl&&countEl.textContent!==countText)countEl.textContent=countText;const commitEl=tray.querySelector('[data-commit]'),discardEl=tray.querySelector('[data-discard]'),refreshEl=tray.querySelector('[data-refresh]');if(commitEl&&commitEl.hidden!==!count)commitEl.hidden=!count;if(discardEl&&discardEl.hidden!==!count)discardEl.hidden=!count;const hideRefresh=!!count||!refreshPending.size;if(refreshEl&&refreshEl.hidden!==hideRefresh)refreshEl.hidden=hideRefresh;};
+        let savingCount=0;
+        function inlineState(){
+            return {editing:!!active,dirty:!!failedDraft||!!active&&active.span.value!==active.initialValue,
+                pending:pendingCount(),savingCount};
+        }
+        hostWindow.__awmInlineHasPending=()=>{
+            const state=inlineState();
+            return state.editing||state.dirty||state.pending>0||state.savingCount>0||writing;
+        };
         const ensureCurrent=d=>{if(d.key!==key()||d.chat!==ctx().chat||d.ref!==ctx().chat?.[d.id]||(d.ref?.swipe_id??0)!==d.swipe)throw Error('请回到暂存修改所属的聊天和消息版本');if(rawRead(d.id)?.message!==d.base)throw Error('原消息已变化，未覆盖；暂存稿仍保留');};
         tray.querySelector('[data-commit]').onclick=async()=>{if(active||writing)return toast('请先完成当前段落编辑','warning');try{const ownerEpoch=epoch,list=[...drafts.values()];list.forEach(ensureCurrent);writing=true;await saveInline(list.map(d=>({message_id:d.id,message:d.next})),{refresh:'none'});if(epoch!==ownerEpoch||list.some(d=>d.key!==key()||d.chat!==ctx().chat||d.ref!==ctx().chat?.[d.id]||(d.ref.swipe_id??0)!==d.swipe||rawRead(d.id)?.message!==d.next))throw Error('保存回读不一致');clearPendingColors();drafts.clear();for(const d of list)refreshPending.add(d.id);syncTray();await refreshCurrent();trace('inlineBatch','saved',null,'',{messages:list.length});}catch(e){toast(e.message,'error');trace('inlineBatch','failed',null,e);}finally{writing=false;}};
         tray.querySelector('[data-discard]').onclick=()=>{if(active||writing)return;try{const list=[...drafts.values()];list.forEach(ensureCurrent);for(const d of list)for(const patch of [...d.patches].reverse())restorePatch(patch);clearPendingColors();drafts.clear();undo=null;root.getElementById('awmInlineUndo')?.remove();syncTray();}catch(e){toast(e.message,'warning');}};
@@ -8890,6 +9053,7 @@
                 saveChat:async()=>{
                     const cur=pendingUndoRestore;pendingUndoRestore=null;
                     const save=helper('setChatMessages'),curCtx=ctx();
+                    savingCount++;
                     try{
                         if(save&&cur){
                             if(await save([{message_id:cur.mesId,message:cur.beforeRaw}],{refresh:'none'})===false)throw Error();
@@ -8906,7 +9070,7 @@
                             if(cur.swipes&&cur.swipes[cur.swipeId]===cur.beforeRaw)cur.swipes[cur.swipeId]=cur.prevRaw;
                         }
                         return false;
-                    }
+                    }finally{savingCount--;}
                 },
                 eventSource:c.eventSource,
                 eventTypes:c.eventTypes||{},
@@ -9235,7 +9399,7 @@
         root.addEventListener('pointermove',moveTap,{passive:true});root.addEventListener('touchmove',moveTap,{passive:true});root.addEventListener('wheel',dismissTap,{passive:true});
         hostWindow.addEventListener('blur',dismissTap);root.addEventListener('visibilitychange',dismissTap);
         function scroll(){
-            if(active||pressed)return;
+            if(active||pressed||bar.dataset.selectionEnabled==='false')return;
             if(selection?.paragraphTap){if(selection.container?.isConnected&&readVisibleRangeBounds(selection.range))point();else dismissTap();return;}
             if(!selection){
                 const live=readLiveSelectionSnapshot(true);
@@ -9257,6 +9421,9 @@
         if(!resetEvents.length)resetEvents.push('chat_id_changed');
         const onChatChanged=()=>{
             epoch++;clearTimeout(timer);cancelGesture('host-event');
+            if([...drafts.values()].some(d=>d.key!==key()||d.chat!==ctx().chat)){
+                clearPendingColors();drafts.clear();
+            }
             undo=null;failedDraft=null;root.getElementById('awmInlineUndo')?.remove();
             if(active)cleanup(active,'chat-changed');
             selection=null;lastParagraphTapAt=0;setBarHidden(true);refreshPending.clear();syncTray();trace('inlineLifecycle','reset-by-host-event',null);};
@@ -9290,20 +9457,20 @@
         mmWatchPersonaTags();
         mmInitInlineEditing();
         mmPresetSearchWatch();
-        import('./vendor/selected-tools.js?v=17.4').then(module=>{module.bindExtraToolsSettings?.();}).catch(()=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败'));
+        import('./vendor/selected-tools.js?v=17.5').then(module=>{module.bindExtraToolsSettings?.();}).catch(()=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败'));
         mmInjectExtensionSettings();
         mmBackupIdleInit();
         mmBackupSchedule(true);
-        console.log('[鲜虾鱼板面] V17.4 loaded');
+        console.log('[鲜虾鱼板面] V17.5 loaded');
         try {
             const manifestUrl = new URL('./manifest.json?t=' + Date.now(), import.meta.url);
             fetch(manifestUrl, { credentials: 'same-origin', cache: 'no-store' })
                 .then(res => res.ok ? res.json() : null)
                 .then(data => {
                     const latest = typeof data?.version === 'string' ? data.version.trim() : '';
-                    if (latest && latest !== '17.4' && !hostWindow.__awmVersionHintShown) {
+                    if (latest && latest !== '17.5' && !hostWindow.__awmVersionHintShown) {
                         hostWindow.__awmVersionHintShown = true;
-                        hostWindow.toastr?.info?.(`检测到鲜虾鱼板面已更新至 V${latest}（当前页面缓存为 V17.4），请强刷页面加载最新脚本`, '鲜虾鱼板面', { timeOut: 6000 });
+                        hostWindow.toastr?.info?.(`检测到鲜虾鱼板面已更新至 V${latest}（当前页面缓存为 V17.5），请强刷页面加载最新脚本`, '鲜虾鱼板面', { timeOut: 6000 });
                     }
                 })
                 .catch(() => {});

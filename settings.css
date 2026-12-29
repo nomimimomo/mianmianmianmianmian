@@ -218,10 +218,10 @@
 :is(#awmChatBackupDialog,#awmPresetSearchDialog) button.menu_button,:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-backup-actions button.menu_button{flex:0 0 auto;width:auto!important;min-width:max-content;white-space:nowrap;writing-mode:horizontal-tb;word-break:normal;min-height:40px;padding:8px 12px}
 
 /* Keep the prose switch and its mode on one row, aligned with position selectors. */
-:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-inline-mode-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:nowrap;gap:12px;min-width:0}
+:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-inline-mode-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:nowrap;gap:8px;min-width:0}
 :is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-inline-mode-row>label{flex:1 1 auto;min-width:0;margin:0}
 :is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-inline-mode-row>label>span{white-space:nowrap}
-:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-inline-mode-row>#awmInlineSaveMode{width:110px;max-width:110px;flex:0 0 110px;min-width:0;padding-inline:8px;white-space:nowrap}
+:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-inline-mode-row>[data-awm-inline-mode]{width:110px;max-width:110px;flex:0 0 110px;min-width:0;padding-inline:8px;white-space:nowrap}
 
 /* Extra tools share the existing settings panel and checkbox rows. */
 :is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-extra-tools-settings .awm-extension-toggle{display:flex!important;flex-direction:row!important;align-items:center!important;justify-content:flex-start;gap:8px;width:100%;white-space:normal;margin:4px 0}
@@ -237,8 +237,8 @@
 #awmMain.awm-panel-settings{display:grid;grid-template-columns:minmax(0,1fr);gap:0;align-content:start;align-items:start}
 #awmMain.awm-panel-settings .awm-settings-primary{min-width:0}
 #awmMain.awm-panel-settings .awm-settings-primary>:is(.awm-card,.awm-extension-card){margin:0;padding:var(--awm-space-2) 0;border:0;box-shadow:inset 0 -1px var(--SmartThemeBorderColor);border-radius:0;background:transparent;max-width:none}
-#awmMain.awm-panel-settings>.awm-extra-tools-settings{min-width:0;width:100%;max-width:none;box-sizing:border-box}
-#awmMain.awm-panel-settings>.awm-extra-tools-settings .awm-extension-toggle{margin:0!important}
+#awmMain.awm-panel-settings .awm-extra-tools-settings{min-width:0;width:100%;max-width:none;box-sizing:border-box}
+#awmMain.awm-panel-settings .awm-extra-tools-settings .awm-extension-toggle{margin:0!important}
 @media(orientation:landscape){
  #awmMain.awm-panel-settings{grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));column-gap:var(--awm-space-6)}
 }
@@ -1374,36 +1374,47 @@ input[type="range"].awm-sampling-slider-locked{
  transform:translateX(16px);
 }
 
-/* FB-04: 扩展设置区独立「功能入口」紧凑网格（并排等高，不穿插在功能开关中间） */
-:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-quick-entries-card{
- display:flex;
- flex-direction:column;
- gap:8px;
+/* 分组只由父容器提供 16px，空入口不参与排版。 */
+#awm-extension-settings .awm-extension-settings-content,
+#awmMain.awm-panel-settings .awm-settings-secondary{
+ display:flex;flex-direction:column;gap:16px;min-width:0;padding-top:8px;
 }
-:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-quick-entries-title{
- font-size:.92em;
- font-weight:700;
- line-height:1.3;
- opacity:.85;
- margin:0;
+#awm-extension-settings .awm-extension-settings-content>.awm-extension-card,
+#awmMain.awm-panel-settings .awm-settings-secondary .awm-extension-card{
+ padding:0;box-shadow:none;margin:0;
 }
-:is(#awm-extension-settings,#awmMain.awm-panel-settings) #awmQuickEntries:empty{display:none}
-:is(#awm-extension-settings,#awmMain.awm-panel-settings) #awmQuickEntries{
- display:grid;
- grid-template-columns:repeat(auto-fit,minmax(120px,1fr));
- gap:8px;
- align-items:stretch;
- min-width:0;
+#awmMain.awm-panel-settings .awm-extra-tools-settings:empty,
+:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-quick-entries-card[hidden],
+:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-quick-entries-grid:empty,
+:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-quick-entries-grid[data-visible-count="0"],
+:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-quick-entries-grid>button:is([hidden],[aria-hidden="true"]),
+:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-auto-reroll-tag-hint[hidden]{display:none!important}
+@supports selector(:has(*)){
+ .awm-quick-entries-card:not(:has(button:not([hidden],[aria-hidden="true"]))){display:none!important}
 }
-:is(#awm-extension-settings,#awmMain.awm-panel-settings) #awmQuickEntries>button,
-:is(#awm-extension-settings,#awmMain.awm-panel-settings) #awmQuickEntries>button.menu_button{
+:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-auto-reroll-tag{
+ display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px;align-items:center;min-width:0;
+}
+:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-auto-reroll-tag label{
+ display:flex;align-items:center;gap:4px;font-size:.88em;margin:0;
+}
+:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-auto-reroll-tag input[type=text]{
+ min-width:0;width:100%;box-sizing:border-box;height:32px;min-height:0;margin:0;padding:4px 8px;
+}
+.awm-auto-reroll-tag-hint{font-size:.88em;overflow-wrap:anywhere}
+.awm-quick-entries-grid{
+ display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;min-width:0;
+}
+.awm-quick-entries-grid[data-visible-count="1"]{grid-template-columns:minmax(0,1fr)}
+.awm-quick-entries-grid>button:only-child{grid-column:1/-1}
+:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-quick-entries-grid>button{
  width:100%!important;
  min-width:0!important;
- height:36px;
+ height:36px!important;
  min-height:36px;
  margin:0!important;
  padding:0 12px;
- display:inline-flex!important;
+ display:inline-flex;
  align-items:center;
  justify-content:center;
  gap:4px;
