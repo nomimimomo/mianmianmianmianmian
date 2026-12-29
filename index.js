@@ -4095,7 +4095,7 @@
         },{once:true});
         mmPresetWithoutBlur(focus,()=>{dialog.show();mmToolDialogBind(dialog);{const coarse=!!hostWindow.matchMedia?.('(pointer: coarse)')?.matches;if(!coarse&&!(hostWindow.innerWidth<=600))q('search').focus({preventScroll:true});}});
         try{
-            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=17.5')]);
+            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=17.6')]);
             if(!alive())return;
             native=host;readGroups=tools.getPresetPromptGroupState;
             styleBridge=tools.presetStyleBridge||hostWindow.__awmPresetStyleBridge||null;
@@ -4411,7 +4411,7 @@
                 restore.onclick=async()=>{
                     if(busy)return;setBusy(true);status('正在读取备份…');
                     try{
-                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=17.5');
+                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=17.6');
                         if(typeof hostWindow.__awmBackupRestore!=='function')throw Error('备份恢复尚未加载，请重试');
                         const result=await hostWindow.__awmBackupRestore({name:item.name,parentDialog:dialog,readText:async()=>await(await mmBackupFetch('/api/backups/chat/download',{name:item.name})).text()});
                         if(result)status('已恢复为聊天文件：'+(result.name||result.fileName||'新聊天')+'。原备份保留。');else status('已取消恢复');
@@ -5108,8 +5108,8 @@
     const MM_STORAGE_CHOICE = ID + '_storage_choice_v1';
     const MM_LOCAL_KEY = ID + '_all_data_v2';
     const MM_EDITOR_ASSET_PATHS = {
-        editor: './vendor/mm-editor.html?v=17.5',
-        user: './vendor/mm-user.html?v=17.5',
+        editor: './vendor/mm-editor.html?v=17.6',
+        user: './vendor/mm-user.html?v=17.6',
     };
     const mmEditorHtmlCache = { editor: '', user: '' };
     const mmEditorHtmlInflight = { editor: null, user: null };
@@ -5207,7 +5207,7 @@
     }
     function mmExportDiagnostics() {
         mmLog('ui', 'settings', 'export-log');
-        const blob = new Blob([JSON.stringify({ version: '17.5', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
+        const blob = new Blob([JSON.stringify({ version: '17.6', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
         const link = root.createElement('a'); link.href = URL.createObjectURL(blob);
         link.download = mmNextLogName(); link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     }
@@ -7206,7 +7206,7 @@
         let overlay = panel.querySelector('#awmMmExpand');
         if (!overlay) {
             overlay = root.createElement('div'); overlay.id = 'awmMmExpand';
-            overlay.innerHTML = '<div class="awm-mm-expand-top"><strong data-mm-expand-title></strong><div class="awm-mm-history"><button class="awm-btn" type="button" data-mm-history="undo">撤销</button><button class="awm-btn" type="button" data-mm-history="redo">重做</button></div><button class="awm-btn" data-mm-expand-close type="button">完成</button></div><div class="awm-mm-expand-tools"></div><div class="awm-mm-expand-find" hidden><input class="awm-input" placeholder="查找当前文本框"><input class="awm-input" placeholder="替换为"><button class="awm-btn" type="button">全部替换</button></div><textarea class="awm-mm-expand-input" spellcheck="false"></textarea>';
+            overlay.innerHTML = '<div class="awm-mm-expand-top"><strong data-mm-expand-title></strong><div class="awm-mm-history"><button class="awm-btn" type="button" data-mm-history="undo" title="撤销 (Ctrl+Z)" aria-label="撤销">↶</button><button class="awm-btn" type="button" data-mm-history="redo" title="重做 (Ctrl+Y)" aria-label="重做">↷</button></div><button class="awm-btn" data-mm-expand-close type="button">完成</button></div><div class="awm-mm-expand-tools"></div><div class="awm-mm-expand-find" hidden><input class="awm-input" placeholder="查找当前文本框"><input class="awm-input" placeholder="替换为"><button class="awm-btn" type="button">全部替换</button></div><textarea class="awm-mm-expand-input" spellcheck="false"></textarea>';
             panel.appendChild(overlay);
         }
         const title = field.closest('.field')?.querySelector('label')?.textContent?.trim() || field.getAttribute('placeholder') || (side === 'char' ? 'Char' : 'User');
@@ -7454,9 +7454,7 @@
         .awm-layout-controls .awm-btn{flex:0 1 auto}
         #awmMian [data-mm-brush].active{background:var(--SmartThemeQuoteColor);border-color:var(--SmartThemeBodyColor)}
         .awm-mm-history{display:flex;align-items:center;gap:4px;flex:none}
-        .awm-mm-commandbar>.awm-mm-history{margin-right:4px}
-        #awmMian[data-find-open] .awm-mm-history{display:none}
-        #awmMian .awm-mm-history .awm-btn,#awmMmExpand .awm-mm-history .awm-btn{min-width:44px;min-height:44px;padding:4px;white-space:nowrap;touch-action:manipulation}
+        #awmMian [data-mm-history],#awmMmExpand [data-mm-history]{white-space:nowrap;touch-action:manipulation}
         .awm-mm-expand-top strong{min-width:0}
         .awm-mm-commandbar{display:flex;align-items:center;flex:none;width:100%;min-width:0;min-height:32px}
         .awm-mm-commandbar .awm-mm-tools{width:100%;min-width:0;padding:0;overflow-x:auto;flex-wrap:nowrap;scrollbar-width:none}
@@ -7548,7 +7546,7 @@
         }
         if (!mmRuntime.listenerInstalled) { hostWindow.addEventListener('message', mmOnMessage); mmRuntime.listenerInstalled = true; }
         main.innerHTML = `<div id="awmMian" data-active="char">
-            <div class="awm-mm-commandbar"><div class="awm-mm-history"><button class="awm-btn" type="button" data-mm-history="undo">撤销</button><button class="awm-btn" type="button" data-mm-history="redo">重做</button></div><div class="awm-mm-tools"><span class="awm-mm-pending-tags" data-mm-pending-tags></span>
+            <div class="awm-mm-commandbar"><div class="awm-mm-tools"><span class="awm-mm-pending-tags" data-mm-pending-tags></span>
                 <button class="awm-btn" data-mm-tool="tag" data-value="{{user}}">{{user}}</button>
                 <button class="awm-btn" data-mm-tool="tag" data-value="{{char}}">{{char}}</button>
                 <button class="awm-btn" data-mm-tool="tag" data-value="," title="英文逗号">,</button>
@@ -7581,23 +7579,26 @@
                 <button class="awm-btn" data-mm-tool="toggleFind">查找替换</button>
             </div><div class="awm-mm-find" hidden><input class="awm-input" data-mm-find placeholder="搜索当前两栏"><input class="awm-input" data-mm-replace placeholder="替换为"><button class="awm-btn" data-mm-replace-both>批量替换</button><button class="awm-btn" data-mm-find-close type="button" aria-label="返回编辑工具">×</button><span class="awm-meta" data-mm-count></span></div></div>
             <div class="awm-mm-grid" data-mm-grid>
-                ${['char','user'].map(side => `<section class="awm-mm-pane" data-mm-pane="${side}"><div class="awm-mm-pane-head"><strong data-mm-title>${side === 'char' ? 'CHAR' : 'User'}</strong><button class="awm-btn" data-mm-refresh type="button" title="从酒馆重新读取当前资料" aria-label="从酒馆重新读取当前资料">↻</button><div class="awm-mm-select"><input class="awm-input" data-mm-search="${side}" placeholder="搜索酒馆资料" autocomplete="off"><button class="awm-btn" data-mm-picker type="button" aria-label="查看酒馆全部资料">▾</button><div class="awm-mm-choices" data-mm-choices hidden></div><datalist id="awm-mm-list-${side}" data-mm-list="${side}"></datalist></div><button class="awm-btn" data-mm-save hidden>保存</button><button class="awm-btn" data-mm-overwrite hidden>覆盖</button><button class="awm-btn" data-mm-new hidden>新建</button></div></section>`).join('')}
+                ${['char','user'].map(side => `<section class="awm-mm-pane" data-mm-pane="${side}"><div class="awm-mm-pane-head"><strong data-mm-title>${side === 'char' ? 'CHAR' : 'User'}</strong><button class="awm-btn" data-mm-refresh type="button" title="从酒馆重新读取当前资料" aria-label="从酒馆重新读取当前资料">↻</button><div class="awm-mm-select"><input class="awm-input" data-mm-search="${side}" placeholder="搜索酒馆资料" autocomplete="off"><button class="awm-btn" data-mm-picker type="button" aria-label="查看酒馆全部资料">▾</button><div class="awm-mm-choices" data-mm-choices hidden></div><datalist id="awm-mm-list-${side}" data-mm-list="${side}"></datalist></div><button class="awm-btn" data-mm-save hidden>保存</button><button class="awm-btn" data-mm-overwrite hidden>覆盖</button><button class="awm-btn" data-mm-new hidden>新建</button><button class="awm-btn" data-mm-history="undo" type="button" title="撤销 (Ctrl+Z)" aria-label="撤销">↶</button><button class="awm-btn" data-mm-history="redo" type="button" title="重做 (Ctrl+Y)" aria-label="重做">↷</button></div></section>`).join('')}
             </div></div>`;
         for (const side of ['char', 'user']) mmSetupPane(side);
         const host = main.querySelector('#awmMian');
         // The punctuation row stays usable with a normal mouse wheel in a narrow panel.
         // Its scrollbar is hidden in CSS, so do not depend on dragging a scrollbar thumb.
         const toolRow = host.querySelector('.awm-mm-tools');
-        host.querySelectorAll('[data-mm-history]').forEach(button => {
-            button.onmousedown = event => event.preventDefault();
-            button.onclick = () => {
-                const side = mmRuntime.active, frame = mmFrame(side);
-                if (mmRuntime.expandState || mmRuntime.readFailed?.[side] || !frame?.isConnected) return;
-                const key = mmDraftKey(side, mmRuntime.target[side]);
-                if (key && key !== mmDraftKey(side, mmRuntime.loadedCardTarget?.[side])) return;
-                frame.contentWindow?.__mmStepHistory?.(button.dataset.mmHistory === 'redo');
-            };
-        });
+        for (const side of ['char', 'user']) {
+            host.querySelectorAll('[data-mm-pane="' + side + '"] [data-mm-history]').forEach(button => {
+                button.onmousedown = event => event.preventDefault();
+                button.onclick = () => {
+                    mmSetActive(side);
+                    const frame = mmFrame(side);
+                    if (mmRuntime.expandState || mmRuntime.readFailed?.[side] || !frame?.isConnected) return;
+                    const key = mmDraftKey(side, mmRuntime.target[side]);
+                    if (key && key !== mmDraftKey(side, mmRuntime.loadedCardTarget?.[side])) return;
+                    frame.contentWindow?.__mmStepHistory?.(button.dataset.mmHistory === 'redo');
+                };
+            });
+        }
         toolRow.addEventListener('mousedown', event => {
             if (event.target.closest('[data-mm-tool="pair"],[data-mm-tool="tag"],[data-mm-pending-tags] button')) event.preventDefault();
         });
@@ -7677,7 +7678,7 @@
     const MM_LAUNCHER_FALLBACK_SVG = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="28" fill="#f7f4ef" stroke="#5b554e" stroke-width="3"/><circle cx="24" cy="28" r="3.5" fill="#5b554e"/><circle cx="40" cy="28" r="3.5" fill="#5b554e"/><path d="M22 39q10 8 20 0" fill="none" stroke="#5b554e" stroke-width="3" stroke-linecap="round"/></svg>');
     const MM_LAUNCHER_IMAGE = (() => {
         try {
-            const url = new URL('./vendor/mask-idle.png?v=17.5', import.meta.url);
+            const url = new URL('./vendor/mask-idle.png?v=17.6', import.meta.url);
             if (url.protocol === 'http:' || url.protocol === 'https:') return url.href;
         } catch (_) {}
         return MM_LAUNCHER_FALLBACK_SVG;
@@ -7731,7 +7732,7 @@
         button.style.right=button.style.bottom='auto';
         awmLauncherPositions.set(button,{restTop:adapting?restTop:top,avoiding:adapting});
     }
-    const loadLauncherTools = () => import('./vendor/selected-tools.js?v=17.5');
+    const loadLauncherTools = () => import('./vendor/selected-tools.js?v=17.6');
     function launcherLog(status) {
         if (hostWindow.__awmLauncherDebug === true) hostWindow.console?.debug('[小章鱼]', status);
     }
@@ -9457,20 +9458,20 @@
         mmWatchPersonaTags();
         mmInitInlineEditing();
         mmPresetSearchWatch();
-        import('./vendor/selected-tools.js?v=17.5').then(module=>{module.bindExtraToolsSettings?.();}).catch(()=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败'));
+        import('./vendor/selected-tools.js?v=17.6').then(module=>{module.bindExtraToolsSettings?.();}).catch(()=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败'));
         mmInjectExtensionSettings();
         mmBackupIdleInit();
         mmBackupSchedule(true);
-        console.log('[鲜虾鱼板面] V17.5 loaded');
+        console.log('[鲜虾鱼板面] V17.6 loaded');
         try {
             const manifestUrl = new URL('./manifest.json?t=' + Date.now(), import.meta.url);
             fetch(manifestUrl, { credentials: 'same-origin', cache: 'no-store' })
                 .then(res => res.ok ? res.json() : null)
                 .then(data => {
                     const latest = typeof data?.version === 'string' ? data.version.trim() : '';
-                    if (latest && latest !== '17.5' && !hostWindow.__awmVersionHintShown) {
+                    if (latest && latest !== '17.6' && !hostWindow.__awmVersionHintShown) {
                         hostWindow.__awmVersionHintShown = true;
-                        hostWindow.toastr?.info?.(`检测到鲜虾鱼板面已更新至 V${latest}（当前页面缓存为 V17.5），请强刷页面加载最新脚本`, '鲜虾鱼板面', { timeOut: 6000 });
+                        hostWindow.toastr?.info?.(`检测到鲜虾鱼板面已更新至 V${latest}（当前页面缓存为 V17.6），请强刷页面加载最新脚本`, '鲜虾鱼板面', { timeOut: 6000 });
                     }
                 })
                 .catch(() => {});
