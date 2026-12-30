@@ -4095,7 +4095,7 @@
         },{once:true});
         mmPresetWithoutBlur(focus,()=>{dialog.show();mmToolDialogBind(dialog);{const coarse=!!hostWindow.matchMedia?.('(pointer: coarse)')?.matches;if(!coarse&&!(hostWindow.innerWidth<=600))q('search').focus({preventScroll:true});}});
         try{
-            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=17.7')]);
+            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=17.8')]);
             if(!alive())return;
             native=host;readGroups=tools.getPresetPromptGroupState;
             styleBridge=tools.presetStyleBridge||hostWindow.__awmPresetStyleBridge||null;
@@ -4411,7 +4411,7 @@
                 restore.onclick=async()=>{
                     if(busy)return;setBusy(true);status('正在读取备份…');
                     try{
-                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=17.7');
+                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=17.8');
                         if(typeof hostWindow.__awmBackupRestore!=='function')throw Error('备份恢复尚未加载，请重试');
                         const result=await hostWindow.__awmBackupRestore({name:item.name,parentDialog:dialog,readText:async()=>await(await mmBackupFetch('/api/backups/chat/download',{name:item.name})).text()});
                         if(result)status('已恢复为聊天文件：'+(result.name||result.fileName||'新聊天')+'。原备份保留。');else status('已取消恢复');
@@ -5108,8 +5108,8 @@
     const MM_STORAGE_CHOICE = ID + '_storage_choice_v1';
     const MM_LOCAL_KEY = ID + '_all_data_v2';
     const MM_EDITOR_ASSET_PATHS = {
-        editor: './vendor/mm-editor.html?v=17.7',
-        user: './vendor/mm-user.html?v=17.7',
+        editor: './vendor/mm-editor.html?v=17.8',
+        user: './vendor/mm-user.html?v=17.8',
     };
     const mmEditorHtmlCache = { editor: '', user: '' };
     const mmEditorHtmlInflight = { editor: null, user: null };
@@ -5207,7 +5207,7 @@
     }
     function mmExportDiagnostics() {
         mmLog('ui', 'settings', 'export-log');
-        const blob = new Blob([JSON.stringify({ version: '17.7', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
+        const blob = new Blob([JSON.stringify({ version: '17.8', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
         const link = root.createElement('a'); link.href = URL.createObjectURL(blob);
         link.download = mmNextLogName(); link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     }
@@ -7678,7 +7678,7 @@
     const MM_LAUNCHER_FALLBACK_SVG = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="28" fill="#f7f4ef" stroke="#5b554e" stroke-width="3"/><circle cx="24" cy="28" r="3.5" fill="#5b554e"/><circle cx="40" cy="28" r="3.5" fill="#5b554e"/><path d="M22 39q10 8 20 0" fill="none" stroke="#5b554e" stroke-width="3" stroke-linecap="round"/></svg>');
     const MM_LAUNCHER_IMAGE = (() => {
         try {
-            const url = new URL('./vendor/mask-idle.png?v=17.7', import.meta.url);
+            const url = new URL('./vendor/mask-idle.png?v=17.8', import.meta.url);
             if (url.protocol === 'http:' || url.protocol === 'https:') return url.href;
         } catch (_) {}
         return MM_LAUNCHER_FALLBACK_SVG;
@@ -7732,7 +7732,7 @@
         button.style.right=button.style.bottom='auto';
         awmLauncherPositions.set(button,{restTop:adapting?restTop:top,avoiding:adapting});
     }
-    const loadLauncherTools = () => import('./vendor/selected-tools.js?v=17.7');
+    const loadLauncherTools = () => import('./vendor/selected-tools.js?v=17.8');
     function launcherLog(status) {
         if (hostWindow.__awmLauncherDebug === true) hostWindow.console?.debug('[小章鱼]', status);
     }
@@ -8474,6 +8474,44 @@
         return {start,end};
     }
     function mmMapInlineSelection(source,selected,before='',after='',diagnostics=null,options=null){
+        const loc=mmFindInlineCandidate(source,selected,before,after,diagnostics,options);
+        if(!loc||(!options?.occurrence&&typeof options?.displayText!=='string'))return loc;
+        const {displayText,offset,occurrence}=options;
+        // 原始文本一致时直接核对 DOM 偏移。投影不同则独立验证候选，避免各轮兜底绕过拒绝。
+        if(displayText===source&&offset===loc.start&&offset+selected.length===loc.end)return loc;
+        const stream=mmBuildProseStream(source);
+        const needle=mmNormalizeCompareText(selected);
+        const rendered=typeof displayText==='string';
+        const left=mmNormalizeCompareText(rendered?displayText.slice(0,offset):before);
+        const right=mmNormalizeCompareText(rendered?displayText.slice(offset+selected.length):after);
+        const shown=left+needle+right;
+        const visible=stream.norm.replace(/\u0000/g,'');
+        // 无完整 DOM 的旧调用可沿用次数一致时的顺序消歧。
+        if(!rendered&&needle){
+            let count=0;
+            for(let at=visible.indexOf(needle);at>=0;at=visible.indexOf(needle,at+1))count++;
+            if(count===occurrence.total)return loc;
+        }
+        const start=stream.starts.findIndex(pos=>pos>=loc.start);
+        const end=stream.ends.findLastIndex(pos=>pos<=loc.end)+1;
+        if(start>=0&&end>start&&stream.norm.slice(start,end)===needle){
+            const prefix=stream.norm.slice(0,start).replace(/\u0000/g,'');
+            if(rendered&&shown===visible&&prefix===left)return loc;
+            // 页面可能复制、重排或折叠词语。锚点必须在两份文本中都唯一且包住被选的那一次。
+            const suffix=stream.norm.slice(end).replace(/\u0000/g,'');
+            let l=0,r=0;
+            while(l<Math.min(100,prefix.length,left.length)&&prefix.at(-1-l)===left.at(-1-l))l++;
+            while(r<Math.min(100,suffix.length,right.length)&&suffix[r]===right[r])r++;
+            if(l&&r){
+                const anchor=left.slice(-l)+needle+right.slice(0,r);
+                const uniqueAt=(text,pos)=>text.indexOf(anchor)===pos&&text.lastIndexOf(anchor)===pos;
+                if(uniqueAt(visible,prefix.length-l)&&uniqueAt(shown,left.length-l))return loc;
+            }
+        }
+        if(diagnostics){diagnostics.ambiguous=true;diagnostics.reason='ambiguous';delete diagnostics.path;}
+        return null;
+    }
+    function mmFindInlineCandidate(source,selected,before,after,diagnostics,options){
         const diag=diagnostics||{};
         const forDelete=Boolean(options?.forDelete);
         const occurrence=options?.occurrence||null;
@@ -9161,7 +9199,7 @@
                 check(s);
                 rebindTarget(s);
                 const mapDiag={};
-                s.loc=mmMapInlineSelection(s.source,s.text,s.before,s.after,mapDiag,{forDelete:true,occurrence:s.occurrence});
+                s.loc=mmMapInlineSelection(s.source,s.text,s.before,s.after,mapDiag,{forDelete:true,occurrence:s.occurrence,displayText:s.displayText,offset:s.offset});
                 if(!s.loc){debug('mapping',mapDiag.reason||'unsafe');trace('inlineMap','failed',s,'无法安全映射原文',mapDiag);throw Error(mapFailureMessage(mapDiag));}
                 trace('inlineMap','matched',s,'',mapDiag);
                 let patch=null;
@@ -9216,7 +9254,7 @@
                 toast(e.message,'warning',true);
             }finally{writing=false;}
         }
-        function activate(){if(!mmFeatures().inlineEdit||active||writing)return;const s=actionTarget;if(!s){trace('inlineActivate','no-selection',null,'未检测到有效选区');toast('未检测到有效选区，请重新划选','warning');return;}trace('inlineActivate','started',s);try{check(s);const mapDiag={};s.loc=mmMapInlineSelection(s.source,s.text,s.before,s.after,mapDiag,{occurrence:s.occurrence});if(!s.loc){trace('inlineMap','failed',s,'无法安全映射原文',mapDiag);throw Error(mapFailureMessage(mapDiag));}trace('inlineMap','matched',s,'',mapDiag);
+        function activate(){if(!mmFeatures().inlineEdit||active||writing)return;const s=actionTarget;if(!s){trace('inlineActivate','no-selection',null,'未检测到有效选区');toast('未检测到有效选区，请重新划选','warning');return;}trace('inlineActivate','started',s);try{check(s);const mapDiag={};s.loc=mmMapInlineSelection(s.source,s.text,s.before,s.after,mapDiag,{occurrence:s.occurrence,displayText:s.displayText,offset:s.offset});if(!s.loc){trace('inlineMap','failed',s,'无法安全映射原文',mapDiag);throw Error(mapFailureMessage(mapDiag));}trace('inlineMap','matched',s,'',mapDiag);
             rebindTarget(s);debug('target','validated');
             const {first,blocks,leading,trailing}=resolveProseSelectionBlocks(s);
             if(s.paragraphTap){while(s.loc.start>0&&/[ \t\u3000]/.test(s.source[s.loc.start-1]))s.loc.start--;while(s.loc.end<s.source.length&&/[ \t\u3000]/.test(s.source[s.loc.end]))s.loc.end++;}
@@ -9458,20 +9496,20 @@
         mmWatchPersonaTags();
         mmInitInlineEditing();
         mmPresetSearchWatch();
-        import('./vendor/selected-tools.js?v=17.7').then(module=>{module.bindExtraToolsSettings?.();}).catch(()=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败'));
+        import('./vendor/selected-tools.js?v=17.8').then(module=>{module.bindExtraToolsSettings?.();}).catch(()=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败'));
         mmInjectExtensionSettings();
         mmBackupIdleInit();
         mmBackupSchedule(true);
-        console.log('[鲜虾鱼板面] V17.7 loaded');
+        console.log('[鲜虾鱼板面] V17.8 loaded');
         try {
             const manifestUrl = new URL('./manifest.json?t=' + Date.now(), import.meta.url);
             fetch(manifestUrl, { credentials: 'same-origin', cache: 'no-store' })
                 .then(res => res.ok ? res.json() : null)
                 .then(data => {
                     const latest = typeof data?.version === 'string' ? data.version.trim() : '';
-                    if (latest && latest !== '17.7' && !hostWindow.__awmVersionHintShown) {
+                    if (latest && latest !== '17.8' && !hostWindow.__awmVersionHintShown) {
                         hostWindow.__awmVersionHintShown = true;
-                        hostWindow.toastr?.info?.(`检测到鲜虾鱼板面已更新至 V${latest}（当前页面缓存为 V17.7），请强刷页面加载最新脚本`, '鲜虾鱼板面', { timeOut: 6000 });
+                        hostWindow.toastr?.info?.(`检测到鲜虾鱼板面已更新至 V${latest}（当前页面缓存为 V17.8），请强刷页面加载最新脚本`, '鲜虾鱼板面', { timeOut: 6000 });
                     }
                 })
                 .catch(() => {});
