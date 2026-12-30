@@ -38,11 +38,22 @@
 :is(#awm-extension-settings,#awmMain.awm-panel-settings) select{height:36px;min-width:0;max-width:100%;color:var(--SmartThemeBodyColor);background:var(--SmartThemeBlurTintColor);border:1px solid var(--SmartThemeBorderColor);border-radius:var(--mainBorderRadius,8px);padding:0 12px;font:inherit}
 :is(#awm-extension-settings,#awmMain.awm-panel-settings) button.menu_button{display:inline-flex!important;align-items:center;justify-content:center;box-sizing:border-box;width:auto!important;min-width:max-content;max-width:100%;height:34px;min-height:34px;padding:0 12px;margin:0;white-space:nowrap;writing-mode:horizontal-tb;flex:0 1 auto;font:inherit}
 :is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-extension-toggle-line{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0}
-:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-extension-toggle{display:inline-flex;align-items:center;gap:8px;white-space:nowrap;min-width:0;cursor:pointer}
+:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-extension-toggle{display:inline-flex;align-items:center;gap:8px;white-space:nowrap;min-width:0;margin:0;padding:0;cursor:pointer}
+:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-extension-card .checkbox_label{margin:0;padding:0}
+:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-extension-card input[type="checkbox"]{flex:0 0 auto;width:16px;height:16px;margin:0;padding:0}
 :is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-size-line{margin-top:8px}
 :is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-size-line>span{min-width:145px;white-space:nowrap}
-:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-size-line input[type=range]{flex:1 1 auto;min-width:90px;width:auto;margin:0;accent-color:#789a77}
+:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-size-line input[type=range]{-webkit-appearance:none;appearance:none;flex:1 1 auto;min-width:90px;width:auto;min-height:32px;margin:0;padding:0;background:transparent;accent-color:var(--SmartThemeQuoteColor,#789a77);cursor:pointer}
+:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-size-line input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:4px;background:color-mix(in srgb,var(--SmartThemeBorderColor,#b8b5ad) 70%,transparent)}
+:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-size-line input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:16px;height:16px;margin-top:-4px;border-radius:50%;background:var(--SmartThemeQuoteColor,#789a77);border:2px solid var(--SmartThemeBlurTintColor,#f7f4ed);box-shadow:0 1px 2px rgba(0,0,0,.24)}
+:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-size-line input[type=range]::-moz-range-track{height:8px;border-radius:4px;background:color-mix(in srgb,var(--SmartThemeBorderColor,#b8b5ad) 70%,transparent)}
+:is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-size-line input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:var(--SmartThemeQuoteColor,#789a77);border:2px solid var(--SmartThemeBlurTintColor,#f7f4ed);box-shadow:0 1px 2px rgba(0,0,0,.24)}
 :is(#awm-extension-settings,#awmMain.awm-panel-settings) output{font-variant-numeric:tabular-nums}
+@media(max-width:640px),(pointer:coarse){
+  :is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-size-line input[type=range]{min-height:36px}
+  :is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-size-line input[type=range]::-webkit-slider-thumb{width:24px;height:24px;margin-top:-8px}
+  :is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-size-line input[type=range]::-moz-range-thumb{width:24px;height:24px}
+}
 @media(max-width:520px){
 
   :is(#awm-extension-settings,#awmMain.awm-panel-settings) .awm-extension-actions button.menu_button{flex:1 1 auto}
