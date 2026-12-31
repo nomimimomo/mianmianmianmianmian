@@ -3088,14 +3088,28 @@
         if (!mmPresetNativeModule) mmPresetNativeModule=import('/scripts/openai.js').catch(()=>null);
         return mmPresetNativeModule;
     }
+    function mmPresetActiveCharacterId(manager) {
+        const active=manager?.activeCharacter;
+        if(active&&typeof active==='object'){
+            if(active.id!==undefined&&active.id!==null&&String(active.id)!=='')return active.id;
+        }else if(active!==undefined&&active!==null&&String(active)!==''){
+            return active;
+        }
+        const strategy=manager?.configuration?.promptOrder?.strategy||'global';
+        return strategy==='global'?(manager?.configuration?.promptOrder?.dummyId??100001):null;
+    }
+    function mmPresetFindPromptOrder(settings,activeId) {
+        if(activeId===undefined||activeId===null||!Array.isArray(settings?.prompt_order))return null;
+        const item=settings.prompt_order.find(x=>x&&x.character_id!==undefined&&x.character_id!==null&&String(x.character_id)===String(activeId));
+        return Array.isArray(item?.order)?item.order:null;
+    }
     function mmPresetEntries(native,scope,groupState) {
         const context=hostWindow.SillyTavern?.getContext?.();
         const manager=native?.promptManager;
         const settings=manager?.serviceSettings||context?.chatCompletionSettings||native?.oai_settings;
         if (!Array.isArray(settings?.prompts)||!Array.isArray(settings?.prompt_order))throw Error('当前预设数据尚未就绪，请稍后重新打开。');
-        const strategy=manager?.configuration?.promptOrder?.strategy||'global';
-        const activeId=manager?.activeCharacter?.id??(strategy==='global'?(manager?.configuration?.promptOrder?.dummyId??100001):null);
-        const order=settings.prompt_order.find(x=>String(x.character_id)===String(activeId))?.order;
+        const activeId=mmPresetActiveCharacterId(manager);
+        const order=mmPresetFindPromptOrder(settings,activeId);
         if (!Array.isArray(order))throw Error('当前预设的条目链接尚未就绪，请稍后重新打开。');
         const byId=new Map(),seen=new Set(),entries=[];
         const groups=new Map((groupState?.groups||[]).map(group=>[group.id,group]));
@@ -3119,11 +3133,46 @@
         const manager=native?.promptManager;
         const settings=manager?.serviceSettings||context?.chatCompletionSettings||native?.oai_settings;
         if (!Array.isArray(settings?.prompts)||!Array.isArray(settings?.prompt_order))throw Error('当前预设数据尚未就绪，请稍后重新打开。');
-        const strategy=manager?.configuration?.promptOrder?.strategy||'global';
-        const activeId=manager?.activeCharacter?.id??(strategy==='global'?(manager?.configuration?.promptOrder?.dummyId??100001):null);
-        const order=settings.prompt_order.find(x=>String(x.character_id)===String(activeId))?.order;
+        const activeId=mmPresetActiveCharacterId(manager);
+        const order=mmPresetFindPromptOrder(settings,activeId);
         if (!Array.isArray(order))throw Error('当前预设的条目链接尚未就绪，请稍后重新打开。');
         return {context,manager,settings,order,activeId};
+    }
+    function mmPresetEditLocateDebugState() {
+        const target=typeof globalThis!=='undefined'?globalThis:hostWindow;
+        let state=target.__awmPresetEditLocateDebug;
+        if(!state||typeof state!=='object'){
+            const logs=[];
+            state={
+                enabled:false,
+                logs,
+                clear(){logs.length=0;},
+                getLogs(){return logs.slice();},
+            };
+            target.__awmPresetEditLocateDebug=state;
+            if(hostWindow&&hostWindow!==target)hostWindow.__awmPresetEditLocateDebug=state;
+        }
+        return state;
+    }
+    function mmPresetEditLocateLog(action,meta={}) {
+        const state=mmPresetEditLocateDebugState();
+        if(!state.enabled)return;
+        const record={
+            ts:Date.now(),
+            action:String(action||''),
+            field:meta.field==='name'||meta.field==='content'?meta.field:'',
+            hitIndex:Number.isFinite(meta.hitIndex)?meta.hitIndex:-1,
+            hitCount:Number.isFinite(meta.hitCount)?meta.hitCount:0,
+            start:Number.isFinite(meta.start)?meta.start:-1,
+            end:Number.isFinite(meta.end)?meta.end:-1,
+            scrollTop:Number.isFinite(meta.scrollTop)?Math.round(meta.scrollTop):-1,
+            targetScrollTop:Number.isFinite(meta.targetScrollTop)?Math.round(meta.targetScrollTop):-1,
+            clientHeight:Number.isFinite(meta.clientHeight)?Math.round(meta.clientHeight):-1,
+            reasonCode:String(meta.reasonCode||'OK'),
+        };
+        state.logs.push(record);
+        if(state.logs.length>100)state.logs.splice(0,state.logs.length-100);
+        try{console.debug('[awm-preset-edit-locate]',record);}catch(_){}
     }
     function mmPresetToggleDebugState() {
         const target=typeof globalThis!=='undefined'?globalThis:hostWindow;
@@ -3213,12 +3262,14 @@
         }
         return groups;
     }
-    function mmPresetHighlight(node,text,keyword,marks=null) {
+    function mmPresetHighlight(node,text,keyword,marks=null,source='',hitRecords=null) {
         text=String(text??'');let cursor=0;
         for(const hit of mmPresetMatches(text,keyword)){
             node.append(root.createTextNode(text.slice(cursor,hit.start)));
             const mark=root.createElement('mark');mark.textContent=text.slice(hit.start,hit.end);
-            node.append(mark);marks?.push(mark);cursor=hit.end;
+            node.append(mark);marks?.push(mark);
+            hitRecords?.push({source,start:hit.start,end:hit.end,mark});
+            cursor=hit.end;
         }
         node.append(root.createTextNode(text.slice(cursor)));
     }
@@ -3331,9 +3382,11 @@
         let saving=false,draftName='',presetDirty=false,lastFocusedId='';
         let mode='search',searchQuery='',insertQuery='',searchScope='enabled',selectedCategory='',selectedStyleId='',matchedStyles=[],scrollRestoreSeq=0;
         let presetGen=1,lastObservedPresetName='';
+        let entryState=null,hits=[],mirrorEl=null,calibrationCleanup=null;
         const drafts=new Map();
         const togglingIds=new Set();
         mmPresetToggleDebugState();
+        mmPresetEditLocateDebugState();
         const hasPending=()=>drafts.size>0||presetDirty;
         const currentName=()=>(native?.promptManager?.serviceSettings||native?.oai_settings)?.preset_settings_openai;
         const syncPresetGen=()=>{
@@ -3704,12 +3757,174 @@
                 restoreResultsScroll(scrollKeep);
             }
         };
+        const abortCalibration=()=>{
+            if(typeof calibrationCleanup==='function'){
+                const fn=calibrationCleanup;calibrationCleanup=null;fn();
+            }
+        };
+        const ensureMirrorEl=()=>{
+            if(mirrorEl?.isConnected)return mirrorEl;
+            const node=root.createElement('div');
+            node.setAttribute('aria-hidden','true');
+            node.style.cssText='position:fixed;visibility:hidden;pointer-events:none;top:-9999px;left:-9999px;margin:0;overflow:hidden;white-space:pre-wrap;contain:layout style;';
+            (root.body||dialog).appendChild(node);
+            mirrorEl=node;
+            return node;
+        };
+        const measureTextareaHit=(textarea,start,end)=>{
+            const mirror=ensureMirrorEl();
+            const cs=hostWindow.getComputedStyle?hostWindow.getComputedStyle(textarea):null;
+            if(!cs||!textarea.clientWidth)return {top:0,height:0};
+            const copyProps=['paddingTop','paddingRight','paddingBottom','paddingLeft','borderTopWidth','borderRightWidth','borderBottomWidth','borderLeftWidth','fontFamily','fontSize','fontWeight','fontStyle','fontVariant','lineHeight','letterSpacing','wordSpacing','tabSize','textIndent','textTransform','wordBreak','overflowWrap','direction'];
+            for(const prop of copyProps){
+                if(cs[prop]!==undefined)mirror.style[prop]=cs[prop];
+            }
+            mirror.style.boxSizing='border-box';
+            mirror.style.borderStyle='solid';
+            mirror.style.borderColor='transparent';
+            mirror.style.whiteSpace='pre-wrap';
+            const borderX=(parseFloat(cs.borderLeftWidth)||0)+(parseFloat(cs.borderRightWidth)||0);
+            mirror.style.width=(textarea.clientWidth+borderX)+'px';
+            mirror.style.height='auto';
+            const val=String(textarea.value||'');
+            const s=Math.max(0,Math.min(val.length,Number(start)||0));
+            const e=Math.max(s,Math.min(val.length,Number(end)||s));
+            const marker=root.createElement('span');
+            marker.dataset.mirrorHit='1';
+            marker.textContent=val.slice(s,e)||'\u200b';
+            mirror.replaceChildren(root.createTextNode(val.slice(0,s)),marker);
+            const fallbackH=parseFloat(cs.lineHeight)||parseFloat(cs.fontSize)||20;
+            return {top:marker.offsetTop||0,height:marker.offsetHeight||fallbackH};
+        };
+        const computeTargetScrollTop=(textarea,start,end)=>{
+            const measured=measureTextareaHit(textarea,start,end);
+            const maxScroll=Math.max(0,textarea.scrollHeight-textarea.clientHeight);
+            const raw=measured.top-Math.max(0,textarea.clientHeight*0.3);
+            return Math.max(0,Math.min(maxScroll,Math.round(raw)));
+        };
+        const locateTextareaHit=(textarea,hit,{focusEditor=true,action='ENTER_EDIT',hitIndex=position,hitCount=hits.length}={})=>{
+            abortCalibration();
+            if(!textarea?.isConnected||!hit)return;
+            const now=()=>hostWindow.performance?.now?.()??Date.now();
+            if(focusEditor){try{textarea.focus({preventScroll:true});}catch(_){try{textarea.focus();}catch(__){}}}
+            try{textarea.setSelectionRange?.(hit.start,hit.end);}catch(_){}
+            let expectedTop=computeTargetScrollTop(textarea,hit.start,hit.end);
+            let programmaticUntil=now()+80;
+            let lastW=textarea.clientWidth,lastH=textarea.clientHeight;
+            textarea.scrollTop=expectedTop;
+            mmPresetEditLocateLog(action,{field:'content',hitIndex,hitCount,start:hit.start,end:hit.end,scrollTop:textarea.scrollTop,targetScrollTop:expectedTop,clientHeight:textarea.clientHeight,reasonCode:'LOCATED'});
+            const windowEnd=now()+500;
+            let active=true,rafId=0,ro=null;
+            const timers=[];
+            const cleanup=()=>{
+                if(!active)return;
+                active=false;
+                for(const id of timers)hostWindow.clearTimeout(id);
+                timers.length=0;
+                if(rafId&&hostWindow.cancelAnimationFrame){hostWindow.cancelAnimationFrame(rafId);rafId=0;}
+                ro?.disconnect?.();ro=null;
+                for(const ev of ['wheel','touchstart','pointerdown','keydown','input','compositionstart']){
+                    textarea.removeEventListener(ev,onUserTakeover,true);
+                }
+                textarea.removeEventListener('scroll',onScroll,true);
+                root.removeEventListener('selectionchange',onSelectionChange,true);
+                hostWindow.visualViewport?.removeEventListener('resize',onViewportChange);
+                hostWindow.visualViewport?.removeEventListener('scroll',onViewportChange);
+                if(calibrationCleanup===cleanup)calibrationCleanup=null;
+            };
+            const handoff=reasonCode=>{
+                if(!active)return;
+                cleanup();
+                mmPresetEditLocateLog('USER_HANDOFF',{field:'content',hitIndex,hitCount,start:hit.start,end:hit.end,scrollTop:textarea.scrollTop,targetScrollTop:expectedTop,clientHeight:textarea.clientHeight,reasonCode});
+            };
+            const onUserTakeover=ev=>handoff('USER_'+String(ev?.type||'EVENT').toUpperCase());
+            const onScroll=()=>{
+                if(!active)return;
+                if(now()>programmaticUntil&&Math.abs(textarea.scrollTop-expectedTop)>8)handoff('USER_SCROLL');
+            };
+            const onSelectionChange=()=>{
+                if(!active||root.activeElement!==textarea||now()<=programmaticUntil)return;
+                if(textarea.selectionStart!==hit.start||textarea.selectionEnd!==hit.end)handoff('USER_SELECTION');
+            };
+            const recalibrate=reasonCode=>{
+                if(!active)return;
+                if(!textarea.isConnected||now()>windowEnd){cleanup();return;}
+                const sizeChanged=textarea.clientWidth!==lastW||textarea.clientHeight!==lastH;
+                if(sizeChanged){
+                    lastW=textarea.clientWidth;lastH=textarea.clientHeight;
+                    expectedTop=computeTargetScrollTop(textarea,hit.start,hit.end);
+                }
+                if(sizeChanged||Math.abs(textarea.scrollTop-expectedTop)>8){
+                    programmaticUntil=now()+80;
+                    textarea.scrollTop=expectedTop;
+                    mmPresetEditLocateLog('RECALIBRATE',{field:'content',hitIndex,hitCount,start:hit.start,end:hit.end,scrollTop:textarea.scrollTop,targetScrollTop:expectedTop,clientHeight:textarea.clientHeight,reasonCode});
+                }
+            };
+            const onViewportChange=()=>recalibrate('VISUAL_VIEWPORT');
+            for(const ev of ['wheel','touchstart','pointerdown','keydown','input','compositionstart']){
+                textarea.addEventListener(ev,onUserTakeover,{capture:true,passive:true});
+            }
+            textarea.addEventListener('scroll',onScroll,{capture:true,passive:true});
+            root.addEventListener('selectionchange',onSelectionChange,true);
+            hostWindow.visualViewport?.addEventListener('resize',onViewportChange);
+            hostWindow.visualViewport?.addEventListener('scroll',onViewportChange);
+            if(typeof hostWindow.ResizeObserver==='function'){
+                ro=new hostWindow.ResizeObserver(()=>recalibrate('RESIZE_OBSERVER'));
+                ro.observe(textarea);
+            }
+            if(hostWindow.requestAnimationFrame){
+                rafId=hostWindow.requestAnimationFrame(()=>{rafId=0;recalibrate('RAF');});
+            }
+            timers.push(hostWindow.setTimeout(()=>recalibrate('TIMER_150'),150));
+            timers.push(hostWindow.setTimeout(()=>recalibrate('TIMER_350'),350));
+            timers.push(hostWindow.setTimeout(()=>cleanup(),520));
+            calibrationCleanup=cleanup;
+        };
+        const rebuildEntryHits=()=>{
+            if(!entryState){hits=[];marks=[];return;}
+            const next=[];
+            for(const key of ['name','content']){
+                const field=entryState.fields[key];
+                if(!field)continue;
+                if(field.editing&&field.node?.isConnected){
+                    if(entryState.keyword){
+                        for(const m of mmPresetMatches(field.node.value,entryState.keyword)){
+                            next.push({source:key,start:m.start,end:m.end,mark:null});
+                        }
+                    }
+                }else if(Array.isArray(field.records)){
+                    for(const rec of field.records){
+                        if(rec.mark?.isConnected)next.push(rec);
+                    }
+                }
+            }
+            hits=next;
+            marks=next.map(h=>h.mark).filter(Boolean);
+        };
+        const syncPositionUi=()=>{
+            if(!hits.length){q('position').textContent='0 / 0';q('prev').disabled=q('next').disabled=true;return;}
+            position=Math.max(0,Math.min(position,hits.length-1));
+            q('position').textContent=(position+1)+' / '+hits.length;
+            q('prev').disabled=q('next').disabled=hits.length<2;
+        };
         const editField=(node,prompt,key)=>{
             if(prompt.marker)return;
             node.tabIndex=0;node.setAttribute('aria-label',key==='name'?'点击编辑条目名称':'点击编辑条目正文');
-            const begin=()=>{
+            const begin=event=>{
                 if(saving)return;
                 const fieldPreset=currentName();
+                const kw=entryState?entryState.keyword:activeSearchKeyword();
+                let chosen=null;
+                if(kw&&entryState){
+                    rebuildEntryHits();
+                    const clickedMark=event?.target?.closest?.('mark');
+                    if(clickedMark){
+                        const idx=hits.findIndex(h=>h.source===key&&h.mark===clickedMark);
+                        if(idx>=0)chosen=hits[idx];
+                    }
+                    if(!chosen&&hits[position]?.source===key)chosen=hits[position];
+                    if(!chosen)chosen=hits.find(h=>h.source===key)||null;
+                }
                 const input=el(key==='name'?'input':'textarea','awm-preset-inline-editor');
                 input.value=prompt[key]||'';input.setAttribute('aria-label',key==='name'?'条目名称':'条目正文');
                 if(key==='content'){input.rows=2;q('full').classList.add('awm-preset-editing-content');q('full').scrollTop=0;}
@@ -3719,36 +3934,83 @@
                     prompt[key]=input.value;
                     q('save-status').textContent='';
                     syncDirtyBadge();
+                    if(entryState){rebuildEntryHits();syncPositionUi();}
                 };
-                node.replaceWith(input);input.focus();
-                marks=marks.filter(mark=>mark.isConnected);jump(0);
+                if(entryState)entryState.fields[key]={node:input,editing:true,marks:[],records:[]};
+                q('full').querySelectorAll('.awm-current-hit').forEach(el=>el.classList.remove('awm-current-hit'));
+                node.replaceWith(input);
+                if(!kw){
+                    input.focus();
+                    mmPresetEditLocateLog('ENTER_EDIT',{field:key,hitIndex:-1,hitCount:0,start:-1,end:-1,reasonCode:'NO_KEYWORD'});
+                    return;
+                }
+                rebuildEntryHits();
+                if(chosen){
+                    let resolved=hits.findIndex(h=>h.source===key&&h.start===chosen.start&&h.end===chosen.end);
+                    if(resolved<0)resolved=hits.findIndex(h=>h.source===key);
+                    if(resolved>=0){
+                        position=resolved;syncPositionUi();
+                        const hit=hits[position];
+                        if(key==='content'){
+                            locateTextareaHit(input,hit,{focusEditor:true,action:'ENTER_EDIT',hitIndex:position,hitCount:hits.length});
+                        }else{
+                            try{input.focus({preventScroll:true});}catch(_){input.focus();}
+                            try{input.setSelectionRange?.(hit.start,hit.end);}catch(_){}
+                            mmPresetEditLocateLog('ENTER_EDIT',{field:'name',hitIndex:position,hitCount:hits.length,start:hit.start,end:hit.end,reasonCode:'LOCATED'});
+                        }
+                        return;
+                    }
+                }
+                try{input.focus({preventScroll:true});}catch(_){input.focus();}
+                syncPositionUi();
+                mmPresetEditLocateLog('ENTER_EDIT',{field:key,hitIndex:position,hitCount:hits.length,start:-1,end:-1,reasonCode:'NO_FIELD_HIT'});
             };
-            node.onclick=begin;node.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();begin();}};
+            node.onclick=begin;node.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();begin(event);}};
         };
         const alive=()=>dialog.isConnected&&dialog.open;
-        const fail=error=>{viewId=null;marks=[];q('view').hidden=true;q('results').hidden=false;q('summary').textContent=error.message;q('results').replaceChildren();};
-        const jump=index=>{
-            if(!marks.length){q('position').textContent='0 / 0';q('prev').disabled=q('next').disabled=true;return;}
-            marks[position]?.classList.remove('awm-current-hit');position=(index+marks.length)%marks.length;
-            const mark=marks[position];mark.classList.add('awm-current-hit');q('position').textContent=(position+1)+' / '+marks.length;
-            q('prev').disabled=q('next').disabled=marks.length<2;
+        const fail=error=>{abortCalibration();entryState=null;hits=[];viewId=null;marks=[];q('view').hidden=true;q('results').hidden=false;q('summary').textContent=error.message;q('results').replaceChildren();};
+        const jump=(index,{focusEditor=true}={})=>{
+            q('full').querySelectorAll('.awm-current-hit').forEach(el=>el.classList.remove('awm-current-hit'));
+            rebuildEntryHits();
+            if(!hits.length){syncPositionUi();return;}
+            position=(index+hits.length)%hits.length;
+            syncPositionUi();
+            const hit=hits[position];
+            const field=entryState?.fields?.[hit.source];
+            if(field?.editing&&field.node?.isConnected){
+                if(hit.source==='content'){
+                    locateTextareaHit(field.node,hit,{focusEditor,action:'NAV_JUMP',hitIndex:position,hitCount:hits.length});
+                }else{
+                    if(focusEditor){try{field.node.focus({preventScroll:true});}catch(_){field.node.focus();}}
+                    try{field.node.setSelectionRange?.(hit.start,hit.end);}catch(_){}
+                    mmPresetEditLocateLog('NAV_JUMP',{field:'name',hitIndex:position,hitCount:hits.length,start:hit.start,end:hit.end,reasonCode:'LOCATED'});
+                }
+                return;
+            }
+            const mark=hit.mark;
+            if(!mark?.isConnected)return;
+            mark.classList.add('awm-current-hit');
             const scroller=q('full'),a=mark.getBoundingClientRect(),b=scroller.getBoundingClientRect();
             scroller.scrollTop+=a.top-b.top-Math.max(0,(scroller.clientHeight-a.height)/2);
         };
         const showEntry=(identifier,index=0,focusView=true)=>{
             if(saving||mode==='insert')return;
             try{
+                abortCalibration();
                 const prompt=entries().find(x=>x.identifier===identifier);
-                if(!prompt){viewId=null;q('view').hidden=true;q('results').hidden=false;renderResults(resultScroll);return;}
+                if(!prompt){entryState=null;hits=[];viewId=null;q('view').hidden=true;q('results').hidden=false;renderResults(resultScroll);return;}
                 captureResultsScroll();
-                viewId=identifier;marks=[];position=0;q('full').replaceChildren();q('full').classList.remove('awm-preset-editing-content');
+                viewId=identifier;marks=[];hits=[];position=0;q('full').replaceChildren();q('full').classList.remove('awm-preset-editing-content');
                 const kw=activeSearchKeyword();
-                const title=el('h4','awm-preset-full-title');if(prompt.name)mmPresetHighlight(title,prompt.name,kw,marks);else title.textContent='未命名条目';
-                const body=el('div','awm-preset-body');mmPresetHighlight(body,prompt.content,kw,marks);
+                const titleMarks=[],titleRecords=[],bodyMarks=[],bodyRecords=[];
+                const title=el('h4','awm-preset-full-title');if(prompt.name)mmPresetHighlight(title,prompt.name,kw,titleMarks,'name',titleRecords);else title.textContent='未命名条目';
+                const body=el('div','awm-preset-body');mmPresetHighlight(body,prompt.content,kw,bodyMarks,'content',bodyRecords);
+                entryState={prompt,keyword:kw,fields:{name:{node:title,editing:false,marks:titleMarks,records:titleRecords},content:{node:body,editing:false,marks:bodyMarks,records:bodyRecords}}};
                 if(prompt.searchGroup)q('full').append(el('p','awm-preset-result-group-label',prompt.searchGroup.name));
                 q('full').append(title,body);editField(title,prompt,'name');editField(body,prompt,'content');
                 q('results').hidden=true;q('view').hidden=false;
-                jump(Math.min(index,Math.max(0,marks.length-1)));if(focusView)q('full').focus({preventScroll:true});
+                rebuildEntryHits();
+                jump(Math.min(index,Math.max(0,hits.length-1)),{focusEditor:false});if(focusView)q('full').focus({preventScroll:true});
             }catch(error){fail(error);}
         };
         const renderResults=(preservedScroll=null)=>{
@@ -3756,6 +4018,7 @@
             hostWindow.clearTimeout(timer);
             const targetScroll=typeof preservedScroll==='number'?preservedScroll:captureResultsScroll();
             try{
+                abortCalibration();entryState=null;hits=[];
                 const isInsert=mode==='insert';
                 const text=isInsert?'':activeSearchKeyword();
                 const prompts=entries(isInsert?'all':searchScope);
@@ -4030,7 +4293,7 @@
         });
         mmBindPerfSearch(q('search'),(_,queryMode)=>{
             if(!dialog.open||mode!==queryMode)return;
-            if(mode!=='insert'){renderResults();return;}
+            if(mode!=='insert'){if(!q('search').value.trim())abortCalibration();renderResults();return;}
             const scrollKeep=captureResultsScroll();
             renderStylePicker();
             restoreResultsScroll(scrollKeep);
@@ -4038,7 +4301,7 @@
             invalidate:()=>hostWindow.clearTimeout(timer),
             prepare:value=>{
                 if(mode==='insert')insertQuery=value;
-                else searchQuery=value;
+                else{searchQuery=value;if(!value.trim())abortCalibration();}
                 return mode;
             },
         });
@@ -4046,14 +4309,14 @@
             searchScope=q('scope').value;
             renderResults();
         };
-        q('back').onclick=()=>{viewId=null;marks=[];q('view').hidden=true;q('results').hidden=false;restoreResultsScroll(resultScroll);q('results').focus({preventScroll:true});};
+        q('back').onclick=()=>{abortCalibration();entryState=null;hits=[];viewId=null;marks=[];q('view').hidden=true;q('results').hidden=false;restoreResultsScroll(resultScroll);q('results').focus({preventScroll:true});};
         q('prev').onclick=()=>jump(position-1);q('next').onclick=()=>jump(position+1);
         const closeSearch=()=>{if(saving)return;restoreOnClose=dialog.contains(root.activeElement);dialog.close();};
         q('close').onclick=closeSearch;
         dialog.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();closeSearch();}});
         const context=hostWindow.SillyTavern?.getContext?.(),event=context?.eventTypes?.OAI_PRESET_CHANGED_AFTER||context?.event_types?.OAI_PRESET_CHANGED_AFTER;
         const changed=()=>{
-            if(!ready||!alive()||saving||dialog.querySelector('.awm-preset-inline-editor'))return;
+            if(!ready||!alive()||saving||(viewId!==null&&dialog.querySelector('.awm-preset-inline-editor')))return;
             const scrollKeep=captureResultsScroll();
             renderStylePicker();
             if(viewId!==null&&mode==='search')showEntry(viewId,position,false);
@@ -4080,6 +4343,9 @@
         for(const type of ['input','change','click'])root.addEventListener(type,edited,true);
         for(const type of ['blur','focusout'])root.addEventListener(type,handoff,true);
         dialog.addEventListener('close',()=>{
+            abortCalibration();
+            mirrorEl?.remove?.();mirrorEl=null;
+            entryState=null;hits=[];
             hostWindow.clearTimeout(editTimer);
             hostWindow.removeEventListener('awm-preset-styles-changed',changed);
             for(const type of ['input','change','click'])root.removeEventListener(type,edited,true);
@@ -4095,7 +4361,7 @@
         },{once:true});
         mmPresetWithoutBlur(focus,()=>{dialog.show();mmToolDialogBind(dialog);{const coarse=!!hostWindow.matchMedia?.('(pointer: coarse)')?.matches;if(!coarse&&!(hostWindow.innerWidth<=600))q('search').focus({preventScroll:true});}});
         try{
-            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=17.9')]);
+            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=18.4')]);
             if(!alive())return;
             native=host;readGroups=tools.getPresetPromptGroupState;
             styleBridge=tools.presetStyleBridge||hostWindow.__awmPresetStyleBridge||null;
@@ -4411,7 +4677,7 @@
                 restore.onclick=async()=>{
                     if(busy)return;setBusy(true);status('正在读取备份…');
                     try{
-                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=17.9');
+                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=18.4');
                         if(typeof hostWindow.__awmBackupRestore!=='function')throw Error('备份恢复尚未加载，请重试');
                         const result=await hostWindow.__awmBackupRestore({name:item.name,parentDialog:dialog,readText:async()=>await(await mmBackupFetch('/api/backups/chat/download',{name:item.name})).text()});
                         if(result)status('已恢复为聊天文件：'+(result.name||result.fileName||'新聊天')+'。原备份保留。');else status('已取消恢复');
@@ -5108,8 +5374,8 @@
     const MM_STORAGE_CHOICE = ID + '_storage_choice_v1';
     const MM_LOCAL_KEY = ID + '_all_data_v2';
     const MM_EDITOR_ASSET_PATHS = {
-        editor: './vendor/mm-editor.html?v=17.9',
-        user: './vendor/mm-user.html?v=17.9',
+        editor: './vendor/mm-editor.html?v=18.4',
+        user: './vendor/mm-user.html?v=18.4',
     };
     const mmEditorHtmlCache = { editor: '', user: '' };
     const mmEditorHtmlInflight = { editor: null, user: null };
@@ -5207,7 +5473,7 @@
     }
     function mmExportDiagnostics() {
         mmLog('ui', 'settings', 'export-log');
-        const blob = new Blob([JSON.stringify({ version: '17.9', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
+        const blob = new Blob([JSON.stringify({ version: '18.4', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
         const link = root.createElement('a'); link.href = URL.createObjectURL(blob);
         link.download = mmNextLogName(); link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     }
@@ -7678,7 +7944,7 @@
     const MM_LAUNCHER_FALLBACK_SVG = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="28" fill="#f7f4ef" stroke="#5b554e" stroke-width="3"/><circle cx="24" cy="28" r="3.5" fill="#5b554e"/><circle cx="40" cy="28" r="3.5" fill="#5b554e"/><path d="M22 39q10 8 20 0" fill="none" stroke="#5b554e" stroke-width="3" stroke-linecap="round"/></svg>');
     const MM_LAUNCHER_IMAGE = (() => {
         try {
-            const url = new URL('./vendor/mask-idle.png?v=17.9', import.meta.url);
+            const url = new URL('./vendor/mask-idle.png?v=18.4', import.meta.url);
             if (url.protocol === 'http:' || url.protocol === 'https:') return url.href;
         } catch (_) {}
         return MM_LAUNCHER_FALLBACK_SVG;
@@ -7732,7 +7998,7 @@
         button.style.right=button.style.bottom='auto';
         awmLauncherPositions.set(button,{restTop:adapting?restTop:top,avoiding:adapting});
     }
-    const loadLauncherTools = () => import('./vendor/selected-tools.js?v=17.9');
+    const loadLauncherTools = () => import('./vendor/selected-tools.js?v=18.4');
     function launcherLog(status) {
         if (hostWindow.__awmLauncherDebug === true) hostWindow.console?.debug('[小章鱼]', status);
     }
@@ -7785,135 +8051,100 @@
             target.addEventListener(type, handler, capture);
             listeners.push(() => target.removeEventListener(type, handler, capture));
         }
-        let press = null, timer, hint, blockUntil = 0, generation = 0;
-        const valid = p => p.generation === generation && button.isConnected && !button.hidden && !root.hidden;
+        let press = null, timer, generation = 0, suppressClickUntil = 0;
         const now = () => hostWindow.performance.now();
-        const elapsed = p => now() - p.start;
+        const valid = p => p.generation === generation && button.isConnected && !button.hidden && !root.hidden;
+        const storage = () => hostWindow.__awmFloatingOrbStorage;
+        const panel = () => { if (!storage()?.close()) open(); };
         function clearHold() {
             hostWindow.clearTimeout(timer);
-            hint?.remove();
-            hint = null;
+            delete button.dataset.awmHoldStage;
         }
-        function clearPress() {
-            clearHold();
+        function finish(p) {
+            p.consumed = true;
             press = null;
-            blockUntil = now() + 600;
+            suppressClickUntil = now() + 400;
+            clearHold();
+            try { button.releasePointerCapture(p.id); } catch {}
         }
         function cancel() {
             generation++;
-            if (!press) return;
-            const id = press.id;
-            clearPress();
-            try { button.releasePointerCapture(id); } catch {}
-            launcherLog('cancel');
+            if (press) { finish(press); launcherLog('cancel'); }
         }
         mmCreateLauncher.cleanup = () => {
-            if (retryTimer) { hostWindow.clearTimeout(retryTimer); retryTimer = 0; }
+            if (retryTimer) hostWindow.clearTimeout(retryTimer);
             cancel();
             for (const off of listeners) off();
             button.remove();
+            storage()?.stop();
             mmCreateLauncher.cleanup = null;
             launcherLog('destroy');
         };
-        function showHint(text) {
-            if (!hint) {
-                hint = root.createElement('span');
-                hint.className = 'awm-launcher-hint';
-                hint.setAttribute('role', 'status');
-                hint.style.cssText = 'position:fixed;top:12%;left:50%;transform:translateX(-50%);z-index:2147483001;pointer-events:none;background:#333;color:white;padding:8px 12px;border-radius:8px;width:max-content;max-width:90vw';
-                root.body.appendChild(hint);
-            }
-            hint.textContent = text;
-        }
-        async function showCombos(p) {
-            p.menu = true;
-            hostWindow.clearTimeout(timer);
-            if (press === p) showHint('苹果糖');
-            else clearHold();
+        async function toggleRing(p) {
             try {
-                if (typeof hostWindow.__awmOpenComboShowcase !== 'function') {
-                    launcherLog('lazy-start');
-                    const flush = hostWindow.__awmFlushLazyStarts ?? (await loadLauncherTools()).flushLazyStarts;
-                    if (!valid(p)) return;
-                    await flush?.('launcher');
-                }
+                if (!storage()) await loadLauncherTools();
                 if (!valid(p)) return;
-                if (typeof hostWindow.__awmOpenComboShowcase === 'function') {
-                    p.opened = true;
-                    await hostWindow.__awmOpenComboShowcase();
-                    launcherLog('showcase-ok');
-                    return;
-                }
-                if (typeof hostWindow.__awmLauncherLongPress !== 'function') {
-                    launcherLog('bridge-missing');
-                    return toast('秘方橱窗尚未就绪', 'warning');
-                }
-                p.opened = true;
-                await hostWindow.__awmLauncherLongPress(button, press === p ? p.event : undefined);
-                launcherLog('menu-ok');
+                if (!storage()) throw Error();
+                if (!storage().toggle(button)) toast('暂无可收纳的悬浮球', 'info');
             } catch {
-                if (valid(p)) { launcherLog('menu-failed'); toast('秘方橱窗启动失败', 'warning'); }
+                if (valid(p)) { launcherLog('ring-failed'); toast('悬浮球收纳启动失败', 'warning'); }
             }
         }
         function advance(p) {
-            if (press !== p || p.moved || p.menu) return;
-            if (root.hidden || button.hidden || !button.isConnected) return cancel();
-            const ms = elapsed(p);
-            if (ms >= 1000) return showCombos(p);
-            if (ms >= 350 && !p.hinted) {
-                p.hinted = true;
-                showHint('打码');
-            }
-            timer = hostWindow.setTimeout(() => advance(p), (p.hinted ? 1000 : 350) - ms);
+            if (press !== p || p.moved) return;
+            if (!valid(p)) return cancel();
+            const ms = now() - p.start;
+            if (ms >= 500) button.dataset.awmHoldStage = ms >= 1000 ? 'mask' : 'ring';
+            if (ms < 1000) timer = hostWindow.setTimeout(() => advance(p), (ms < 500 ? 500 : 1000) - ms);
         }
-        listen(root, 'pointerdown', e => {
-            if (!press || e.pointerId !== press.id) cancel();
-        }, true);
+        listen(root, 'pointerdown', () => { if (!press) generation++; }, true);
         listen(button, 'pointerdown', e => {
-            if (press || e.isPrimary === false || e.button !== 0) return cancel();
+            if (press || e.isPrimary === false || e.button !== 0) return;
             e.preventDefault();
             const { left, top } = button.getBoundingClientRect();
-            const p = press = { generation: ++generation, id: e.pointerId, start: now(), event: e, left, top };
-            try { button.setPointerCapture(e.pointerId); } catch (_) {}
-            advance(p);
+            press = { generation: ++generation, id: e.pointerId, start: now(), event: e, left, top };
+            try { button.setPointerCapture(e.pointerId); } catch {}
+            advance(press);
         });
         function move(e) {
             const p = press;
-            if (!p || p.id !== e.pointerId || p.opened) return;
+            if (!p || p.id !== e.pointerId) return;
             const dx = e.clientX - p.event.clientX, dy = e.clientY - p.event.clientY;
-            if (!p.moved && !(Math.hypot(dx, dy) > 6)) return;
-            if (!p.moved) { generation++; clearHold(); launcherLog('drag'); }
+            if (!p.moved && Math.hypot(dx, dy) <= 10) return;
+            if (!p.moved) { clearHold(); storage()?.close(); launcherLog('drag'); }
             p.moved = true;
             button.style.left = p.left + dx + 'px'; button.style.top = p.top + dy + 'px';
             button.style.right = button.style.bottom = 'auto';
             mmLauncherClamp(button, undefined, true);
         }
-        listen(button, 'pointermove', move);
-        listen(button, 'pointerup', e => {
+        listen(root, 'pointermove', move, true);
+        listen(root, 'pointerup', e => {
             const p = press;
-            if (!p || p.id !== e.pointerId) return;
-            if (root.hidden || button.hidden || !button.isConnected) return cancel();
-            const ms = elapsed(p);
+            if (!p || p.consumed || p.id !== e.pointerId) return;
+            if (!valid(p)) return cancel();
+            const ms = now() - p.start;
             if (!p.moved) move(e);
-            clearPress();
-            if (p.menu) return;
+            finish(p);
             if (p.moved) {
-                try { hostWindow.localStorage.setItem(MM_LAUNCHER_KEY + '.position', JSON.stringify({ x: button.offsetLeft, y: button.offsetTop })); } catch (_) {}
-            } else if (ms >= 1000) showCombos(p);
-            else if (ms >= 350) void mmToggleMaskFromLauncher(() => valid(p));
-            else { launcherLog('panel'); open(); }
-        });
+                try { hostWindow.localStorage.setItem(MM_LAUNCHER_KEY + '.position', JSON.stringify({ x: button.offsetLeft, y: button.offsetTop })); } catch {}
+            } else if (ms >= 1000) {
+                storage()?.close();
+                void mmToggleMaskFromLauncher(() => valid(p));
+            } else if (ms >= 500) void toggleRing(p);
+            else { launcherLog('panel'); panel(); }
+        }, true);
         for (const type of ['pointercancel', 'lostpointercapture']) {
-            listen(button, type, e => { if (press?.id === e.pointerId) cancel(); });
+            listen(root, type, e => { if (press?.id === e.pointerId) cancel(); }, true);
         }
         listen(hostWindow, 'blur', cancel);
         listen(root, 'visibilitychange', cancel);
-        listen(button, 'awm-launcher-hidden', cancel);
+        listen(button, 'awm-launcher-hidden', () => { cancel(); storage()?.close(); });
         listen(button, 'contextmenu', e => { e.preventDefault(); e.stopImmediatePropagation(); });
         listen(button, 'click', e => {
             e.preventDefault(); e.stopImmediatePropagation();
-            if (!press && e.detail === 0 && now() >= blockUntil) open();
+            if (!press && e.detail === 0 && now() >= suppressClickUntil) panel();
         });
+        storage()?.start();
     }
     function createMenuButton() {
         if (root.getElementById('awm-menu-button-v04')) return;
@@ -9496,20 +9727,20 @@
         mmWatchPersonaTags();
         mmInitInlineEditing();
         mmPresetSearchWatch();
-        import('./vendor/selected-tools.js?v=17.9').then(module=>{module.bindExtraToolsSettings?.();}).catch(()=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败'));
+        import('./vendor/selected-tools.js?v=18.4').then(module=>{module.bindExtraToolsSettings?.();}).catch(()=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败'));
         mmInjectExtensionSettings();
         mmBackupIdleInit();
         mmBackupSchedule(true);
-        console.log('[鲜虾鱼板面] V17.9 loaded');
+        console.log('[鲜虾鱼板面] V18.4 loaded');
         try {
             const manifestUrl = new URL('./manifest.json?t=' + Date.now(), import.meta.url);
             fetch(manifestUrl, { credentials: 'same-origin', cache: 'no-store' })
                 .then(res => res.ok ? res.json() : null)
                 .then(data => {
                     const latest = typeof data?.version === 'string' ? data.version.trim() : '';
-                    if (latest && latest !== '17.9' && !hostWindow.__awmVersionHintShown) {
+                    if (latest && latest !== '18.4' && !hostWindow.__awmVersionHintShown) {
                         hostWindow.__awmVersionHintShown = true;
-                        hostWindow.toastr?.info?.(`检测到鲜虾鱼板面已更新至 V${latest}（当前页面缓存为 V17.9），请强刷页面加载最新脚本`, '鲜虾鱼板面', { timeOut: 6000 });
+                        hostWindow.toastr?.info?.(`检测到鲜虾鱼板面已更新至 V${latest}（当前页面缓存为 V18.4），请强刷页面加载最新脚本`, '鲜虾鱼板面', { timeOut: 6000 });
                     }
                 })
                 .catch(() => {});
