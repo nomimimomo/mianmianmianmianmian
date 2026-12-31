@@ -1,4 +1,8 @@
-# 鲜虾鱼板面 V18.8
+# 鲜虾鱼板面 V18.9
+
+## V18.9 更新内容
+
+- **波次 1 技术债清理与无障碍规范收口**：移除未使用的 2 行透传壳 `tools-src/branch-manager.js`（同步更新 `branch-manager.test.cjs` 直接校验 `swipe-history.js`）；将 `settings.css` 全部 16 处 `34px` 按钮/下拉/开关尺寸统一收口至 4px 基准 `36px`，新增 `@media (prefers-reduced-motion: reduce)` 关闭非必要动画与过渡；为 `index.js` 中 12 处核心写盘/刷新/接口/快照空 `catch` 接入默认关闭的脱敏调试日志 `mmSilentError`（`__awmDebugCatch = true` 开启，仅记录阶段名与错误类型名）。
 
 ## V18.8 更新内容
 
@@ -25,10 +29,6 @@
 
 - **划词工具栏原子化展示与逐帧验证收口（#1 返修）**：每次划词统一等待本轮已启用且可用第三方工具就绪后整条原子显示（首可见帧即完整稳定态，零逐个追加、零独立浮窗闪现）；启动即后台安全预热且零改文/零误触发，新工具默认关闭；补齐 `selection-toolbar-guards.test.cjs` 桩与 `selection-capture.cjs` 启停、快速切选区、面板开合逐帧回归。
 - **小章鱼收放与图标极简返修（#4 返修）**：单击（`<500ms`）打开主面板，长按 `≥500ms`（含超过 1 秒）松手仅收放悬浮球环、不再自动打码，打码改为环内独立图标；优先复用原插件图标，去除灰色圆底/黑边/单字/青橙圈与发光，长按仅轻微缩放。
-
-## V18.4 更新内容
-
-- **套餐入口移至预设保存位置（#5）**：将原「保存」文字按钮改为紧凑单 Emoji 按钮，挂载于原生 `#update_oai_preset` 旁且不替换原生保存（补齐防折行 `flex-wrap:nowrap` 与 `min-width:0`）；基于零轮询三层实时同步（`eventSource` 总线 + DOM 委托 + 90ms 防抖）与 `#8` `prompt_order` 实时匹配，匹配某套餐时显示该套餐 Emoji、未匹配时显示独立新套餐 Emoji（`DEFAULT_NEW_COMBO_EMOJI = '✨'`，支持覆盖）；实现 `500ms`/`10px` 短按与长按 100% 互斥（短按覆盖前拍快照、失败回滚；未匹配短按仅新建不覆盖旧套餐；长按仅打开套餐管理；拦截 `click` 补发并支持键盘 `Enter`/`Space`/`Shift+Enter`）；删除当前套餐不自动切换至其他套餐；附默认关闭的脱敏日志 `__awmPresetComboSlotDebug`。
 
 ---
 

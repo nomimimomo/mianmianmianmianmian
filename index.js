@@ -16,6 +16,12 @@
         }
     } catch (_) {}
 
+    function mmSilentError(stage, err) {
+        if (hostWindow.__awmDebugCatch !== true) return;
+        const name = typeof err?.name === 'string' && /^[A-Za-z0-9_]{1,40}$/.test(err.name) ? err.name : 'Error';
+        try { hostWindow.console?.debug?.('[鲜虾鱼板面:catch]', stage, name); } catch {}
+    }
+
     const DEFAULT = {
         styles: [],
         quotes: [],
@@ -3470,9 +3476,9 @@
                     native.openai_settings[presetIndex]=structuredClone(snapshotBase);
                 }
                 mmPresetSyncNativeToggleDom(idKey,nextEnabled);
-                try{hostWindow.__awmPresetPromptConditions?.noteManualToggle?.(idKey,nextEnabled);}catch(_){}
-                try{opContext?.saveSettingsDebounced?.();}catch(_){}
-                try{opManager?.render?.();}catch(_){}
+                try{hostWindow.__awmPresetPromptConditions?.noteManualToggle?.(idKey,nextEnabled);}catch(err){mmSilentError('preset-note-toggle',err);}
+                try{opContext?.saveSettingsDebounced?.();}catch(err){mmSilentError('preset-save-debounced',err);}
+                try{opManager?.render?.();}catch(err){mmSilentError('preset-manager-render',err);}
                 mmLog('presetToggle','preset','saved','',undefined,{enabled:nextEnabled});
                 mmPresetToggleLog('toggle',opGen,nextEnabled,Date.now()-startTs,'OK',true);
                 togglingIds.delete(idKey);
@@ -3487,7 +3493,7 @@
                         native.oai_settings.prompt_order=opSettings.prompt_order;
                     }
                     mmPresetSyncNativeToggleDom(idKey,prevEnabled);
-                    try{opManager?.render?.();}catch(_){}
+                    try{opManager?.render?.();}catch(err){mmSilentError('preset-manager-render',err);}
                 }
                 mmLog('presetToggle','preset','failed',error?.message||'');
                 mmPresetToggleLog('toggle',opGen,nextEnabled,Date.now()-startTs,'SAVE_FAILED_ROLLBACK',false);
@@ -3562,7 +3568,7 @@
             let allStyles=[];
             try{allStyles=styleBridge.searchStyles({});}catch(_){allStyles=[];}
             let catInfo={authors:[]};
-            try{catInfo=styleBridge.listStyleCategories()||{authors:[]};}catch(_){}
+            try{catInfo=styleBridge.listStyleCategories()||{authors:[]};}catch(err){mmSilentError('style-categories',err);}
             const catOptions=[];
             const seenCat=new Set();
             const pushCat=val=>{const v=String(val||'').trim();if(v&&!seenCat.has(v)){seenCat.add(v);catOptions.push(v);}};
@@ -3584,7 +3590,7 @@
             const styleQuery=activeStyleKeyword();
             try{matchedStyles=styleBridge.searchStyles({query:styleQuery,author:selectedCategory,exactAuthor:true});}catch(_){matchedStyles=[];}
             let insertedSet=new Set();
-            try{insertedSet=new Set(styleBridge.listInsertedStyles({native}).map(item=>item.identifier));}catch(_){}
+            try{insertedSet=new Set(styleBridge.listInsertedStyles({native}).map(item=>item.identifier));}catch(err){mmSilentError('style-inserted-list',err);}
             if(selectedStyleId&&!matchedStyles.some(s=>s.id===selectedStyleId)){
                 selectedStyleId=matchedStyles[0]?.id||'';
             }else if(!selectedStyleId&&matchedStyles.length){
@@ -4339,7 +4345,7 @@
         },{once:true});
         mmPresetWithoutBlur(focus,()=>{dialog.show();mmToolDialogBind(dialog);{const coarse=!!hostWindow.matchMedia?.('(pointer: coarse)')?.matches;if(!coarse&&!(hostWindow.innerWidth<=600))q('search').focus({preventScroll:true});}});
         try{
-            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=18.8')]);
+            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=18.9')]);
             if(!alive())return;
             native=host;readGroups=tools.getPresetPromptGroupState;
             styleBridge=tools.presetStyleBridge||hostWindow.__awmPresetStyleBridge||null;
@@ -4655,7 +4661,7 @@
                 restore.onclick=async()=>{
                     if(busy)return;setBusy(true);status('正在读取备份…');
                     try{
-                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=18.8');
+                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=18.9');
                         if(typeof hostWindow.__awmBackupRestore!=='function')throw Error('备份恢复尚未加载，请重试');
                         const result=await hostWindow.__awmBackupRestore({name:item.name,parentDialog:dialog,readText:async()=>await(await mmBackupFetch('/api/backups/chat/download',{name:item.name})).text()});
                         if(result)status('已恢复为聊天文件：'+(result.name||result.fileName||'新聊天')+'。原备份保留。');else status('已取消恢复');
@@ -5342,8 +5348,8 @@
     const MM_STORAGE_CHOICE = ID + '_storage_choice_v1';
     const MM_LOCAL_KEY = ID + '_all_data_v2';
     const MM_EDITOR_ASSET_PATHS = {
-        editor: './vendor/mm-editor.html?v=18.8',
-        user: './vendor/mm-user.html?v=18.8',
+        editor: './vendor/mm-editor.html?v=18.9',
+        user: './vendor/mm-user.html?v=18.9',
     };
     const mmEditorHtmlCache = { editor: '', user: '' };
     const mmEditorHtmlInflight = { editor: null, user: null };
@@ -5441,7 +5447,7 @@
     }
     function mmExportDiagnostics() {
         mmLog('ui', 'settings', 'export-log');
-        const blob = new Blob([JSON.stringify({ version: '18.8', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
+        const blob = new Blob([JSON.stringify({ version: '18.9', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
         const link = root.createElement('a'); link.href = URL.createObjectURL(blob);
         link.download = mmNextLogName(); link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     }
@@ -5682,7 +5688,7 @@
         let total = 0;
         for (const side of ['char', 'user']) {
             try { total += Number(mmFrame(side)?.contentWindow?.__mmSearchAll?.(query) || 0); }
-            catch (_) {}
+            catch (err) { mmSilentError('mm-search-all', err); }
         }
         const count = root.querySelector('#awmMian [data-mm-count]');
         if (count) count.textContent = query ? '当前两栏 ' + total + ' 处' : '';
@@ -5697,7 +5703,7 @@
                 const values = ['description','personality','scenario','first_mes','mes_example','creator_notes','system_prompt','post_history_instructions'].map(k => String(card[k] || ''))
                     .concat(card.alternate_greetings || []).concat((card.character_book?.entries || []).flatMap(e => [e.comment || '', e.content || '', ...(e.keys || [])]));
                 hits += values.reduce((n, v) => n + (String(v).split(find).length - 1), 0);
-            } catch (_) {}
+            } catch (err) { mmSilentError('mm-card-count', err); }
         }
         if (!hits) return toast('当前打开的两栏没有找到这个词', 'warning');
         mmOpenConfirm('替换面面当前两栏', '在当前打开的 Character 和 User 编辑稿中，将「' + find + '」替换为「' + replacement + '」，共 ' + hits + ' 处。只保存到面面草稿，不覆盖酒馆原卡。', () => {
@@ -5936,7 +5942,7 @@
         try {
             const snapshot = frame.contentWindow?.__mmSnapshot?.();
             if (snapshot) { clearTimeout(mmRuntime.autosaveTimers[side]); mmDraftSave(side, mmCloneHostData(snapshot), true, { ...target }); return; }
-        } catch (_) {}
+        } catch (err) { mmSilentError('mm-draft-snapshot', err); }
         mmPost(side, { action: 'hostCommand', command: 'saveDraft' });
     }
     function mmDebounceDraft(side, msg) {
@@ -6295,7 +6301,7 @@
             if (side === 'char') fromTavern.data._mmCharTags = mmNativeCharTags(resolvedId) ?? (Array.isArray(mmRuntime.rawCards.char?.data?.tags) ? [...mmRuntime.rawCards.char.data.tags] : []);
             let sourceAvatar = '';
             try { sourceAvatar = side === 'char' ? await mmApi('getCharAvatarPath')(resolvedId) : mmApi('getPersonaAvatarPath')(resolvedId); }
-            catch (_) {}
+            catch (err) { mmSilentError('mm-avatar-path', err); }
             if (seq !== mmRuntime.requestSeq[side]) return false;
             fromTavern.data.name = resolvedName;
             mmRuntime.loadedWorldbooks[side] = { name: book.name, entries: structuredClone(book.entries), failed: !!book._mmBookReadFailed, embedded: !!book._mmEmbedded };
@@ -6313,7 +6319,7 @@
                     if (mmRuntime.loadWaiters[side]?.seq === seq) mmRuntime.loadWaiters[side] = null;
                     try { const snapshot=mmFrame(side)?.contentWindow?.__mmSnapshot?.();
                         if(snapshot?.card&&JSON.stringify(snapshot.card.data)===JSON.stringify(card.data)){resolve({name:card.data.name});return;}
-                    }catch(_){}
+                    }catch(err){mmSilentError('mm-timeout-snapshot',err);}
                     reject(new Error('编辑器等待超过 30 秒，请稍后刷新这一栏'));
                 }, 30000);
                 mmRuntime.loadWaiters[side] = { seq,
@@ -7912,7 +7918,7 @@
     const MM_LAUNCHER_FALLBACK_SVG = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="28" fill="#f7f4ef" stroke="#5b554e" stroke-width="3"/><circle cx="24" cy="28" r="3.5" fill="#5b554e"/><circle cx="40" cy="28" r="3.5" fill="#5b554e"/><path d="M22 39q10 8 20 0" fill="none" stroke="#5b554e" stroke-width="3" stroke-linecap="round"/></svg>');
     const MM_LAUNCHER_IMAGE = (() => {
         try {
-            const url = new URL('./vendor/mask-idle.png?v=18.8', import.meta.url);
+            const url = new URL('./vendor/mask-idle.png?v=18.9', import.meta.url);
             if (url.protocol === 'http:' || url.protocol === 'https:') return url.href;
         } catch (_) {}
         return MM_LAUNCHER_FALLBACK_SVG;
@@ -7966,7 +7972,7 @@
         button.style.right=button.style.bottom='auto';
         awmLauncherPositions.set(button,{restTop:adapting?restTop:top,avoiding:adapting});
     }
-    const loadLauncherTools = () => import('./vendor/selected-tools.js?v=18.8');
+    const loadLauncherTools = () => import('./vendor/selected-tools.js?v=18.9');
     function launcherLog(status) {
         if (hostWindow.__awmLauncherDebug === true) hostWindow.console?.debug('[小章鱼]', status);
     }
@@ -8145,7 +8151,7 @@
                 '/scripts/extensions/third-party/mianmianmianmianmian/settings.html',
                 '/scripts/extensions/third-party/鲜虾鱼板面/settings.html'].filter(Boolean);
             let response;
-            for(const url of urls){try{const result=await hostWindow.fetch(url,{credentials:'same-origin'});if(result.ok){response=result;break;}}catch(_){}}
+            for(const url of urls){try{const result=await hostWindow.fetch(url,{credentials:'same-origin'});if(result.ok){response=result;break;}}catch(err){mmSilentError('settings-html-fetch',err);}}
             if(!response)throw new Error('settings.html 无法读取');
             const wrapper=root.createElement('div');wrapper.id=MM_EXTENSION_SETTINGS_ID;
             wrapper.innerHTML=await response.text();
@@ -9009,7 +9015,7 @@
             catch(_){trace('inlineRender','refresh-failed',s);toast('正文已保存，单楼显示刷新未完成，可点击刷新重试','warning');}
         }
         async function refreshInline(id){
-            let refresh;try{refresh=mmApi('refreshOneMessage');}catch{}
+            let refresh;try{refresh=mmApi('refreshOneMessage');}catch(err){mmSilentError('inline-refresh-api',err);}
             if(refresh)return refresh(id);
             const c=ctx();
             if(typeof c.updateMessageBlock!=='function')throw Error('酒馆单楼刷新接口未就绪');
@@ -9787,20 +9793,20 @@
         mmWatchPersonaTags();
         mmInitInlineEditing();
         mmPresetSearchWatch();
-        import('./vendor/selected-tools.js?v=18.8').then(module=>{module.bindExtraToolsSettings?.();}).catch(()=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败'));
+        import('./vendor/selected-tools.js?v=18.9').then(module=>{module.bindExtraToolsSettings?.();}).catch(()=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败'));
         mmInjectExtensionSettings();
         mmBackupIdleInit();
         mmBackupSchedule(true);
-        console.log('[鲜虾鱼板面] V18.8 loaded');
+        console.log('[鲜虾鱼板面] V18.9 loaded');
         try {
             const manifestUrl = new URL('./manifest.json?t=' + Date.now(), import.meta.url);
             fetch(manifestUrl, { credentials: 'same-origin', cache: 'no-store' })
                 .then(res => res.ok ? res.json() : null)
                 .then(data => {
                     const latest = typeof data?.version === 'string' ? data.version.trim() : '';
-                    if (latest && latest !== '18.8' && !hostWindow.__awmVersionHintShown) {
+                    if (latest && latest !== '18.9' && !hostWindow.__awmVersionHintShown) {
                         hostWindow.__awmVersionHintShown = true;
-                        hostWindow.toastr?.info?.(`检测到鲜虾鱼板面已更新至 V${latest}（当前页面缓存为 V18.8），请强刷页面加载最新脚本`, '鲜虾鱼板面', { timeOut: 6000 });
+                        hostWindow.toastr?.info?.(`检测到鲜虾鱼板面已更新至 V${latest}（当前页面缓存为 V18.9），请强刷页面加载最新脚本`, '鲜虾鱼板面', { timeOut: 6000 });
                     }
                 })
                 .catch(() => {});
