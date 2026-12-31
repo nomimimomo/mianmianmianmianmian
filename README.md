@@ -1,4 +1,12 @@
-# 鲜虾鱼板面 V18.7
+# 鲜虾鱼板面 V18.8
+
+## V18.8 更新内容
+
+- **悬浮球打码图标零延迟与尺寸对齐**：提前预热 `mask-active.png` 并生成 80×80 缩略图常驻缓存，环内改用同步解码（`decoding="sync"`）并将显示尺寸补偿为 `40×40px`，消除展开环时慢一拍出现与偏小问题。
+- **修复点击环内第三方悬浮球无反应**：收纳项拦截 `pointerdown`/`mousedown` 防外部关闭误杀，关闭收纳环后用 `setTimeout(..., 0)` 派发零位移完整事件（`click` 携带与 `pointerdown` 一致的 `(clientX, clientY)` 与 `detail: 1`）；`proxyOrb` 忽略鱼板面自身与隐藏装饰节点的变动避免误跳过 `click`；`hideRules` 放行内部子面板可见性；存在非空文本选区时不误抓瞬态划词按钮，并补充已知社区球名映射。
+- **新增「收纳其他悬浮球」总开关**：扩展抽屉「悬浮按钮」卡片与主面板「小章鱼收纳」卡片头部均提供双向同步总开关（关闭即停止收纳并放回全部第三方悬浮球，开启立即恢复）。
+- **修复预设「插入模式」开关圆点偏移**：覆盖弹窗全局 `button { justify-content: center }` 并调整内边距为 `2px`，使关闭/开启圆点在轨道内左右严格对称。
+- **预设栏套餐 Emoji 按钮尺寸对齐原生按钮**：动态测量 `#update_oai_preset` 宽高同步至 `--awm-preset-slot-w`/`--awm-preset-slot-h`，去除移动端强撑 `36px` 规则。
 
 ## V18.7 更新内容
 
@@ -21,11 +29,6 @@
 ## V18.4 更新内容
 
 - **套餐入口移至预设保存位置（#5）**：将原「保存」文字按钮改为紧凑单 Emoji 按钮，挂载于原生 `#update_oai_preset` 旁且不替换原生保存（补齐防折行 `flex-wrap:nowrap` 与 `min-width:0`）；基于零轮询三层实时同步（`eventSource` 总线 + DOM 委托 + 90ms 防抖）与 `#8` `prompt_order` 实时匹配，匹配某套餐时显示该套餐 Emoji、未匹配时显示独立新套餐 Emoji（`DEFAULT_NEW_COMBO_EMOJI = '✨'`，支持覆盖）；实现 `500ms`/`10px` 短按与长按 100% 互斥（短按覆盖前拍快照、失败回滚；未匹配短按仅新建不覆盖旧套餐；长按仅打开套餐管理；拦截 `click` 补发并支持键盘 `Enter`/`Space`/`Shift+Enter`）；删除当前套餐不自动切换至其他套餐；附默认关闭的脱敏日志 `__awmPresetComboSlotDebug`。
-
-## V18.3 更新内容
-
-- **原生换预设旧 API 绑定防回切修复（#9，P0）**：将 `presetApiBindings` 升级至 `version: 3`，新建及旧档（`version < 3`）迁移默认双关（`autoApplyOnSwitch` / `autoApplyBeforeGenerate` 均为 `false`），完整保留历史方案和活动项；补齐 `CHAT_CHANGED`、取消态与异步迟到事件防回切保护；套餐「保持当前连接」阻断预设内嵌连接字段，显式指定 API 仍正常生效；在「保存快捷套餐」弹窗新增紧凑「旧 API 绑定」管理入口（开关、停用、单项删除及清空）与默认关闭的脱敏日志 `__awmPresetApiBindingDebug`。
-- **小章鱼三段互斥手势收纳其他悬浮球（#4）**：重构 `#awm-launcher-v54` 为单指锁定的三段互斥手势（`<500ms` 打开主面板、`500–999ms` 切换紧凑收纳环、`≥1000ms` 执行打码，拖动 `>10px` 与取消不触发业务动作，保留 `8px` 贴边安全距、阶段视觉反馈与 `400ms` 点击防穿透）；新增 `floating-orb-storage.js`，支持主文档、开放 `ShadowRoot` 与同源 `iframe` 动态识别、非破坏性收纳与零位移代理触发，支持单环/双环/四角镜像/紧凑网格与 `stop()` 完整还原，并附默认关闭的脱敏日志 `__awmFloatingOrbDebug`。
 
 ---
 
