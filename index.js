@@ -2327,32 +2327,10 @@
         main.append(primary);
         main.insertAdjacentHTML('beforeend', `<div class="awm-settings-secondary">
           <section class="awm-extension-card awm-feature-switches"><div class="awm-feature-position-row awm-inline-mode-row"><label class="awm-extension-toggle checkbox_label"><input id="awmPanelInlineEditEnabled" data-awm-inline-edit type="checkbox" checked><span>正文编辑</span></label><select id="awmPanelInlineSaveMode" data-awm-inline-mode aria-label="正文保存模式"><option value="each">逐段保存</option><option value="batch">集中保存</option></select></div></section>
-          <section class="awm-extension-card awm-auto-reroll-settings" aria-label="自动重 R">
-          <label class="awm-extension-toggle checkbox_label"><input id="awmPanelAutoRerollEnabled" type="checkbox" data-awm-reroll="enabled"><span>自动重 R</span></label>
-          <div class="awm-auto-reroll-options">
-            <div class="awm-auto-reroll-params">
-              <label>等待秒数 <input class="text_pole" type="number" min="0" max="300" value="5" data-awm-reroll="delaySeconds" aria-label="自动重 R 等待秒数"></label>
-              <label>连续上限 <input class="text_pole" type="number" min="1" max="50" value="5" data-awm-reroll="maxRetries" aria-label="自动重 R 连续上限"></label>
-            </div>
-            <div class="awm-auto-reroll-conditions">
-              <label class="checkbox_label"><input type="checkbox" checked data-awm-reroll="onEmpty">空回复</label>
-              <label class="checkbox_label"><input type="checkbox" checked data-awm-reroll="onError">接口或网络错误</label>
-              <label class="checkbox_label"><input type="checkbox" data-awm-reroll="onNoThinking">无思维链</label>
-              <label class="checkbox_label"><input type="checkbox" data-awm-reroll="onEnglishThinking">英文思维链</label>
-            </div>
-            <div class="awm-auto-reroll-tag">
-              <label class="checkbox_label"><input type="checkbox" data-awm-reroll="onMissingCloseTag"><span>缺少闭合标签</span></label>
-              <input class="text_pole" type="text" data-awm-reroll="missingCloseTagName" placeholder="如 sidestory" aria-label="自动重 R 缺少闭合标签名">
-            </div>
-            <div class="awm-auto-reroll-tag-hint" data-awm-reroll-hint="missingCloseTagName" hidden></div>
-          </div>
-        </section>
           <div class="awm-extra-tools-settings" data-awm-extra-tools-slot></div>
-          <section class="awm-extension-card awm-quick-entries-card" aria-label="功能入口" hidden><div class="awm-quick-entries-grid"></div></section>
         </div>`);
         main.classList.add('awm-panel-settings');
         bindInlineSettings(main);
-        mmSyncQuickEntries();
         hostWindow.__awmBindExtraToolsSettings?.();
         awmLayoutBindSettings(main);
         bindDataSettings(main);
@@ -4361,7 +4339,7 @@
         },{once:true});
         mmPresetWithoutBlur(focus,()=>{dialog.show();mmToolDialogBind(dialog);{const coarse=!!hostWindow.matchMedia?.('(pointer: coarse)')?.matches;if(!coarse&&!(hostWindow.innerWidth<=600))q('search').focus({preventScroll:true});}});
         try{
-            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=18.5')]);
+            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=18.7')]);
             if(!alive())return;
             native=host;readGroups=tools.getPresetPromptGroupState;
             styleBridge=tools.presetStyleBridge||hostWindow.__awmPresetStyleBridge||null;
@@ -4677,7 +4655,7 @@
                 restore.onclick=async()=>{
                     if(busy)return;setBusy(true);status('正在读取备份…');
                     try{
-                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=18.5');
+                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=18.7');
                         if(typeof hostWindow.__awmBackupRestore!=='function')throw Error('备份恢复尚未加载，请重试');
                         const result=await hostWindow.__awmBackupRestore({name:item.name,parentDialog:dialog,readText:async()=>await(await mmBackupFetch('/api/backups/chat/download',{name:item.name})).text()});
                         if(result)status('已恢复为聊天文件：'+(result.name||result.fileName||'新聊天')+'。原备份保留。');else status('已取消恢复');
@@ -4945,25 +4923,15 @@
         mmSyncInlineSettings();
     }
 
-    // 两个工具只向抽屉注册一次，主面板沿用原按钮的点击处理。
+    // 两个快捷入口仅保留在扩展设置抽屉内，主面板不再重复镜像。
     let mmQuickObserver;
     function mmSyncQuickEntries(){
         const source=root.getElementById('awmQuickEntries');
         if(!source)return;
         const buttons=[...source.querySelectorAll(':scope > button')].filter(b=>
             !b.hidden&&b.getAttribute('aria-hidden')!=='true'&&hostWindow.getComputedStyle(b).display!=='none'&&b.style.visibility!=='hidden');
-        const mirror=root.querySelector('#awmMain .awm-quick-entries-grid');
-        if(mirror)mirror.replaceChildren(...buttons.map(button=>{
-            const copy=root.createElement('button');
-            copy.type='button';copy.className='menu_button';copy.textContent=button.textContent;
-            copy.title=button.title;copy.disabled=button.disabled;copy.onclick=()=>button.click();
-            return copy;
-        }));
-        for(const grid of [source,mirror]){
-            if(!grid)continue;
-            grid.dataset.visibleCount=String(buttons.length);
-            grid.parentElement.hidden=!buttons.length;
-        }
+        source.dataset.visibleCount=String(buttons.length);
+        if(source.parentElement)source.parentElement.hidden=!buttons.length;
     }
     function mmObserveQuickEntries(main){
         mmQuickObserver?.disconnect();
@@ -5374,8 +5342,8 @@
     const MM_STORAGE_CHOICE = ID + '_storage_choice_v1';
     const MM_LOCAL_KEY = ID + '_all_data_v2';
     const MM_EDITOR_ASSET_PATHS = {
-        editor: './vendor/mm-editor.html?v=18.5',
-        user: './vendor/mm-user.html?v=18.5',
+        editor: './vendor/mm-editor.html?v=18.7',
+        user: './vendor/mm-user.html?v=18.7',
     };
     const mmEditorHtmlCache = { editor: '', user: '' };
     const mmEditorHtmlInflight = { editor: null, user: null };
@@ -5473,7 +5441,7 @@
     }
     function mmExportDiagnostics() {
         mmLog('ui', 'settings', 'export-log');
-        const blob = new Blob([JSON.stringify({ version: '18.5', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
+        const blob = new Blob([JSON.stringify({ version: '18.7', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
         const link = root.createElement('a'); link.href = URL.createObjectURL(blob);
         link.download = mmNextLogName(); link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     }
@@ -7944,7 +7912,7 @@
     const MM_LAUNCHER_FALLBACK_SVG = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="28" fill="#f7f4ef" stroke="#5b554e" stroke-width="3"/><circle cx="24" cy="28" r="3.5" fill="#5b554e"/><circle cx="40" cy="28" r="3.5" fill="#5b554e"/><path d="M22 39q10 8 20 0" fill="none" stroke="#5b554e" stroke-width="3" stroke-linecap="round"/></svg>');
     const MM_LAUNCHER_IMAGE = (() => {
         try {
-            const url = new URL('./vendor/mask-idle.png?v=18.5', import.meta.url);
+            const url = new URL('./vendor/mask-idle.png?v=18.7', import.meta.url);
             if (url.protocol === 'http:' || url.protocol === 'https:') return url.href;
         } catch (_) {}
         return MM_LAUNCHER_FALLBACK_SVG;
@@ -7998,7 +7966,7 @@
         button.style.right=button.style.bottom='auto';
         awmLauncherPositions.set(button,{restTop:adapting?restTop:top,avoiding:adapting});
     }
-    const loadLauncherTools = () => import('./vendor/selected-tools.js?v=18.5');
+    const loadLauncherTools = () => import('./vendor/selected-tools.js?v=18.7');
     function launcherLog(status) {
         if (hostWindow.__awmLauncherDebug === true) hostWindow.console?.debug('[小章鱼]', status);
     }
@@ -8487,7 +8455,7 @@
             for(let n=1;n<=Math.min(ca.length,sa.length);n++)if(sa.slice(0,n)===ca.slice(0,n))score+=0.5;else break;
         }
         if(score===0&&(b||a)){
-            const clean=text=>mmNormalizeCompareText(String(text).replace(/<[^>]*>/g,''));
+            const clean=text=>mmNormalizeCompareText(String(text).replace(/<[^>]*>/g,'').replace(/[*_~]/g,''));
             const left=text=>clean(text).replace(/[\p{P}\p{S}]+$/gu,'').slice(-40);
             const right=text=>clean(text).replace(/^[\p{P}\p{S}]+/gu,'').slice(0,40);
             const cb=left(b),sb=left(source.slice(Math.max(0,start-200),start).split('\u0000').at(-1));
@@ -8595,6 +8563,56 @@
             for(let j=0;j<n;j++){skip.add(start+j);skip.add(end-n+j);occupied.add(start+j);occupied.add(end-n+j);}
         }
         return {skip,pairs};
+    }
+    const MM_REPAIRABLE_INLINE_TAGS=new Set(['q','span','em','strong','b','i','u','s','del','ins','mark','small','sub','sup','cite','abbr','time','data','font']);
+    // 选区只覆盖了成对格式（*斜体*、**加粗**、<em> 等）的一半时，
+    // 在删除处补回被带走的开/闭标记（同类 Markdown 开闭相邻相抵返回 ''），
+    // 保证选区外正文与格式结构原样保留；无法安全修复时返回 null。
+    function mmComputeDeleteRepairDetail(source,start,end,mdPairs=[]){
+        if(start<0||end<=start||end>source.length)return null;
+        if(mmIsInsideOpenHtmlTag(source.slice(0,start))||mmIsInsideOpenHtmlTag(source.slice(0,end)))return null;
+        const raw=source.slice(start,end);
+        if(MM_DANGEROUS_TAG_RE.test(raw)||raw.includes('<!--')||raw.includes('-->'))return null;
+        const closers=[],openers=[];
+        for(const p of mdPairs){
+            const open=start<=p.start&&p.start<end,close=start<p.end&&p.end<=end;
+            if(open===close)continue;
+            if(close)closers.push({pos:p.end,text:source.slice(p.end-p.n,p.end),md:true});
+            else openers.push({pos:p.start,text:source.slice(p.start,p.start+p.n),md:true});
+        }
+        const tagRe=/<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)\b[^>]*?(\/?)>/g;
+        const stack=[];
+        let m;
+        while((m=tagRe.exec(raw))!==null){
+            const closing=m[1]==='/',tag=m[2].toLowerCase();
+            if(m[3]==='/'||MM_VOID_TAGS.has(tag))continue;
+            if(!closing){stack.push({tag,pos:start+m.index,text:m[0]});continue;}
+            if(stack.length){
+                if(stack[stack.length-1].tag!==tag)return null;
+                stack.pop();continue;
+            }
+            if(!MM_REPAIRABLE_INLINE_TAGS.has(tag))return null;
+            closers.push({pos:start+m.index,text:m[0],md:false});
+        }
+        for(const o of stack){
+            if(!MM_REPAIRABLE_INLINE_TAGS.has(o.tag))return null;
+            openers.push({pos:o.pos,text:o.text,md:false});
+        }
+        const byPos=(a,b)=>a.pos-b.pos;
+        const sortedClosers=closers.sort(byPos),sortedOpeners=openers.sort(byPos);
+        // *第一句*，*第二句* 删除“一句，第二”时，同符闭合与开启相抵即可合并为 *第句*，避免输出 ** 破坏语法。
+        if(sortedClosers.length===1&&sortedOpeners.length===1&&sortedClosers[0].md&&sortedOpeners[0].md&&sortedClosers[0].text===sortedOpeners[0].text){
+            return {text:'',closers:[],openers:[]};
+        }
+        return {
+            text:sortedClosers.concat(sortedOpeners).map(x=>x.text).join(''),
+            closers:sortedClosers.map(x=>x.text),
+            openers:sortedOpeners.map(x=>x.text),
+        };
+    }
+    function mmComputeDeleteRepair(source,start,end,mdPairs=[]){
+        const detail=mmComputeDeleteRepairDetail(source,start,end,mdPairs);
+        return detail?detail.text:null;
     }
     function mmBuildProseStream(source,stripQuotes=false){
         const {skip:mdSkip,pairs:mdPairs}=mmCollectMarkdownPairs(source);
@@ -8710,11 +8728,12 @@
         const {displayText,offset,occurrence}=options;
         // 原始文本一致时直接核对 DOM 偏移。投影不同则独立验证候选，避免各轮兜底绕过拒绝。
         if(displayText===source&&offset===loc.start&&offset+selected.length===loc.end)return loc;
-        const stream=mmBuildProseStream(source);
-        const needle=mmNormalizeCompareText(selected);
+        const stripQuotes=Boolean(loc.path?.startsWith('prose-quote-relaxed'));
+        const stream=mmBuildProseStream(source,stripQuotes);
+        const needle=mmNormalizeCompareText(selected,stripQuotes);
         const rendered=typeof displayText==='string';
-        const left=mmNormalizeCompareText(rendered?displayText.slice(0,offset):before);
-        const right=mmNormalizeCompareText(rendered?displayText.slice(offset+selected.length):after);
+        const left=mmNormalizeCompareText(rendered?displayText.slice(0,offset):before,stripQuotes);
+        const right=mmNormalizeCompareText(rendered?displayText.slice(offset+selected.length):after,stripQuotes);
         const shown=left+needle+right;
         const visible=stream.norm.replace(/\u0000/g,'');
         // 无完整 DOM 的旧调用可沿用次数一致时的顺序消歧。
@@ -8733,10 +8752,22 @@
             let l=0,r=0;
             while(l<Math.min(100,prefix.length,left.length)&&prefix.at(-1-l)===left.at(-1-l))l++;
             while(r<Math.min(100,suffix.length,right.length)&&suffix[r]===right[r])r++;
+            const uniqueAt=(text,token,pos)=>text.indexOf(token)===pos&&text.lastIndexOf(token)===pos;
             if(l&&r){
                 const anchor=left.slice(-l)+needle+right.slice(0,r);
-                const uniqueAt=(text,pos)=>text.indexOf(anchor)===pos&&text.lastIndexOf(anchor)===pos;
-                if(uniqueAt(visible,prefix.length-l)&&uniqueAt(shown,left.length-l))return loc;
+                if(uniqueAt(visible,anchor,prefix.length-l)&&uniqueAt(shown,anchor,left.length-l))return loc;
+            }
+            if(!l&&!prefix.length&&!left.length&&r){
+                const anchor=needle+right.slice(0,r);
+                if(uniqueAt(visible,anchor,prefix.length)&&uniqueAt(shown,anchor,left.length))return loc;
+            }
+            if(!r&&!suffix.length&&!right.length&&l){
+                const anchor=left.slice(-l)+needle;
+                if(uniqueAt(visible,anchor,prefix.length-l)&&uniqueAt(shown,anchor,left.length-l))return loc;
+            }
+            if(needle.length>=4&&(Math.max(l,r)>=4||(!prefix.length&&!suffix.length))&&
+                uniqueAt(visible,needle,prefix.length)&&uniqueAt(shown,needle,left.length)){
+                return loc;
             }
         }
         if(diagnostics){diagnostics.ambiguous=true;diagnostics.reason='ambiguous';delete diagnostics.path;}
@@ -8770,11 +8801,15 @@
             const mdExpanded=mmExpandMdPairs(positions[found.start],positions[found.end-1]+1,pairs,forDelete);
             const expanded=mmExpandRubySelection(source,mdExpanded.start,mdExpanded.end);
             const raw=source.slice(expanded.start,expanded.end);
+            let repairDetail=null;
             if(!mmCheckBalancedInlineMarkup(source,expanded.start,expanded.end,pairs)||/[<>`\[\]]/.test(raw)){
-                rejectedUnsafe=true;continue;
+                repairDetail=!/[<>`\[\]]/.test(raw)?mmComputeDeleteRepairDetail(source,expanded.start,expanded.end,pairs):null;
+                if(repairDetail===null){rejectedUnsafe=true;continue;}
             }
-            const path=markdown?'markdown-whitespace':'whitespace';
+            const path=(markdown?'markdown-whitespace':'whitespace')+(repairDetail?(forDelete?'-repaired':'-inline-repair'):'');
             diag.reason='matched';diag.path=path;
+            if(repairDetail&&forDelete)return repairDetail.text?{start:expanded.start,end:expanded.end,path,replacement:repairDetail.text}:{start:expanded.start,end:expanded.end,path};
+            if(repairDetail)return {start:expanded.start,end:expanded.end,path,repairMarkers:repairDetail.text,repairClosers:repairDetail.closers,repairOpeners:repairDetail.openers};
             return {start:expanded.start,end:expanded.end,path};
         }
         for(const stripQuotes of [false,true]){
@@ -8800,11 +8835,15 @@
                 }
             }
             ({start,end}=mmExpandRubySelection(source,start,end));
+            let repairDetail=null;
             if(!mmCheckBalancedInlineMarkup(source,start,end,stream.mdPairs)){
-                rejectedUnsafe=true;continue;
+                repairDetail=mmComputeDeleteRepairDetail(source,start,end,stream.mdPairs);
+                if(repairDetail===null){rejectedUnsafe=true;continue;}
             }
-            const path=stripQuotes?'prose-quote-relaxed':'prose-normalized';
+            const path=(stripQuotes?'prose-quote-relaxed':'prose-normalized')+(repairDetail?(forDelete?'-repaired':'-inline-repair'):'');
             diag.reason='matched';diag.path=path;
+            if(repairDetail&&forDelete)return repairDetail.text?{start,end,path,replacement:repairDetail.text}:{start,end,path};
+            if(repairDetail)return {start,end,path,repairMarkers:repairDetail.text,repairClosers:repairDetail.closers,repairOpeners:repairDetail.openers};
             return {start,end,path};
         }
         diag.reason=diag.ambiguous?'ambiguous':(rejectedUnsafe?'unsafe-or-unbalanced-markup':'not-found');
@@ -9243,7 +9282,27 @@
                 const old=s.initialValue;let a=0;while(a<old.length&&a<value.length&&old[a]===value[a])a++;
                 let b=0;while(b<old.length-a&&b<value.length-a&&old[old.length-1-b]===value[value.length-1-b])b++;
                 const offsets=[0];for(let i=0;i<s.rawText.length;i++){if(s.rawText[i]==='\r'&&s.rawText[i+1]==='\n')i++;offsets.push(i+1);}
-                const replacement=s.rawText.slice(0,offsets[a])+value.slice(a,value.length-b)+s.rawText.slice(offsets[old.length-b]);
+                let replacement=s.rawText.slice(0,offsets[a])+value.slice(a,value.length-b)+s.rawText.slice(offsets[old.length-b]);
+                if(s.loc.repairMarkers!==undefined){
+                    const closers=Array.isArray(s.loc.repairClosers)?s.loc.repairClosers:[];
+                    const openers=Array.isArray(s.loc.repairOpeners)?s.loc.repairOpeners:[];
+                    if(!replacement&&s.loc.repairMarkers){
+                        replacement=s.loc.repairMarkers;
+                    }else{
+                        let missingPrefix='',missingSuffix='';
+                        const countIn=(hay,needle)=>needle?hay.split(needle).length-1:0;
+                        const needCounts=new Map();
+                        for(const m of closers)needCounts.set(m,(needCounts.get(m)||0)+1);
+                        for(const m of openers)needCounts.set(m,(needCounts.get(m)||0)+1);
+                        for(const m of closers){
+                            if(countIn(replacement+missingPrefix,m)<needCounts.get(m))missingPrefix+=m;
+                        }
+                        for(const m of openers){
+                            if(countIn(missingPrefix+replacement+missingSuffix,m)<needCounts.get(m))missingSuffix+=m;
+                        }
+                        replacement=missingPrefix+replacement+missingSuffix;
+                    }
+                }
                 const next=s.source.slice(0,s.loc.start)+replacement+s.source.slice(s.loc.end),patch=renderPatch(s,next,replacement);writing=true;
                 if(batch()){
                     let d=drafts.get(draftKey(s.id));if(!d){d={key:s.key,chat:s.chat,ref:s.ref,swipe:s.swipe,id:s.id,base:s.source,next:s.source,patches:[]};drafts.set(draftKey(s.id),d);}
@@ -9447,7 +9506,7 @@
                     s.originalBlocks=[];
                     trace('inlineQuickDelete','fallback-full-refresh',s,blockErr);
                 }
-                let next=s.source.slice(0,s.loc.start)+s.source.slice(s.loc.end);
+                let next=s.source.slice(0,s.loc.start)+(s.loc.replacement||'')+s.source.slice(s.loc.end);
                 // 只修改映射范围，保留其他段落的空行。
                 if(next===s.source){cleanup(s,'noop');return;}
                 patch=s.originalBlocks.length?renderPatch(s,next,''):{originals:[],nodes:[],deferred:true,fullRefreshOnly:true};
@@ -9727,20 +9786,20 @@
         mmWatchPersonaTags();
         mmInitInlineEditing();
         mmPresetSearchWatch();
-        import('./vendor/selected-tools.js?v=18.5').then(module=>{module.bindExtraToolsSettings?.();}).catch(()=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败'));
+        import('./vendor/selected-tools.js?v=18.7').then(module=>{module.bindExtraToolsSettings?.();}).catch(()=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败'));
         mmInjectExtensionSettings();
         mmBackupIdleInit();
         mmBackupSchedule(true);
-        console.log('[鲜虾鱼板面] V18.5 loaded');
+        console.log('[鲜虾鱼板面] V18.7 loaded');
         try {
             const manifestUrl = new URL('./manifest.json?t=' + Date.now(), import.meta.url);
             fetch(manifestUrl, { credentials: 'same-origin', cache: 'no-store' })
                 .then(res => res.ok ? res.json() : null)
                 .then(data => {
                     const latest = typeof data?.version === 'string' ? data.version.trim() : '';
-                    if (latest && latest !== '18.5' && !hostWindow.__awmVersionHintShown) {
+                    if (latest && latest !== '18.7' && !hostWindow.__awmVersionHintShown) {
                         hostWindow.__awmVersionHintShown = true;
-                        hostWindow.toastr?.info?.(`检测到鲜虾鱼板面已更新至 V${latest}（当前页面缓存为 V18.5），请强刷页面加载最新脚本`, '鲜虾鱼板面', { timeOut: 6000 });
+                        hostWindow.toastr?.info?.(`检测到鲜虾鱼板面已更新至 V${latest}（当前页面缓存为 V18.7），请强刷页面加载最新脚本`, '鲜虾鱼板面', { timeOut: 6000 });
                     }
                 })
                 .catch(() => {});

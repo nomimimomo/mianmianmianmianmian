@@ -637,6 +637,9 @@ dialog#awm-swipe-manager .awm-fav-batch{gap:8px}
  -webkit-tap-highlight-color:transparent;
  transition:border-color .16s ease,box-shadow .16s ease,opacity .16s ease;
 }
+/* 发送栏左侧图标形态：沿用酒馆 #leftSendForm > div 的尺寸与间距，去掉 QR 文字按钮的边框和底色 */
+#awm-qr-regen-btn.awm-qr-regen-icon{
+position:static;margin:0;border:0;background:none;box-shadow:none;color:inherit;cursor:pointer;}
 #awm-qr-regen-rail{
  order:2;
  width:100%;
@@ -1497,6 +1500,7 @@ input[type="range"].awm-sampling-slider-locked{
     height: 32px;
     pointer-events: none;
 }
+#awm-orb-ring > button > img { object-fit: contain; }
 #awm-orb-ring > button:active > * { transform: scale(.92); }
 #awm-orb-ring > button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 #awm-orb-ring[data-layout="grid"] {
@@ -1508,3 +1512,131 @@ input[type="range"].awm-sampling-slider-locked{
     pointer-events: auto;
 }
 #awm-orb-ring[data-layout="grid"] > button { position: static; }
+
+/* 悬浮球原图标安全表面与字形呈现（收纳环与主面板预览共用） */
+.awm-orb-face {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    box-sizing: border-box;
+    overflow: hidden;
+    flex: 0 0 auto;
+}
+.awm-orb-face > * {
+    width: 100%;
+    height: 100%;
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+}
+.awm-orb-face > svg {
+    width: 72%;
+    height: 72%;
+}
+.awm-orb-glyph {
+    display: inline-grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    font-size: 20px;
+    line-height: 1;
+    text-align: center;
+    user-select: none;
+    pointer-events: none;
+}
+
+/* 主面板设置：小章鱼收纳清单与选文工具栏保持精确 16px 间距 */
+#awmMain.awm-panel-settings .awm-extra-tools-settings {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+#awmMain.awm-panel-settings .awm-extra-tools-settings > .awm-extension-card {
+    padding: 0;
+    box-shadow: none;
+    margin: 0;
+}
+[data-awm-orb-storage-settings] .awm-orb-settings-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 0 0 8px;
+}
+[data-awm-orb-storage-settings] .awm-orb-settings-head h3 {
+    margin: 0;
+}
+[data-awm-orb-storage-settings] .awm-orb-settings-head .menu_button {
+    flex: 0 0 auto;
+    min-height: 28px;
+    height: 28px;
+    padding: 0 12px;
+    margin: 0;
+    font-size: .85em;
+    white-space: nowrap;
+}
+[data-awm-orb-storage-settings] .awm-orb-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(144px, 1fr));
+    gap: 8px;
+    min-width: 0;
+}
+[data-awm-orb-storage-settings] .awm-orb-list[hidden],
+[data-awm-orb-storage-settings] .awm-orb-empty[hidden] {
+    display: none !important;
+}
+[data-awm-orb-storage-settings] .awm-orb-item {
+    display: flex !important;
+    align-items: center !important;
+    gap: 8px;
+    min-width: 0;
+    min-height: 36px !important;
+    margin: 0 !important;
+    padding: 4px 0;
+}
+[data-awm-orb-storage-settings] .awm-orb-preview {
+    display: grid;
+    place-items: center;
+    flex: 0 0 28px;
+    width: 28px;
+    height: 28px;
+    overflow: hidden;
+    pointer-events: none;
+}
+[data-awm-orb-storage-settings] .awm-orb-preview > * {
+    width: 28px;
+    height: 28px;
+}
+[data-awm-orb-storage-settings] .awm-orb-preview > .awm-orb-glyph {
+    font-size: 18px;
+}
+[data-awm-orb-storage-settings] .awm-orb-preview img,
+[data-awm-orb-storage-settings] .awm-orb-preview canvas {
+    width: 28px;
+    height: 28px;
+    object-fit: contain;
+}
+[data-awm-orb-storage-settings] .awm-orb-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    line-height: 1.4;
+}
+[data-awm-orb-storage-settings] .awm-orb-empty {
+    margin: 0;
+    font-size: .88em;
+    opacity: .75;
+    line-height: 1.5;
+}
+@media(max-width:600px) {
+    [data-awm-orb-storage-settings] .awm-orb-list {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    [data-awm-orb-storage-settings] .awm-orb-settings-head .menu_button {
+        font-size: .82em;
+        padding: 0 8px;
+    }
+}
