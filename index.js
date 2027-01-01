@@ -4346,7 +4346,7 @@
         },{once:true});
         mmPresetWithoutBlur(focus,()=>{dialog.show();mmToolDialogBind(dialog);{const coarse=!!hostWindow.matchMedia?.('(pointer: coarse)')?.matches;if(!coarse&&!(hostWindow.innerWidth<=600))q('search').focus({preventScroll:true});}});
         try{
-            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=19.0')]);
+            const [host,tools]=await Promise.all([mmPresetNative(),import('./vendor/selected-tools.js?v=19.1')]);
             if(!alive())return;
             native=host;readGroups=tools.getPresetPromptGroupState;
             styleBridge=tools.presetStyleBridge||hostWindow.__awmPresetStyleBridge||null;
@@ -4662,7 +4662,7 @@
                 restore.onclick=async()=>{
                     if(busy)return;setBusy(true);status('正在读取备份…');
                     try{
-                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=19.0');
+                        if(typeof hostWindow.__awmBackupRestore!=='function')await import('./vendor/selected-tools.js?v=19.1');
                         if(typeof hostWindow.__awmBackupRestore!=='function')throw Error('备份恢复尚未加载，请重试');
                         const result=await hostWindow.__awmBackupRestore({name:item.name,parentDialog:dialog,readText:async()=>await(await mmBackupFetch('/api/backups/chat/download',{name:item.name})).text()});
                         if(result)status('已恢复为聊天文件：'+(result.name||result.fileName||'新聊天')+'。原备份保留。');else status('已取消恢复');
@@ -5349,8 +5349,8 @@
     const MM_STORAGE_CHOICE = ID + '_storage_choice_v1';
     const MM_LOCAL_KEY = ID + '_all_data_v2';
     const MM_EDITOR_ASSET_PATHS = {
-        editor: './vendor/mm-editor.html?v=19.0',
-        user: './vendor/mm-user.html?v=19.0',
+        editor: './vendor/mm-editor.html?v=19.1',
+        user: './vendor/mm-user.html?v=19.1',
     };
     const mmEditorHtmlCache = { editor: '', user: '' };
     const mmEditorHtmlInflight = { editor: null, user: null };
@@ -5448,7 +5448,7 @@
     }
     function mmExportDiagnostics() {
         mmLog('ui', 'settings', 'export-log');
-        const blob = new Blob([JSON.stringify({ version: '19.0', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
+        const blob = new Blob([JSON.stringify({ version: '19.1', events: mmDiagnostics, frontend: mmInlineEnvironment() }, null, 2)], { type: 'application/json' });
         const link = root.createElement('a'); link.href = URL.createObjectURL(blob);
         link.download = mmNextLogName(); link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     }
@@ -7919,7 +7919,7 @@
     const MM_LAUNCHER_FALLBACK_SVG = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="28" fill="#f7f4ef" stroke="#5b554e" stroke-width="3"/><circle cx="24" cy="28" r="3.5" fill="#5b554e"/><circle cx="40" cy="28" r="3.5" fill="#5b554e"/><path d="M22 39q10 8 20 0" fill="none" stroke="#5b554e" stroke-width="3" stroke-linecap="round"/></svg>');
     const MM_LAUNCHER_IMAGE = (() => {
         try {
-            const url = new URL('./vendor/mask-idle.png?v=19.0', import.meta.url);
+            const url = new URL('./vendor/mask-idle.png?v=19.1', import.meta.url);
             if (url.protocol === 'http:' || url.protocol === 'https:') return url.href;
         } catch (_) {}
         return MM_LAUNCHER_FALLBACK_SVG;
@@ -7943,6 +7943,9 @@
         const storage = hostWindow.__awmFloatingOrbStorage;
         if (storage?.pickOrb) visible ? storage.start() : storage.stop();
         root.querySelectorAll('#awmLauncherVisible').forEach(input=>input.checked=visible);
+        const pick = root.getElementById?.('awm-orb-manual');
+        const master = root.querySelector?.('[data-awm-orb-storage-settings] .awm-orb-settings-head input');
+        if (pick && master) pick.disabled = !master.checked || !visible;
     }
     function mmSetLauncherVisible(visible) {
         const ctx=hostWindow.SillyTavern?.getContext?.();
@@ -7982,222 +7985,66 @@
         return short && Array.from(short).length <= 12 && !/[:@/=]/.test(short) ? short : '入口';
     }
 
-    // 基础收纳器只接受近方形入口。只在检测及隐藏期间适配原节点，
-    // 由原收纳器持有节点、渲染图标、处理排除键和派发事件。
+    // 薄 UI 桥接：识别、跨 Shadow/iframe 穿透、隐藏恢复、短名称清洗与图标重建均由 floating-orb-storage.js 单一真相源负责。
     function mmBindOrbs(tools) {
         const api = hostWindow.__awmFloatingOrbStorage;
         if (!api || api.pickOrb) return;
         const base = { ...api }, settings = tools.settings;
         const launcher = root.getElementById('awm-launcher-v54');
-        const stored = 'data-awm-orb-stored', fit = 'data-awm-orb-fit';
-        const blocked = '#chat,#sheld,#send_form,#form_sheld,#qr--bar,#top-bar,#top-settings-holder,#bottom-bar,#extensionsMenu,#left-nav-panel,#right-nav-panel,#movingDivs,.mes,.drawer,.popup,.panel,.menu_button,.qr--buttons,.ctx-menu,.stmb_floating_clip_button,[data-selection-toolbar],dialog,form,input,select,textarea,nav,header,footer,ul,ol,[contenteditable],[role=toolbar],[role=menu],[role=dialog],[aria-modal=true],[id^="awm-"],[class^="awm-"],[class*=" awm-"]';
-        const action = 'button,[role=button],[onclick],[tabindex],a[href]';
-        const panel = 'dialog,form,input,textarea,select,[role=dialog],[role=menu],[role=toolbar],[contenteditable],.panel,.popup,[popover]';
-        const roots = new Map(), adapted = new Map(), pending = new Set();
-        let running = false, frame = 0, verify = 0, cancelPick, unsubscribe, closeMask;
-        const enabled = () => settings.floatingOrbStorageEnabled !== false && launcher?.isConnected && !launcher.hidden;
+        let cancelPick = null, closeMask = null;
+        const enabled = () => settings.floatingOrbStorageEnabled !== false
+            && Boolean(launcher?.isConnected && !launcher.hidden && launcher.style?.display !== 'none');
         const manual = () => Array.isArray(settings.floatingOrbManual) ? settings.floatingOrbManual : [];
-        const label = el => mmOrbName(el.getAttribute('aria-label') || el.title || el.dataset?.name || el.querySelector('img[alt]')?.alt);
-        const visible = el => {
-            for (let p = el; p; p = p.parentElement || p.getRootNode().host || p.ownerDocument.defaultView?.frameElement) {
-                const css = p.ownerDocument.defaultView.getComputedStyle(p);
-                if (p.hidden || p.inert || p.getAttribute('aria-hidden') === 'true' || css.display === 'none' || +css.opacity === 0 ||
-                    (css.visibility !== 'visible' && !p.hasAttribute(stored))) return false;
-            }
-            return true;
-        };
-        function eligible(el, chosen) {
-            if (!el?.isConnected || el.closest(blocked) || el.matches(':disabled,[aria-disabled=true]') ||
-                typeof el.click !== 'function') return false;
-            const css = el.ownerDocument.defaultView.getComputedStyle(el);
-            if (!['fixed','absolute','sticky'].includes(css.position) || css.pointerEvents === 'none') return false;
-            const rect = el.getBoundingClientRect(), min = Math.min(rect.width, rect.height), max = Math.max(rect.width, rect.height);
-            if (min < 16 || max > 112 || max > min * 3 || !visible(el) ||
-                el.querySelector(panel) || el.querySelector(action)) return false;
-            if (chosen && !el.matches(action) && !el.onclick && !['pointer','grab','move'].includes(css.cursor) &&
-                !el.matches('img,canvas,[title],[aria-label]') && !el.querySelector('img,svg,canvas')) return false;
-            if (!chosen && (min < 20 || max > 96 || max > min * 2.5 ||
-                !(el.matches(action) || el.onclick || ['pointer','grab','move'].includes(css.cursor)))) return false;
-            return chosen || min < 24 || max > 76 || max > min * 1.25;
-        }
-        function release(el) {
-            el.removeAttribute(fit);
-            adapted.delete(el);
-        }
-        function prepare(el, chosen = false) {
-            if (adapted.has(el) || el.hasAttribute(stored) || el.ownerDocument.getSelection()?.isCollapsed === false) return;
-            const remembered = el.id && el.ownerDocument === root && el.getRootNode() === root && manual().includes('doc#'+el.id);
-            if (!eligible(el, chosen || remembered)) return;
-            // 避免改动正文、业务面板内的小按钮，或已有焦点的入口。
-            if (el.matches(':focus-within')) return;
-            for (let parent = el.parentElement; parent && parent !== el.ownerDocument.body; parent = parent.parentElement) {
-                const css = el.ownerDocument.defaultView.getComputedStyle(parent);
-                if (css.position === 'static' || css.pointerEvents === 'none') continue;
-                const box = parent.getBoundingClientRect();
-                if (box.width > 120 && box.height > 120) return;
-            }
-            adapted.set(el, null);
-            el.setAttribute(fit, '');
-        }
-        function sync(final = false) {
-            const rows = base.list(), byNode = new Map(rows.map(row => [row.el,row]));
-            for (const [el, old] of adapted) {
-                const row = byNode.get(el);
-                if (!el.isConnected || !roots.has(el.getRootNode())) { release(el); continue; }
-                if (row) adapted.set(el,row);
-                if (row?.stored) el.setAttribute(fit,'');
-                else if (row?.excluded || old?.excluded) el.removeAttribute(fit);
-                else if (old || final) release(el);
-            }
-            const ring = root.getElementById('awm-orb-ring');
-            if (ring) {
-                const items = rows.filter(row => row.stored);
-                const buttons = [...ring.children].slice(ring.childElementCount - items.length);
-                items.forEach(({el},i) => {
-                    const button = buttons[i];
-                    if (button) button.title = label(el), button.setAttribute('aria-label',button.title);
-                });
-            }
-        }
-        api.list = () => {
-            const rows = base.list(), seen = new Set(rows.map(row => row.el));
-            for (const [el,row] of adapted) if (el.isConnected && row?.excluded && !seen.has(el)) rows.push(row);
-            return rows.map(row => ({...row,name:label(row.el)}));
-        };
-        api.setExcludedKeys = keys => {
-            const restore = [...adapted].filter(([,row]) => row?.excluded && !keys?.includes(row.key));
-            for (const [el] of restore) el.setAttribute(fit,'');
-            base.setExcludedKeys(keys);
-            if (restore.length && running) { base.rescan(); sync(true); }
-        };
-        function inspect(node) {
-            if (node.nodeType === 1) {
-                if (adapted.has(node) && node.hasAttribute(fit) && node.hasAttribute(stored)) {
-                    // 同一节点展开成业务面板时，先撤掉临时尺寸，再交回原观察器。
-                    node.removeAttribute(fit);
-                    const box = node.getBoundingClientRect();
-                    if (Math.max(box.width,box.height) > 112 || node.querySelector(panel)) release(node);
-                    else node.setAttribute(fit,'');
-                }
-                if (!node.isConnected || node.closest(blocked)) return;
-                if (node.shadowRoot) observe(node.shadowRoot,node);
-                if (node.tagName === 'IFRAME') {
+        const PICK_EVENTS = ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'click', 'contextmenu'];
+        function collectAccessibleWindows(win, out = new Set()) {
+            if (!win || out.has(win)) return out;
+            out.add(win);
+            try {
+                for (const frame of win.document?.querySelectorAll?.('iframe') || []) {
                     try {
-                        const doc = node.contentDocument;
-                        // srcdoc 加载前的临时空文档会在下一帧失效。
-                        if (!doc?.head || !doc.defaultView) return;
-                        if (doc.URL === 'about:blank' && (node.hasAttribute('srcdoc') || (node.src && node.src !== 'about:blank'))) {
-                            loading.add(node);
-                            return;
-                        }
-                        observe(doc,node);
+                        if (frame.contentWindow?.document) collectAccessibleWindows(frame.contentWindow, out);
                     } catch {}
-                    return;
                 }
-                if (node.hasAttribute(fit) && !adapted.has(node)) node.removeAttribute(fit);
-                if (node.hasAttribute(stored) && !known.has(node)) node.removeAttribute(stored);
-                if (node.matches(action+',img,div,span') && !node.hasAttribute(stored)) prepare(node);
+            } catch {}
+            return out;
+        }
+        function toTopCoords(sourceWin, clientX, clientY) {
+            let x = clientX, y = clientY, cur = sourceWin;
+            const seen = new Set();
+            while (cur && cur !== hostWindow && !seen.has(cur)) {
+                seen.add(cur);
+                try {
+                    const frame = cur.frameElement;
+                    if (!frame) break;
+                    const rect = frame.getBoundingClientRect();
+                    const scaleX = rect.width / (frame.offsetWidth || rect.width || 1) || 1;
+                    const scaleY = rect.height / (frame.offsetHeight || rect.height || 1) || 1;
+                    x = rect.left + (frame.clientLeft || 0) + x * scaleX;
+                    y = rect.top + (frame.clientTop || 0) + y * scaleY;
+                    cur = frame.ownerDocument?.defaultView || null;
+                } catch { break; }
             }
-        }
-        const known = new WeakSet(), loading = new Set();
-        function scan(node) {
-            if (node.nodeType === 1 && (!node.isConnected || node.closest(blocked))) return;
-            inspect(node);
-            const walker = (node.ownerDocument || node).createTreeWalker(node,1,{acceptNode: el => el.matches(blocked) ? 2 : 1});
-            for (let child = walker.nextNode(); child; child = walker.nextNode()) inspect(child);
-        }
-        function flush() {
-            frame = 0;
-            if (!enabled()) return api.stop();
-            for (const iframe of loading) if (!iframe.isConnected) loading.delete(iframe);
-            for (const [scope,entry] of roots) {
-                const host = entry.host;
-                if (host && (!host.isConnected || !roots.has(host.getRootNode()) ||
-                    (host.tagName === 'IFRAME' && host.contentDocument !== scope))) {
-                    entry.dispose(); roots.delete(scope);
-                }
-            }
-            for (const node of pending) {
-                if (node.ownerDocument?.defaultView && node.isConnected && !pending.has(node.parentElement)) scan(node);
-            }
-            pending.clear();
-            for (const el of adapted.keys()) if (!el.isConnected) release(el);
-            // 原观察器可能先于本帧执行。只在新增适配项没有被认领时补一次核验。
-            if (!verify && [...adapted.values()].includes(null)) verify = hostWindow.requestAnimationFrame(() => {
-                verify = 0;
-                if (!loading.size && [...adapted.values()].includes(null)) { base.rescan(); sync(true); }
-            });
-        }
-        function queue(node) {
-            if (node && node !== root.body && node !== root.documentElement) pending.add(node);
-            if (!frame) frame = hostWindow.requestAnimationFrame(flush);
-        }
-        function onLoad(event) {
-            const iframe = event.target;
-            if (iframe?.tagName !== 'IFRAME' || iframe.closest(blocked)) return;
-            // 清空旧版收纳器仍可能排队的、已卸载文档中的节点。
-            if (loading.delete(iframe) || [...roots].some(([scope,entry]) => entry.host === iframe && !scope.defaultView)) {
-                api.stop();
-                api.start();
-            } else queue(iframe);
-        }
-        function observe(scope,host) {
-            if (roots.has(scope)) return;
-            const style = (scope.ownerDocument || scope).createElement('style');
-            style.textContent = `[${fit}]{box-sizing:border-box!important;width:40px!important;height:40px!important;min-width:0!important;min-height:0!important;max-width:none!important;max-height:none!important;cursor:pointer!important;transition:none!important}`;
-            (scope.head || scope).append(style);
-            const observer = new hostWindow.MutationObserver(records => {
-                for (const record of records) {
-                    if (record.target.closest?.(blocked)) continue;
-                    if (record.type === 'attributes') queue(record.target);
-                    else {
-                        for (const node of record.addedNodes) if (node.nodeType === 1 && !node.matches(blocked)) queue(node);
-                        if (record.removedNodes.length) queue();
-                    }
-                }
-            });
-            observer.observe(scope,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden','style','class','disabled','aria-hidden','inert']});
-            scope.addEventListener('load',onLoad,true);
-            roots.set(scope,{host,dispose(){observer.disconnect();style.remove();scope.removeEventListener('load',onLoad,true);}});
-            scan(scope);
+            return { x, y };
         }
         api.start = () => {
-            if (running || !enabled()) return;
+            if (!enabled()) return;
             closeMask?.();
-            running = true;
-            unsubscribe = base.subscribe(rows => { for (const row of rows) known.add(row.el); sync(); });
-            for (const row of base.list()) known.add(row.el);
-            observe(root);
+            base.setManualKeys?.(manual());
             base.start();
-            base.rescan();
-            sync(true);
         };
         api.stop = () => {
-            running = false;
             cancelPick?.(false);
-            unsubscribe?.();
             closeMask?.();
-            hostWindow.cancelAnimationFrame(verify);
-            verify = 0;
-            hostWindow.cancelAnimationFrame(frame);
-            frame = 0;
-            pending.clear();
-            loading.clear();
-            for (const entry of roots.values()) entry.dispose();
-            roots.clear();
-            for (const el of adapted.keys()) release(el);
             base.stop();
         };
         api.rescan = () => {
             if (!enabled()) return [];
-            api.start();
-            for (const scope of roots.keys()) scan(scope);
-            base.rescan();
-            sync(true);
-            return api.list();
+            base.setManualKeys?.(manual());
+            base.start();
+            return base.rescan();
         };
         api.close = () => closeMask ? closeMask() : base.close();
-        api.toggle = (button,mask) => {
+        api.toggle = (button, mask) => {
             if (api.close()) return true;
             // 基础 toggle 会无条件重启收纳。关闭总开关时只显示打码按钮。
             if (!enabled()) {
@@ -8206,23 +8053,23 @@
                 ring.id = 'awm-orb-ring';
                 item.type = 'button';
                 item.title = '切换打码';
-                item.setAttribute('aria-label',item.title);
-                item.setAttribute('aria-pressed',button.getAttribute('aria-pressed'));
-                icon.src = new URL('./vendor/mask-active.png?v=19.0',import.meta.url).href;
+                item.setAttribute('aria-label', item.title);
+                item.setAttribute('aria-pressed', button.getAttribute('aria-pressed'));
+                icon.src = new URL('./vendor/mask-active.png?v=19.1', import.meta.url).href;
                 icon.alt = '';
                 icon.dataset.awmMaskIcon = '';
                 item.append(icon);
                 item.style.left = (rect.left > 56 ? rect.left - 48 : rect.right + 8) + 'px';
-                item.style.top = Math.max(0,rect.top + rect.height / 2 - 20) + 'px';
+                item.style.top = Math.max(0, rect.top + rect.height / 2 - 20) + 'px';
                 ring.append(item);
                 root.body.append(ring);
                 const outside = e => { if (!ring.contains(e.target) && !button.contains(e.target)) api.close(); };
                 const key = e => { if (e.key === 'Escape') api.close(); };
-                root.addEventListener('pointerdown',outside,true);
-                root.addEventListener('keydown',key,true);
+                root.addEventListener('pointerdown', outside, true);
+                root.addEventListener('keydown', key, true);
                 closeMask = () => {
-                    root.removeEventListener('pointerdown',outside,true);
-                    root.removeEventListener('keydown',key,true);
+                    root.removeEventListener('pointerdown', outside, true);
+                    root.removeEventListener('keydown', key, true);
                     ring.remove();
                     closeMask = null;
                     return true;
@@ -8231,9 +8078,7 @@
                 return true;
             }
             api.rescan();
-            const result = base.toggle(button,mask);
-            sync();
-            return result;
+            return base.toggle(button, mask);
         };
         api.pickOrb = () => {
             if (!enabled() || cancelPick) return;
@@ -8241,57 +8086,104 @@
             close();
             const overlay = root.createElement('div');
             overlay.id = 'awm-orb-pick';
-            overlay.setAttribute('role','dialog');
-            overlay.setAttribute('aria-label','手动收纳');
+            overlay.setAttribute('role', 'dialog');
+            overlay.setAttribute('aria-label', '手动收纳');
             const note = root.createElement('span'), cancel = root.createElement('button');
-            note.setAttribute('role','status');
+            note.setAttribute('role', 'status');
             note.textContent = '点选悬浮入口';
             cancel.type = 'button';
             cancel.textContent = '取消';
-            overlay.append(note,cancel);
+            overlay.append(note, cancel);
             root.body.append(overlay);
-            function escape(e) {
-                if (e.key === 'Escape') { e.stopPropagation(); cancelPick(true); }
-                if (e.key === 'Tab') { e.preventDefault(); cancel.focus(); }
-            }
-            cancelPick = reopen => {
-                root.removeEventListener('keydown',escape,true);
+            const watchedWins = [...collectAccessibleWindows(hostWindow)];
+            let cleanupTimer = 0, closed = false, disposing = false, cancelHandled = false;
+            const detachListeners = () => {
+                root.removeEventListener('keydown', escape, true);
+                for (const w of watchedWins) {
+                    try {
+                        for (const type of PICK_EVENTS) w.removeEventListener(type, onIntercept, { capture: true });
+                    } catch {}
+                }
+            };
+            const finishTeardown = () => {
+                if (cleanupTimer) { hostWindow.clearTimeout(cleanupTimer); cleanupTimer = 0; }
+                detachListeners();
                 overlay.remove();
                 cancelPick = null;
-                if (reopen) { open(); root.querySelector('#awm-orb-manual')?.focus({preventScroll:true}); }
             };
-            root.addEventListener('keydown',escape,true);
-            cancel.focus({preventScroll:true});
-            for (const type of ['pointerdown','pointerup','mousedown','mouseup','touchstart','touchend']) {
-                overlay.addEventListener(type,e => e.stopPropagation());
+            function reopenPanel() {
+                open();
+                root.querySelector('#awm-orb-manual')?.focus({ preventScroll: true });
             }
-            overlay.onclick = e => {
-                e.preventDefault();
-                e.stopPropagation();
-                if (e.target === cancel) return cancelPick(true);
-                if (e.target !== overlay) return;
-                overlay.style.pointerEvents = 'none';
-                let el = root.elementFromPoint(e.clientX,e.clientY);
-                overlay.style.pointerEvents = '';
-                while (el && el !== root.body && !eligible(el,true)) {
-                    if (el.matches(blocked)) break;
-                    el = el.parentElement;
+            function escape(e) {
+                if (e.key === 'Escape') { e.stopPropagation(); cancelPick?.(true, false); }
+                if (e.key === 'Tab') { e.preventDefault(); cancel.focus(); }
+            }
+            function onIntercept(e) {
+                const isCancel = e.target === cancel || cancel.contains(e.target);
+                if (!disposing && isCancel) {
+                    if (e.type === 'pointerup' || (e.type === 'click' && !cancelHandled)) {
+                        cancelHandled = true;
+                        e.preventDefault();
+                        e.stopImmediatePropagation();
+                        cancelPick?.(true, false);
+                    }
+                    return;
                 }
-                if (!el || !eligible(el,true)) { note.textContent = '请选择悬浮入口'; return; }
-                prepare(el,true);
-                base.rescan();
-                sync(true);
-                const row = api.list().find(item => item.el === el);
-                if (!row) { note.textContent = '无法收纳此项'; return; }
-                if (row.excluded) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                if (disposing || e.type !== 'pointerup') return;
+                const sourceWin = e.currentTarget || hostWindow;
+                const { x: topX, y: topY } = toTopCoords(sourceWin, e.clientX, e.clientY);
+                const prevPointerEvents = overlay.style.pointerEvents;
+                overlay.style.pointerEvents = 'none';
+                const candidate = base.resolvePointCandidate?.(topX, topY) || null;
+                overlay.style.pointerEvents = prevPointerEvents;
+                if (!candidate) {
+                    note.textContent = '请选择悬浮入口';
+                    return;
+                }
+                const row = base.addManualOrb?.(candidate) || null;
+                if (!row) {
+                    note.textContent = '无法收纳此项';
+                    return;
+                }
+                if (Array.isArray(settings.floatingOrbExcluded) && settings.floatingOrbExcluded.includes(row.key)) {
                     settings.floatingOrbExcluded = settings.floatingOrbExcluded.filter(key => key !== row.key);
                     api.setExcludedKeys(settings.floatingOrbExcluded);
                 }
-                if (el.id && row.key === 'doc#'+el.id) settings.floatingOrbManual = [...new Set([...manual(),row.key])].slice(-100);
+                settings.floatingOrbManual = [...new Set([...manual(), row.key])].slice(-100);
+                base.setManualKeys?.(settings.floatingOrbManual);
                 tools.saveExtensionSettings();
-                cancelPick(true);
-                toast('已收纳，关闭对应开关可放回','info');
+                toast('已收纳，关闭对应开关可放回', 'info');
+                cancelPick?.(true, true);
+            }
+            cancelPick = (reopen, delay = false) => {
+                if (closed && !delay) {
+                    // stop() 等同步强退场景：立刻清除延迟定时器与拦截监听
+                    finishTeardown();
+                    return;
+                }
+                if (closed) return;
+                closed = true;
+                if (delay) {
+                    disposing = true;
+                    overlay.style.opacity = '0';
+                    overlay.style.pointerEvents = 'none';
+                    cleanupTimer = hostWindow.setTimeout(finishTeardown, 350);
+                    if (reopen) reopenPanel();
+                } else {
+                    finishTeardown();
+                    if (reopen) reopenPanel();
+                }
             };
+            root.addEventListener('keydown', escape, true);
+            for (const w of watchedWins) {
+                try {
+                    for (const type of PICK_EVENTS) w.addEventListener(type, onIntercept, { capture: true, passive: false });
+                } catch {}
+            }
+            cancel.focus({ preventScroll: true });
         };
         if (enabled()) api.start();
     }
@@ -8319,7 +8211,7 @@
             update();
         }
     }
-    const loadLauncherTools = () => import('./vendor/selected-tools.js?v=19.0');
+    const loadLauncherTools = () => import('./vendor/selected-tools.js?v=19.1');
     function launcherLog(status) {
         if (hostWindow.__awmLauncherDebug === true) hostWindow.console?.debug('[小章鱼]', status);
     }
@@ -10140,20 +10032,20 @@
         mmWatchPersonaTags();
         mmInitInlineEditing();
         mmPresetSearchWatch();
-        import('./vendor/selected-tools.js?v=19.0').then(module=>{mmBindOrbs(module);module.bindExtraToolsSettings?.();mmOrbControls();}).catch(()=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败'));
+        import('./vendor/selected-tools.js?v=19.1').then(module=>{mmBindOrbs(module);module.bindExtraToolsSettings?.();mmOrbControls();}).catch(()=>console.error('[鲜虾鱼板面] 聊天与分组工具加载失败'));
         mmInjectExtensionSettings();
         mmBackupIdleInit();
         mmBackupSchedule(true);
-        console.log('[鲜虾鱼板面] V19.0 loaded');
+        console.log('[鲜虾鱼板面] V19.1 loaded');
         try {
             const manifestUrl = new URL('./manifest.json?t=' + Date.now(), import.meta.url);
             fetch(manifestUrl, { credentials: 'same-origin', cache: 'no-store' })
                 .then(res => res.ok ? res.json() : null)
                 .then(data => {
                     const latest = typeof data?.version === 'string' ? data.version.trim() : '';
-                    if (latest && latest !== '19.0' && !hostWindow.__awmVersionHintShown) {
+                    if (latest && latest !== '19.1' && !hostWindow.__awmVersionHintShown) {
                         hostWindow.__awmVersionHintShown = true;
-                        hostWindow.toastr?.info?.(`检测到鲜虾鱼板面已更新至 V${latest}（当前页面缓存为 V19.0），请强刷页面加载最新脚本`, '鲜虾鱼板面', { timeOut: 6000 });
+                        hostWindow.toastr?.info?.(`检测到鲜虾鱼板面已更新至 V${latest}（当前页面缓存为 V19.1），请强刷页面加载最新脚本`, '鲜虾鱼板面', { timeOut: 6000 });
                     }
                 })
                 .catch(() => {});
