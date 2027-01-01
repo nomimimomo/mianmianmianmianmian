@@ -1666,3 +1666,46 @@ input[type="range"].awm-sampling-slider-locked{
         transition: none !important;
     }
 }
+
+[data-awm-orb-storage-settings] .awm-orb-settings-head {
+    flex-wrap: wrap;
+}
+[data-awm-orb-storage-settings] .awm-orb-master-toggle {
+    flex-basis: 144px;
+}
+[data-awm-orb-storage-settings] .awm-orb-list {
+    grid-template-columns: repeat(auto-fill,minmax(min(100%, 176px),1fr));
+}
+#awm-orb-pick {
+    position: fixed;
+    inset: 0;
+    z-index: 2147483647;
+    display: flex;
+    justify-content: center;
+    align-items: flex-end;
+    padding: 16px 8px calc(24px + env(safe-area-inset-bottom));
+    background: #0002;
+    touch-action: none;
+}
+#awm-orb-pick > * {
+    background: #262632;
+    color: white;
+    border: 0;
+    font: inherit;
+    line-height: 24px;
+    padding: 8px 16px;
+    border-radius: 8px;
+    margin: 4px;
+}
+[data-awm-orb-storage-settings] .awm-orb-actions {
+    display: flex;
+    gap: 8px;
+}
+#awmMain.awm-panel-settings .awm-extra-tools-settings .awm-orb-item > .awm-orb-preview {
+    display: grid;
+    flex: 0 0 28px;
+}
+#awmMain.awm-panel-settings .awm-extra-tools-settings .awm-orb-item > .awm-orb-name {
+    flex: 1 1 0;
+    text-align: left;
+}
